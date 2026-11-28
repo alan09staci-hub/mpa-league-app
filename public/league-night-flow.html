@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>League Night Flow — End to End Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0d10;
+    --bg2:#101318;
+    --card:#161a20;
+    --card2:#1c2129;
+    --line:#2a303b;
+    --line2:#353d4a;
+    --text:#f4f5f6;
+    --muted:#aeb6c2;
+    --muted2:#7f8896;
+    --yellow:#ffd21f;
+    --yellow-dark:#191400;
+    --green:#3ecf6e;
+    --green-bg:#12301e;
+    --amber:#ffb020;
+    --amber-bg:#33260a;
+    --red:#ff6b6b;
+    --blue:#4da3ff;
+    --paper:#f7f3e8;
+    --paper-text:#1a1a1a;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} }
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Barlow",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--yellow)}
+  button,[role="button"]{min-height:2.25rem}
+
+  /* progress */
+  .progress{position:fixed;top:0;left:0;height:3px;background:var(--yellow);width:0;z-index:50}
+
+  .wrap{max-width:1020px;margin:0 auto;padding:0 18px 56px}
+
+  /* header */
+  header{padding:28px 0 8px}
+  .kicker{display:inline-flex;align-items:center;gap:8px;background:#1e1a05;border:1px solid #4a3f08;color:var(--yellow);font-weight:700;font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;padding:7px 10px;border-radius:999px}
+  .kicker i{width:8px;height:8px;background:var(--yellow);border-radius:50%;display:block}
+  h1{font-family:"Barlow Condensed",sans-serif;font-size:clamp(2.6rem,7vw,4.6rem);line-height:.92;letter-spacing:.01em;text-transform:uppercase;margin:16px 0 10px;font-weight:700}
+  h1 span{color:var(--yellow)}
+  .lede{font-size:1.08rem;line-height:1.55;color:var(--muted);max-width:640px;margin:0}
+  .lede strong{color:var(--text)}
+  .facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .fact{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 12px;font-size:.88rem;font-weight:600;color:var(--text)}
+  .fact b{color:var(--yellow);font-weight:800}
+
+  /* step nav */
+  .stepnav{position:sticky;top:0;z-index:40;background:rgba(11,13,16,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:22px -18px 0;padding:10px 18px}
+  .stepnav-inner{max-width:1020px;margin:0 auto;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .stepnav-inner::-webkit-scrollbar{display:none}
+  .stepnav a{flex:0 0 auto;width:38px;height:38px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line2);color:var(--muted);text-decoration:none;font-weight:800;font-size:.9rem;background:var(--card)}
+  .stepnav a.active{background:var(--yellow);color:var(--yellow-dark);border-color:var(--yellow)}
+  .stepnav a.designed{border-style:dashed}
+
+  /* timeline */
+  .flow{position:relative;margin-top:10px}
+  .flow::before{content:"";position:absolute;left:27px;top:24px;bottom:24px;width:2px;background:linear-gradient(var(--line2),var(--line))}
+  @media(min-width:760px){ .flow::before{left:31px} }
+
+  .step{position:relative;padding:28px 0 28px 0;border-bottom:1px solid #1e232c}
+  .step:last-child{border-bottom:none}
+  .step-grid{display:grid;grid-template-columns:56px 1fr;gap:14px}
+  @media(min-width:760px){ .step-grid{grid-template-columns:64px 1fr 340px;gap:22px;align-items:start} .step-copy{padding-top:4px} }
+  @media(max-width:759px){ .phone-wrap{grid-column:2} }
+
+  .num{width:56px;height:56px;border-radius:50%;background:var(--yellow);color:var(--yellow-dark);display:grid;place-items:center;font-family:"Barlow Condensed",sans-serif;font-size:1.7rem;font-weight:700;position:relative;z-index:2;border:4px solid var(--bg);box-shadow:0 0 0 1px #4a3f08}
+  @media(min-width:760px){ .num{width:64px;height:64px;font-size:1.9rem} }
+  .num.dark{background:var(--card2);color:var(--yellow);border-color:var(--bg);box-shadow:0 0 0 1px var(--line2)}
+  .num.warn{background:var(--amber);color:#221600;box-shadow:0 0 0 1px #5a430c}
+
+  .step-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
+  h2{font-family:"Barlow Condensed",sans-serif;font-size:1.85rem;line-height:1;text-transform:uppercase;letter-spacing:.02em;margin:0;font-weight:700}
+  .tag{font-size:.72rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
+  .tag.live{color:#0f2416;background:var(--green);border-color:var(--green)}
+  .tag.design{color:#241a00;background:var(--amber);border-color:var(--amber)}
+  .tag.paper{color:var(--text);background:var(--card2)}
+  .desc{color:var(--muted);line-height:1.6;font-size:1rem;margin:0 0 12px;max-width:520px}
+  .desc strong{color:var(--text)}
+  .points{list-style:none;margin:0;padding:0;display:grid;gap:7px;max-width:520px}
+  .points li{position:relative;padding-left:17px;color:var(--muted);font-size:.94rem;line-height:1.5}
+  .points li::before{content:"";position:absolute;left:0;top:8px;width:7px;height:7px;border-radius:50%;background:var(--yellow)}
+  .points li b{color:var(--text)}
+  .honest{margin-top:14px;max-width:520px;background:var(--amber-bg);border:1px solid #6b5312;border-radius:12px;padding:12px 14px;color:#ffe1a0;font-size:.92rem;line-height:1.55}
+  .honest b{color:var(--amber)}
+
+  /* phone mockup */
+  .phone-wrap{display:flex;justify-content:center}
+  .phone{width:100%;max-width:320px;background:#050607;border:1px solid #343b47;border-radius:28px;padding:10px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+  .screen{background:var(--bg2);border-radius:20px;overflow:hidden;border:1px solid #222832;min-height:340px;display:flex;flex-direction:column}
+  .sbar{display:flex;justify-content:space-between;align-items:center;padding:9px 13px 7px;color:var(--muted2);font-size:.72rem;font-weight:700;letter-spacing:.04em}
+  .sbar .notch{width:62px;height:5px;border-radius:999px;background:#2c333f}
+  .appbar{padding:10px 13px 11px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .appbar .t{font-weight:800;font-size:.92rem;line-height:1.15}
+  .appbar .s{font-size:.74rem;color:var(--muted);margin-top:2px}
+  .pill{font-size:.68rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:5px 7px;border-radius:999px;background:#262d38;color:var(--muted);white-space:nowrap}
+  .pill.y{background:var(--yellow);color:var(--yellow-dark)}
+  .pill.g{background:var(--green-bg);color:var(--green)}
+  .body{padding:12px 13px 14px;display:flex;flex-direction:column;gap:9px;flex:1}
+  .label{font-size:.68rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--muted2)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:11px 12px}
+  .card h4{margin:0 0 4px;font-size:.92rem;line-height:1.25}
+  .card p{margin:0;color:var(--muted);font-size:.83rem;line-height:1.45}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border-radius:11px;font-weight:800;font-size:.9rem;padding:10px 12px;text-align:center}
+  .btn.y{background:var(--yellow);color:var(--yellow-dark)}
+  .btn.o{background:transparent;color:var(--text);border:1px solid var(--line2)}
+  .btn.ghost{background:#232a35;color:var(--muted)}
+  .btn.danger{background:#3a1717;color:#ffb1b1;border:1px solid #6e2a2a}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 11px}
+  .row .who{min-width:0}
+  .row .name{font-weight:700;font-size:.9rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .sub{font-size:.75rem;color:var(--muted);margin-top:2px}
+  .avatar{width:34px;height:34px;border-radius:50%;background:#2b3442;color:var(--yellow);display:grid;place-items:center;font-weight:800;font-size:.78rem;flex:0 0 auto}
+  .left{display:flex;align-items:center;gap:9px;min-width:0}
+  .status{font-size:.7rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;padding:6px 8px;border-radius:999px;white-space:nowrap}
+  .status.paid{background:var(--green-bg);color:var(--green)}
+  .status.unpaid{background:#3a2310;color:var(--amber)}
+  .status.in{background:var(--yellow);color:var(--yellow-dark)}
+  .status.out{background:#262d38;color:var(--muted)}
+  .check{width:22px;height:22px;border-radius:6px;border:1.5px solid var(--line2);display:grid;place-items:center;color:var(--yellow-dark);font-weight:900;font-size:.85rem;flex:0 0 auto;background:transparent}
+  .check.on{background:var(--yellow);border-color:var(--yellow)}
+  .mini{font-size:.76rem;color:var(--muted);line-height:1.45}
+  .bigtime{font-family:"Barlow Condensed",sans-serif;font-size:3.4rem;line-height:.95;font-weight:700;text-align:center;margin:4px 0 0}
+  .bigtime span{color:var(--yellow)}
+  .center{text-align:center}
+  .court{border:1px solid var(--line);border-radius:13px;overflow:hidden}
+  .court-h{background:var(--yellow);color:var(--yellow-dark);padding:9px 11px;display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:.88rem}
+  .court-h span:last-child{font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}
+  .court-b{background:var(--card);padding:9px 11px;display:grid;gap:6px}
+  .court-b div{display:flex;justify-content:space-between;font-size:.86rem}
+  .court-b div span:first-child{font-weight:600}
+  .court-b div span:last-child{color:var(--muted)}
+  .hidden-court{border:1px dashed #3a4352;border-radius:13px;padding:13px;text-align:center;color:var(--muted2);font-size:.84rem;line-height:1.5;background:#12161c}
+  .scorebox{display:flex;gap:8px}
+  .scorebox div{flex:1;background:#0d1014;border:1px solid var(--line2);border-radius:11px;padding:10px;text-align:center}
+  .scorebox b{display:block;font-size:1.5rem;line-height:1}
+  .scorebox span{font-size:.7rem;color:var(--muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+  .vs{font-size:.78rem;color:var(--muted);text-align:center;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+
+  /* paper sheet */
+  .paper{background:var(--paper);color:var(--paper-text);border-radius:8px;padding:14px 13px;box-shadow:0 8px 20px rgba(0,0,0,.35);transform:rotate(-.4deg)}
+  .paper h4{margin:0;font-family:"Barlow Condensed",sans-serif;font-size:1.25rem;text-transform:uppercase;letter-spacing:.03em;border-bottom:2px solid #1a1a1a;padding-bottom:7px}
+  .paper .meta{font-size:.76rem;color:#555;margin:7px 0 10px;line-height:1.45}
+  .prow{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid #ddd6c2;font-size:.88rem}
+  .prow:last-child{border-bottom:none}
+  .pcheck{width:21px;height:21px;border:1.8px solid #222;border-radius:4px;display:grid;place-items:center;font-weight:900;font-size:.9rem;flex:0 0 auto}
+  .prow .r{margin-left:auto;font-size:.76rem;color:#666;font-weight:700}
+  .paper .foot{margin-top:10px;font-size:.76rem;color:#555;line-height:1.45;border-top:1px dashed #bbb;padding-top:8px}
+
+  /* YMCA screen */
+  .ymca-top{background:#ffffff;color:#111;border-radius:12px;padding:11px 12px}
+  .ymca-top .brand{font-weight:900;font-size:.95rem;letter-spacing:-.01em}
+  .ymca-top .brand span{color:#0072bc}
+  .ymca-top p{margin:3px 0 0;font-size:.76rem;color:#555;line-height:1.4}
+  .tabs{display:flex;gap:6px}
+  .tabs span{flex:1;text-align:center;padding:8px 4px;border-radius:8px;background:#232a35;color:var(--muted);font-size:.76rem;font-weight:700}
+  .tabs span.on{background:var(--yellow);color:var(--yellow-dark)}
+  .price{display:flex;justify-content:space-between;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .price b{font-size:1.05rem}
+  .price span{color:var(--muted);font-size:.8rem}
+  .price strong{font-family:"Barlow Condensed",sans-serif;font-size:1.7rem;color:var(--yellow)}
+
+  /* standings */
+  table{width:100%;border-collapse:collapse;font-size:.76rem;table-layout:fixed}
+  th{ text-align:left;color:var(--muted2);font-size:.62rem;letter-spacing:.05em;text-transform:uppercase;padding:7px 3px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+  td{padding:8px 3px;border-bottom:1px solid #222832;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #s11 th:nth-child(1),#s11 td:nth-child(1){width:30px}
+  #s11 th:nth-child(3),#s11 td:nth-child(3){width:46px}
+  #s11 th:nth-child(4),#s11 td:nth-child(4){width:40px}
+  #s11 th:nth-child(5),#s11 td:nth-child(5){width:34px}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  tr:last-child td{border-bottom:none}
+  .rank{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#2b3442;font-size:.74rem;font-weight:800;flex:0 0 auto}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 11px}
+  .srow.top{background:#1e1a05;border-color:#4a3f08}
+  .srow.top .rank{background:var(--yellow);color:var(--yellow-dark)}
+  .srow .left{gap:8px}
+  .sname{font-weight:700;font-size:.9rem;white-space:nowrap}
+  .sstats{font-size:.82rem;font-weight:700;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+  /* breakdown 10-15-20 */
+  .breakdown{margin-top:12px;max-width:520px;background:var(--card);border:1px solid var(--line2);border-radius:14px;overflow:hidden}
+  .breakdown .b-head{padding:10px 13px;background:#1e1a05;border-bottom:1px solid #4a3f08;font-weight:800;font-size:.86rem;color:var(--yellow);letter-spacing:.02em}
+  .b-row{display:flex;align-items:center;gap:12px;padding:11px 13px;border-bottom:1px solid var(--line)}
+  .b-row:last-child{border-bottom:none}
+  .b-target{font-family:"Barlow Condensed",sans-serif;font-size:2rem;line-height:1;font-weight:700;color:var(--yellow);min-width:44px;text-align:center}
+  .b-row .b-main{font-weight:700;font-size:.95rem;line-height:1.3}
+  .b-row .b-sub{color:var(--muted);font-size:.84rem;line-height:1.4}
+  /* full printed sheet */
+  .sheet-full{background:#fff;color:#111;border-radius:6px;padding:18px 16px 14px;box-shadow:0 12px 28px rgba(0,0,0,.45);font-size:.86rem;line-height:1.45}
+  .sheet-full h3{margin:0;font-size:1.05rem;line-height:1.25;font-weight:800}
+  .sheet-full .s-meta{color:#444;font-size:.82rem;margin:4px 0 0;line-height:1.5}
+  .sheet-full .s-court{margin-top:16px;border-top:2px solid #111;padding-top:10px}
+  .sheet-full .s-court-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .sheet-full .s-court-head b{font-size:1rem}
+  .sheet-full .s-court-head span{font-weight:700;font-size:.82rem;background:#111;color:#fff;padding:3px 8px;border-radius:999px}
+  .sheet-full .s-players{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+  .sheet-full .s-players li{display:flex;align-items:center;gap:9px;font-weight:600}
+  .sheet-full .box{font-size:1.05rem;line-height:1}
+  .sheet-full .s-matches{margin-top:12px}
+  .sheet-full .s-matches .s-m-title{font-weight:800;font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:#333;margin-bottom:6px}
+  .sheet-full .s-match{padding:7px 0;border-bottom:1px solid #e5e5e5;font-size:.83rem;line-height:1.5}
+  .sheet-full .s-match:last-child{border-bottom:none}
+  .sheet-full .s-match b{white-space:nowrap}
+  .sheet-note{margin-top:12px;color:var(--muted);font-size:.84rem;line-height:1.55;text-align:center}
+  /* real app player view (light) */
+  .phone.light{ background:#111 }
+  .screen.light{background:#f3f4f6;border-color:#d1d5db;color:#111}
+  .screen.light .sbar{color:#6b7280}
+  .screen.light .sbar .notch{background:#d1d5db}
+  .real-head{padding:12px 13px 10px;background:#fff;border-bottom:1px solid #e5e7eb}
+  .real-head .rh-t{font-weight:800;font-size:.98rem;line-height:1.2}
+  .real-head .rh-s{font-size:.78rem;color:#6b7280;margin-top:2px}
+  .real-body{padding:12px 12px 14px;display:flex;flex-direction:column;gap:10px;background:#f3f4f6;flex:1}
+  .real-label{font-size:.72rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#6b7280}
+  .match-card{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:13px 13px 12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .match-card .mc-num{font-weight:800;font-size:.95rem}
+  .match-card .mc-sub{color:#6b7280;font-size:.82rem;line-height:1.45;margin-top:2px}
+  .match-card .mc-team{font-weight:800;font-size:.94rem;line-height:1.35;margin-top:9px}
+  .match-card .mc-vs{color:#9ca3af;font-weight:800;font-size:.72rem;letter-spacing:.12em;text-align:center;margin:6px 0 0}
+  .match-card .mc-score-line{margin-top:10px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;text-align:center;padding:8px;font-weight:800;font-size:1.05rem;letter-spacing:.04em}
+  .score-btn{margin-top:11px;background:var(--yellow);color:var(--yellow-dark);font-weight:900;letter-spacing:.06em;text-align:center;padding:12px;border-radius:11px;font-size:.95rem}
+  .real-note{background:#fff;border:1px dashed #9ca3af;border-radius:12px;padding:11px 12px;text-align:center;color:#4b5563;font-size:.83rem;line-height:1.5}
+
+  .dialog{background:#202631;border:1px solid var(--line2);border-radius:14px;padding:13px}
+  .dialog h4{margin:0 0 5px;font-size:.95rem}
+  .dialog p{margin:0;color:var(--muted);font-size:.84rem;line-height:1.5}
+
+  /* plain text view */
+  .textview{margin-top:34px;background:var(--card);border:1px solid var(--line2);border-radius:16px;padding:18px}
+  .textview .tv-title{font-family:"Barlow Condensed",sans-serif;font-size:1.35rem;text-transform:uppercase;margin:0 0 4px}
+  .textview .tv-sub{margin:0 0 12px;color:var(--muted);font-size:.92rem;line-height:1.5}
+  .textview pre{margin:0;background:#0d1014;border:1px solid var(--line);border-radius:12px;padding:14px;white-space:pre-wrap;word-wrap:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.84rem;line-height:1.6;color:var(--text);max-height:480px;overflow-y:auto}
+  .textview .tv-btn{margin-top:12px;display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:11px;font-weight:800;font-size:.9rem;padding:10px 16px;background:var(--yellow);color:var(--yellow-dark);border:none;cursor:pointer;font-family:inherit}
+
+  footer{margin-top:34px;background:#141109;border:1px solid #4a3f08;border-radius:16px;padding:18px}
+  footer .f-title{font-family:"Barlow Condensed",sans-serif;font-size:1.35rem;text-transform:uppercase;margin:0 0 6px;color:var(--yellow)}
+  footer p{margin:0;color:#e8dfb8;line-height:1.6;font-size:.98rem}
+  .endnote{margin-top:14px;color:var(--muted2);font-size:.84rem;text-align:center;line-height:1.5}
+
+  @media(max-width:420px){
+    h2{font-size:1.6rem}
+    .step-grid{grid-template-columns:48px 1fr;gap:11px}
+    .num{width:48px;height:48px;font-size:1.45rem}
+    .flow::before{left:23px}
+  }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<div class="wrap">
+  <header>
+    <div class="kicker"><i></i> Moultrie Pickleball Association · Preview</div>
+    <h1>League Night<br><span>Flow</span></h1>
+    <p class="lede">One league night, end to end — <strong>from the announcement to the final standings.</strong> Eleven steps, in the order they actually happen on game night at the YMCA.</p>
+    <div class="facts">
+      <div class="fact"><b>6:30 PM</b> &nbsp;first serve</div>
+      <div class="fact"><b>3:30 PM</b> &nbsp;opt-in closes</div>
+      <div class="fact"><b>60 points</b> &nbsp;a night · games to <b>20 / 15 / 10</b> by court size</div>
+      <div class="fact">YMCA · 601 26th Ave SE, Moultrie, GA</div>
+      <div class="fact"><a href="#textview" style="color:var(--yellow);text-decoration:none">Read it as plain text ↓</a></div>
+    </div>
+  </header>
+
+  <nav class="stepnav" aria-label="Steps">
+    <div class="stepnav-inner" id="stepnav">
+      <a href="#s1" data-step="s1">1</a><a href="#s2" data-step="s2">2</a><a href="#s3" data-step="s3" class="designed">3</a><a href="#s4" data-step="s4">4</a><a href="#s5" data-step="s5">5</a><a href="#s6" data-step="s6">6</a><a href="#s7" data-step="s7">7</a><a href="#s8" data-step="s8">8</a><a href="#s9" data-step="s9">9</a><a href="#s10" data-step="s10">10</a><a href="#s11" data-step="s11">11</a>
+    </div>
+  </nav>
+
+  <main class="flow">
+
+    <!-- 1 -->
+    <section class="step" id="s1">
+      <div class="step-grid">
+        <div class="num">1</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Announced</h2><span class="tag live">In the app</span></div>
+          <p class="desc">The league goes out <strong>by email and text</strong>. The app writes the announcement — Alan sends it from his phone in one tap.</p>
+          <ul class="points">
+            <li><b>Admin → Announce</b>&nbsp;drafts the message with the join link</li>
+            <li>One tap: <b>Send by email</b> or <b>Send by text</b></li>
+            <li>Copy buttons stay there as a backup</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>9:41</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Announce</div><div class="s">Admin · Advanced League</div></div><span class="pill y">Draft ready</span></div>
+          <div class="body">
+            <div class="label">Message</div>
+            <div class="card"><h4>Saturday league is open 🏓</h4><p>Coed Doubles at the YMCA in Moultrie — games start 6:30 PM. Tap the link to join, then opt in each week before 3:30 PM.</p></div>
+            <div class="btn y">✉ &nbsp;Send by email</div>
+            <div class="btn o">💬 &nbsp;Send by text</div>
+            <div class="btn ghost">Copy announcement</div>
+            <p class="mini center">Goes to every member's email &amp; phone on file.</p>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section class="step" id="s2">
+      <div class="step-grid">
+        <div class="num">2</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Pay at the YMCA</h2><span class="tag live">YMCA side</span></div>
+          <p class="desc">Players pay <strong>however the YMCA sees fit</strong> — on the YMCA's own system, not in the league app.</p>
+          <ul class="points">
+            <li>Proposed <b>Pickleball tab</b> on the YMCA's ReClique / Core page</li>
+            <li><b>Member</b> and <b>non-member</b> rates — set by the YMCA</li>
+            <li>YMCA of the Georgia Sunbelt — Moultrie</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>10:02</span><span class="notch"></span><span>5G</span></div>
+          <div class="body">
+            <div class="ymca-top"><div class="brand">YMCA <span>of the Georgia Sunbelt</span></div><p>601 26th Ave SE, Moultrie, GA 31768<br>ReClique Core · Register</p></div>
+            <div class="tabs"><span>Programs</span><span class="on">Pickleball</span><span>Camps</span></div>
+            <div class="label">MPA Ladder League</div>
+            <div class="price"><div><b>Member</b><br><span>YMCA member rate</span></div></div>
+            <div class="price"><div><b>Non-member</b><br><span>Community rate</span></div></div>
+            <div class="btn y">Register on YMCA site →</div>
+            <p class="mini center">Payment happens at the YMCA — the league app never takes the money.</p>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section class="step" id="s3">
+      <div class="step-grid">
+        <div class="num warn">3</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Paid / Unpaid</h2><span class="tag design">Designed — needs YMCA path</span></div>
+          <p class="desc">Alan sees <strong>who has paid and who hasn't</strong> in Admin → Registrations, so nobody slips through on game night.</p>
+          <div class="honest"><b>Honest status:</b> this step is designed, not live yet. There is no payment feed from the YMCA into the app today, so the Paid marker isn't automatic — and the app doesn't send Alan a push notification today. It turns on when the YMCA payment path connects.</div>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>11:18</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Registrations</div><div class="s">Admin · Advanced League</div></div><span class="pill">5 players</span></div>
+          <div class="body">
+            <div class="row"><div class="left"><div class="avatar">AC</div><div class="who"><div class="name">Alan Cortez</div><div class="sub">Member · 3.608</div></div></div><span class="status paid">Paid</span></div>
+            <div class="row"><div class="left"><div class="avatar">DS</div><div class="who"><div class="name">Dawn Smith</div><div class="sub">Member</div></div></div><span class="status paid">Paid</span></div>
+            <div class="row"><div class="left"><div class="avatar">SM</div><div class="who"><div class="name">Stew Meridian</div><div class="sub">Member</div></div></div><span class="status paid">Paid</span></div>
+            <div class="row"><div class="left"><div class="avatar">SD</div><div class="who"><div class="name">Sydnee Dalton</div><div class="sub">Non-member · 4.500</div></div></div><span class="status unpaid">Unpaid</span></div>
+            <div class="row"><div class="left"><div class="avatar">WH</div><div class="who"><div class="name">Wilson Hulett</div><div class="sub">Member · 4.567</div></div></div><span class="status unpaid">Unpaid</span></div>
+            <p class="mini center">Designed view — markers become automatic once YMCA payments feed in.</p>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section class="step" id="s4">
+      <div class="step-grid">
+        <div class="num">4</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Opt-in opens</h2><span class="tag live">In the app</span></div>
+          <p class="desc">For each game night, players <strong>tap their own name and opt in</strong>. Only you can opt yourself in or out.</p>
+          <ul class="points">
+            <li>Full <b>Playing / Not Playing</b> lists — everyone can see who's in</li>
+            <li>Your row shows a <b>YOU</b> badge once you've picked your name</li>
+            <li>Opting in <b>is</b> checking in for the night's count</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>1:04</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Current Game Day</div><div class="s">Saturday · 6:30 PM · YMCA</div></div><span class="pill g">Opt-in open</span></div>
+          <div class="body">
+            <div class="label">Playing — tap your name</div>
+            <div class="row"><div class="left"><div class="check on">✓</div><div class="who"><div class="name">Alan Cortez <span style="color:var(--yellow);font-size:.7rem">YOU</span></div><div class="sub">Opted in 12:48 PM</div></div></div><span class="status in">In</span></div>
+            <div class="row"><div class="left"><div class="check on">✓</div><div class="who"><div class="name">Dawn Smith</div><div class="sub">Opted in 1:02 PM</div></div></div><span class="status in">In</span></div>
+            <div class="row"><div class="left"><div class="check on">✓</div><div class="who"><div class="name">Stew Meridian</div><div class="sub">Opted in 12:31 PM</div></div></div><span class="status in">In</span></div>
+            <div class="row"><div class="left"><div class="check"></div><div class="who"><div class="name">Sydnee Dalton</div><div class="sub">Not yet</div></div></div><span class="status out">Opt in</span></div>
+            <div class="row"><div class="left"><div class="check"></div><div class="who"><div class="name">Wilson Hulett</div><div class="sub">Not yet</div></div></div><span class="status out">Opt in</span></div>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section class="step" id="s5">
+      <div class="step-grid">
+        <div class="num dark">5</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Opt-in closes</h2><span class="tag live">3 hours out</span></div>
+          <p class="desc">Three hours before first serve, the door shuts — <strong>3:30 PM for a 6:30 PM game</strong>. The list locks, and the night can be built.</p>
+          <ul class="points">
+            <li>No more opt-ins after the deadline</li>
+            <li>Groups &amp; matches <b>open the moment it passes</b></li>
+            <li>Miss the night? It counts toward the <b>miss penalty</b></li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>3:30</span><span class="notch"></span><span>5G</span></div>
+          <div class="body center" style="justify-content:center">
+            <div class="label center">Opt-in closed</div>
+            <div class="bigtime">3:30 <span>PM</span></div>
+            <p class="mini center" style="max-width:220px;margin:6px auto 0">Deadline hit — 3 hours before the 6:30 PM game.</p>
+            <div class="card" style="text-align:left;margin-top:8px"><h4>🔒 &nbsp;List locked — 18 players in</h4><p>Courts are being built from the standings. Groups &amp; matches are now open to view.</p></div>
+            <div class="card" style="text-align:left"><h4>⏱ &nbsp;First serve 6:30 PM</h4><p>Doors open early — check in on the printed sheet when you arrive.</p></div>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section class="step" id="s6">
+      <div class="step-grid">
+        <div class="num">6</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Courts by ranking</h2><span class="tag live">Auto-built</span></div>
+          <p class="desc">At the deadline, courts are <strong>decided by the standings</strong> — top players together, split across the courts that are in. <strong>Every player plays for 60 points a night</strong> — how a court gets there depends on how many players are on it.</p>
+          <ul class="points">
+            <li>Courts of <b>4–6 players</b>, assigned by rank</li>
+            <li><b>Same court all session</b> — partners rotate on your court</li>
+            <li><b>First to the target, win by 1</b> — the target changes with court size:</li>
+          </ul>
+          <div class="breakdown">
+            <div class="b-head">60 POINTS A NIGHT — BY PLAYERS PER COURT</div>
+            <div class="b-row"><div class="b-target">20</div><div><div class="b-main">4 players → games to 20</div><div class="b-sub">3 games a night · no byes — everyone plays every game</div></div></div>
+            <div class="b-row"><div class="b-target">15</div><div><div class="b-main">5 players → games to 15</div><div class="b-sub">5 games a night · 1 BYE per game — 1 player sits out each game</div></div></div>
+            <div class="b-row"><div class="b-target">10</div><div><div class="b-main">6 players → games to 10</div><div class="b-sub">9 games a night · 2 BYEs per game — 2 players sit out each game</div></div></div>
+          </div>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>3:31</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Tonight's Courts</div><div class="s">Built from standings · 3:30 PM</div></div><span class="pill y">Live</span></div>
+          <div class="body">
+            <div class="court"><div class="court-h"><span>Court 1</span><span>Top court</span></div><div class="court-b">
+              <div><span>Stew Meridian</span><span>#1 · 85.2%</span></div>
+              <div><span>Sydnee Dalton</span><span>#2 · 84.1%</span></div>
+              <div><span>Wilson Hulett</span><span>#3 · 82.6%</span></div>
+              <div><span>Alan Cortez</span><span>#4 · 81.9%</span></div>
+            </div></div>
+            <div class="court"><div class="court-h" style="background:#2b3442;color:var(--text)"><span>Court 2</span><span>Next 5</span></div><div class="court-b">
+              <div><span>Dawn Smith</span><span>#5 · 79.4%</span></div>
+              <div><span>+ 4 more players</span><span>by rank</span></div>
+            </div></div>
+            <p class="mini center">Court 1 (4 players) plays to 20 · Court 2 (5 players) plays to 15 with 1 bye a game.</p>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section class="step" id="s7">
+      <div class="step-grid">
+        <div class="num dark">7</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Show up &amp; check off</h2><span class="tag paper">Printed sheet</span></div>
+          <p class="desc">Players arrive, <strong>check off their name on the printed court sheet</strong>, and warm up — practice if they choose, until first serve.</p>
+          <ul class="points">
+            <li>One printed sheet per court, names in rank order</li>
+            <li>A check mark = you're here, no surprises at 6:30</li>
+            <li>Courts are open for <b>practice before play starts</b></li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div style="width:100%;max-width:340px">
+          <div class="sheet-full">
+            <h3>Advanced League — Court Sheet</h3>
+            <p class="s-meta">Session 1 · Saturday 6:30 PM<br>YMCA, 601 26th Ave SE, Moultrie, GA 31768</p>
+            <div class="s-court">
+              <div class="s-court-head"><b>Court 1</b><span>Games to 20</span></div>
+              <ul class="s-players">
+                <li><span class="box">☐</span> Stew Meridian</li>
+                <li><span class="box">☐</span> Sydnee Dalton</li>
+                <li><span class="box">☐</span> Wilson Hulett</li>
+                <li><span class="box">☐</span> Alan Cortez</li>
+              </ul>
+              <div class="s-matches">
+                <div class="s-m-title">Matches</div>
+                <div class="s-match"><b>Round 1:</b> Alan Cortez &amp; Sydnee Dalton vs Stew Meridian &amp; Wilson Hulett &nbsp;____ – ____</div>
+                <div class="s-match"><b>Round 2:</b> Alan Cortez &amp; Stew Meridian vs Sydnee Dalton &amp; Wilson Hulett &nbsp;____ – ____</div>
+                <div class="s-match"><b>Round 3:</b> Alan Cortez &amp; Wilson Hulett vs Sydnee Dalton &amp; Stew Meridian &nbsp;____ – ____</div>
+              </div>
+            </div>
+          </div>
+          <p class="sheet-note">This is the actual printed sheet — Admin → Game day tools → Print Court Sheet.<br><strong style="color:var(--text)">One sheet per court</strong> — every court gets its own sheet, with its own names and its own games. Court 1 has 4 players, so its games are to 20. Check ☐ as you arrive; courts are open for practice until 6:30 PM.</p>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section class="step" id="s8">
+      <div class="step-grid">
+        <div class="num">8</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Your court only</h2><span class="tag live">Player view</span></div>
+          <p class="desc">League starts — and <strong>you only see your own court</strong>. Your games, your partners, your SCORE button. Every other court stays hidden.</p>
+          <ul class="points">
+            <li>One match at a time — the one <b>now playing</b></li>
+            <li>Only players <b>on that court</b> can enter its scores</li>
+            <li>Finished games drop below with their scores</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone light"><div class="screen light">
+          <div class="sbar"><span>6:47</span><span class="notch"></span><span>5G</span></div>
+          <div class="real-head"><div class="rh-t">Current Game Day</div><div class="rh-s">Matches · Court 1 · Player view</div></div>
+          <div class="real-body">
+            <div class="real-label">Now playing</div>
+            <div class="match-card">
+              <div class="mc-num">Match 2</div>
+              <div class="mc-sub">First to 20, win by 1<br>Court 1 · Round 2</div>
+              <div class="mc-team">Alan Cortez &amp; Sydnee Dalton</div>
+              <div class="mc-vs">VS</div>
+              <div class="mc-team">Stew Meridian &amp; Wilson Hulett</div>
+              <div class="score-btn">SCORE</div>
+            </div>
+            <div class="real-label" style="margin-top:4px">Finished</div>
+            <div class="match-card">
+              <div class="mc-num">Match 1</div>
+              <div class="mc-sub">First to 20, win by 1<br>Court 1 · Round 1</div>
+              <div class="mc-team">Alan Cortez &amp; Sydnee Dalton</div>
+              <div class="mc-vs">VS</div>
+              <div class="mc-team">Stew Meridian &amp; Wilson Hulett</div>
+              <div class="mc-score-line">20 – 14</div>
+            </div>
+            <div class="real-note">🔒 &nbsp;Courts 2 &amp; 3 are hidden —<br>you only see the court you're on.</div>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 9 -->
+    <section class="step" id="s9">
+      <div class="step-grid">
+        <div class="num dark">9</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Admin approves the night</h2><span class="tag live">Admin only</span></div>
+          <p class="desc">When the last game ends, <strong>the Admin finishes the game day</strong> in Admin. That locks the night and banks the results.</p>
+          <ul class="points">
+            <li>Admin → Game day tools → <b>Finish game day</b></li>
+            <li>Unscored games? It asks <b>“finish anyway?”</b> first</li>
+            <li>Finishing feeds the night into the <b>standings &amp; archive</b></li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>9:12</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Game Day Tools</div><div class="s">Admin · Signed in as Admin</div></div><span class="pill">Admin</span></div>
+          <div class="body">
+            <div class="label">Game day to finish</div>
+            <div class="card"><h4>Saturday — Week 2</h4><p>All courts done · 12 of 12 games scored</p></div>
+            <div class="dialog"><h4>Finish this game day?</h4><p>If any games were unscored, you'd be asked “finish anyway?” before it locks.</p></div>
+            <div class="btn y">Finish game day</div>
+            <div class="card center"><h4 style="color:var(--green)">✓ This game day is finished</h4><p>Standings updated. The night is archived.</p></div>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 10 -->
+    <section class="step" id="s10">
+      <div class="step-grid">
+        <div class="num">10</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Next week opens</h2><span class="tag live">Rolls forward</span></div>
+          <p class="desc">The moment a night is finished, <strong>Current Game Day rolls forward</strong> — next week's opt-in is already open.</p>
+          <ul class="points">
+            <li>No setup needed — the 8-week schedule carries on</li>
+            <li>Players can opt in for <b>next week right away</b></li>
+            <li>Same rhythm: closes again <b>3:30 PM</b> on game day</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>9:14</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Current Game Day</div><div class="s">Rolled forward automatically</div></div><span class="pill g">Week 3</span></div>
+          <div class="body">
+            <div class="card center"><p style="color:var(--green);font-weight:800;font-size:.78rem;letter-spacing:.07em;text-transform:uppercase;margin-bottom:5px">✓ Week 2 finished</p><h4>Next up — Saturday, Week 3</h4><p>6:30 PM · YMCA · 601 26th Ave SE</p></div>
+            <div class="label">Opt-in — now open</div>
+            <div class="row"><div class="left"><div class="check"></div><div class="who"><div class="name">Alan Cortez <span style="color:var(--yellow);font-size:.7rem">YOU</span></div><div class="sub">Tap to opt in for Week 3</div></div></div><span class="status out">Opt in</span></div>
+            <div class="row"><div class="left"><div class="check on">✓</div><div class="who"><div class="name">Dawn Smith</div><div class="sub">Already in for Week 3</div></div></div><span class="status in">In</span></div>
+            <p class="mini center">Closes Saturday 3:30 PM — 3 hours before the game.</p>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <!-- 11 -->
+    <section class="step" id="s11">
+      <div class="step-grid">
+        <div class="num">11</div>
+        <div class="step-copy">
+          <div class="step-head"><h2>Analytics, stored</h2><span class="tag live">In the app</span></div>
+          <p class="desc">Every point is <strong>recorded and kept</strong>. Players open their own app any time to see where they stand.</p>
+          <ul class="points">
+            <li><b>E/P Diff%</b> ranks the league — earned ÷ possible</li>
+            <li>Wins, losses, points &amp; <b>miss penalties</b> all tracked</li>
+            <li>There in <b>Standings, Members &amp; Dashboard</b> — nothing sent to DUPR</li>
+          </ul>
+        </div>
+        <div class="phone-wrap"><div class="phone"><div class="screen">
+          <div class="sbar"><span>9:20</span><span class="notch"></span><span>5G</span></div>
+          <div class="appbar"><div><div class="t">Standings</div><div class="s">Advanced · After Week 2</div></div><span class="pill y">Saved</span></div>
+          <div class="body">
+            <div class="label" style="display:flex;justify-content:space-between"><span>Player</span><span>E/P% · W–L · Pen</span></div>
+            <div class="srow top"><div class="left"><span class="rank">1</span><span class="sname">Stew Meridian</span></div><span class="sstats">85.2% · 9–3 · 0</span></div>
+            <div class="srow"><div class="left"><span class="rank">2</span><span class="sname">Sydnee Dalton</span></div><span class="sstats">84.1% · 8–4 · 0</span></div>
+            <div class="srow"><div class="left"><span class="rank">3</span><span class="sname">Wilson Hulett</span></div><span class="sstats">82.6% · 8–4 · 0</span></div>
+            <div class="srow"><div class="left"><span class="rank">4</span><span class="sname">Alan Cortez</span></div><span class="sstats">81.9% · 7–5 · 0</span></div>
+            <div class="srow"><div class="left"><span class="rank">5</span><span class="sname">Dawn Smith</span></div><span class="sstats">79.4% · 6–6 · 2.5</span></div>
+            <p class="mini">Earned / Possible shown on each player's profile, with points for and against — stored in the app all season.</p>
+            <div style="display:flex;gap:6px"><div class="btn o" style="flex:1;min-height:38px;font-size:.76rem;padding:8px 4px">Members</div><div class="btn o" style="flex:1;min-height:38px;font-size:.76rem;padding:8px 4px">Dashboard</div><div class="btn y" style="flex:1;min-height:38px;font-size:.76rem;padding:8px 4px">Standings</div></div>
+          </div>
+        </div></div></div>
+      </div>
+    </section>
+
+  </main>
+
+  <section class="textview" id="textview">
+    <p class="tv-title">The whole flow, as plain text</p>
+    <p class="tv-sub">The same eleven steps with no screens — easy to read, copy, or paste into a text message.</p>
+    <pre id="flowtext">LEAGUE NIGHT FLOW — MOULTRIE PICKLEBALL ASSOCIATION
+One league night, end to end, at the YMCA, 601 26th Ave SE, Moultrie, GA.
+First serve 6:30 PM · Opt-in closes 3:30 PM · 60 points a night — games to 20 / 15 / 10 by court size.
+
+1. ANNOUNCED
+The league goes out by email and text. The app writes the announcement in Admin → Announce — Alan sends it from his phone in one tap, by email or by text. Copy buttons stay there as a backup.
+
+2. PAY AT THE YMCA
+Players pay however the YMCA sees fit — on the YMCA's own system (a proposed Pickleball tab on the YMCA's ReClique / Core page), not in the league app. There are member and non-member rates, set by the YMCA. YMCA of the Georgia Sunbelt — Moultrie.
+
+3. PAID / UNPAID — designed, needs the YMCA payment path
+Alan sees who has paid and who hasn't in Admin → Registrations, so nobody slips through on game night. Honest status: this step is designed, not live yet. There is no payment feed from the YMCA into the app today, so the Paid marker isn't automatic — and the app doesn't send Alan a push notification today. It turns on when the YMCA payment path connects.
+
+4. OPT-IN OPENS
+For each game night, players tap their own name and opt in. Only you can opt yourself in or out. Everyone can see the full Playing / Not Playing lists, your row shows a YOU badge once you've picked your name, and opting in is checking in for the night's count.
+
+5. OPT-IN CLOSES — 3 hours out
+Three hours before first serve, the door shuts — 3:30 PM for a 6:30 PM game. No more opt-ins after the deadline. Groups and matches open the moment it passes. Miss the night and it counts toward the miss penalty.
+
+6. COURTS BY RANKING — auto-built
+At the deadline, courts are decided by the standings — top players together, split across the courts that are in. Courts of 4–6 players, same court all session, partners rotate on your court. Every player plays for 60 points a night, first to the target, win by 1:
+- 4 players → games to 20 · 3 games a night · no byes
+- 5 players → games to 15 · 5 games a night · 1 BYE per game
+- 6 players → games to 10 · 9 games a night · 2 BYEs per game
+
+7. SHOW UP &amp; CHECK OFF — printed sheet
+Players arrive, check off their name on the printed court sheet, and warm up — practice if they choose, until first serve. One printed sheet per court, names in rank order. A check mark means you're here, no surprises at 6:30.
+
+8. YOUR COURT ONLY — player view
+League starts — and you only see your own court: your games, your partners, your SCORE button. Every other court stays hidden. One match at a time, only players on that court can enter its scores, and finished games drop below with their scores.
+
+9. ADMIN APPROVES THE NIGHT — Admin only
+When the last game ends, the Admin finishes the game day in Admin → Game day tools → Finish game day. Unscored games? It asks "finish anyway?" first. Finishing locks the night and feeds it into the standings and archive.
+
+10. NEXT WEEK OPENS — rolls forward
+The moment a night is finished, Current Game Day rolls forward — next week's opt-in is already open. No setup needed, the 8-week schedule carries on, and it closes again at 3:30 PM on game day.
+
+11. ANALYTICS, STORED
+Every point is recorded and kept. E/P Diff% ranks the league (earned ÷ possible), with wins, losses, points, and miss penalties all tracked. It's there in Standings, Members, and Dashboard — nothing is sent to DUPR.
+
+Still waiting on the YMCA: everything in this flow is in the app today except Step 3. Paid / Unpaid only becomes automatic once the YMCA's payment path (Step 2) feeds the app.</pre>
+    <button class="tv-btn" id="copytext" type="button">Copy the text</button>
+  </section>
+
+  <footer>
+    <p class="f-title">The one piece still waiting on the YMCA</p>
+    <p>Everything in this flow is in the app today — <strong>except Step 3</strong>. Paid / Unpaid only becomes automatic once the YMCA's payment path (Step 2) feeds the app. Until then, that step stays labeled <strong>“Designed — needs the YMCA payment path.”</strong></p>
+  </footer>
+  <p class="endnote">Moultrie Pickleball Association · YMCA, 601 26th Ave SE, Moultrie, GA 31768 · Preview — screens are sketches of the real app flow.</p>
+</div>
+
+<script>
+(function(){
+  var bar=document.getElementById('progress');
+  function onScroll(){
+    var h=document.documentElement;
+    var max=h.scrollHeight-h.clientHeight;
+    bar.style.width=(max>0?(h.scrollTop/max)*100:0)+'%';
+  }
+  document.addEventListener('scroll',onScroll,{passive:true}); onScroll();
+
+  var links={};
+  document.querySelectorAll('#stepnav a').forEach(function(a){ links[a.getAttribute('data-step')]=a; });
+  if('IntersectionObserver' in window){
+    var obs=new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){
+          Object.keys(links).forEach(function(k){ links[k].classList.remove('active'); });
+          var a=links[e.target.id]; if(a) a.classList.add('active');
+        }
+      });
+    },{rootMargin:'-30% 0px -55% 0px'});
+    document.querySelectorAll('.step').forEach(function(s){ obs.observe(s); });
+  }
+
+  var copyBtn=document.getElementById('copytext');
+  var flowText=document.getElementById('flowtext');
+  if(copyBtn&&flowText){
+    copyBtn.addEventListener('click',function(){
+      var done=function(){ copyBtn.textContent='Copied ✓'; setTimeout(function(){ copyBtn.textContent='Copy the text'; },2000); };
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(flowText.textContent).then(done,function(){ fallback(); });
+      } else { fallback(); }
+      function fallback(){
+        var r=document.createRange(); r.selectNodeContents(flowText);
+        var sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        try{ document.execCommand('copy'); done(); }catch(e){}
+        sel.removeAllRanges();
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>
