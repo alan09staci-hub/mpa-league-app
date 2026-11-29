@@ -644,6 +644,62 @@ function userIsTyping() {
 }
 // ---------- /Refresh on return ----------
 
+// ---------- Quiet auto-refresh ----------
+// The 30s auto-refresh on game days and night pages used to rebuild the
+// whole page on every tick — so the page flickered and the scroll jumped
+// even when nothing had changed (Alan reported it on the RSVPs tab,
+// 2026-11-29). Now each tick fetches the page's data first, compares it
+// with the payload the page was last rendered from, and skips the
+// re-render entirely when nothing changed. The comparison is on the API
+// data, not the rendered HTML: the deadline countdown is computed
+// client-side and changes every minute, so it must never count as a
+// change (it just goes stale until the next real change re-renders).
+// When the data DID change, the re-render keeps the user's place: scroll
+// position, and the RSVP search boxes (a refresh used to wipe a typed search).
+let lastRefreshPage = null;
+let lastRefreshKey = null;
+function refreshPayloadKey(data) { return JSON.stringify(data); }
+function noteRenderedData(page, data) { lastRefreshPage = page; lastRefreshKey = refreshPayloadKey(data); }
+function isFreshData(page, data) { return lastRefreshPage !== page || lastRefreshKey !== refreshPayloadKey(data); }
+// Re-render keeping the user's place: scroll position, plus the RSVP
+// search boxes (restored value + an input event so the filter re-applies).
+async function refreshRender(renderFn) {
+  const y = window.scrollY;
+  const searches = ['searchP', 'searchN'].map((id) => {
+    const el = document.getElementById(id);
+    return el ? { id, value: el.value } : null;
+  }).filter(Boolean);
+  await renderFn();
+  searches.forEach(({ id, value }) => {
+    const el = document.getElementById(id);
+    if (el && value) { el.value = value; el.dispatchEvent(new Event('input')); }
+  });
+  window.scrollTo(0, y);
+}
+// Fetch fresh data for a page; re-render (keeping the user's place) only
+// when the payload changed since that page was last rendered. A failed
+// fetch — or a failed render — just skips this cycle; the next tick retries.
+async function quietRefresh(page, fetchFn, renderFn) {
+  let fresh;
+  try { fresh = await fetchFn(); } catch { return false; }
+  if (!isFreshData(page, fresh)) return false;
+  try { await refreshRender(() => renderFn(fresh)); } catch { return false; }
+  return true;
+}
+// One source of truth for the fetch URL each renderer (and its 30s tick)
+// uses, so the tick always compares the same payload the page renders.
+function gameDayUrl(leagueId, sessionId) {
+  const id = getIdentity();
+  return `/api/leagues/${leagueId}/sessions/${sessionId}${id ? `?viewer=${id.personId}` : ''}`;
+}
+function rrEventUrl(id, archived) {
+  return archived ? `/api/admin/archive/rr/${id}` : `/api/round-robin/events/${id}${viewerQs()}`;
+}
+function brEventUrl(id, archived) {
+  return archived ? `/api/admin/archive/bracket/${id}` : `/api/bracket/events/${id}${viewerQs()}`;
+}
+// ---------- /Quiet auto-refresh ----------
+
 let currentBuild = null; // build id of the code this tab loaded (from /api/version at boot)
 let returnRefreshRunning = false;
 async function handleReturnToTab() {
@@ -1594,13 +1650,15 @@ function openAllDays(league, sessions) {
 // ---------- game day ----------
 let gdTab = 'rsvps';
 let scoreMatchId = null; // id of the match open in the dedicated score view (pauses the 30s auto-refresh)
-async function renderGameDay(leagueId, sessionId) {
+async function renderGameDay(leagueId, sessionId, opts = {}) {
   const adminView = location.hash.includes('view=organizer');
-  app.innerHTML = `<p class="muted">Loading game day…</p>`;
+  // A quiet refresh (the 30s tick) re-renders over the page that is
+  // already showing — flashing "Loading game day…" would defeat the point.
+  if (!opts.quiet) app.innerHTML = `<p class="muted">Loading game day…</p>`;
   try {
     const id = getIdentity();
-    const viewer = id ? `?viewer=${id.personId}` : '';
-    const data = await api(`/api/leagues/${leagueId}/sessions/${sessionId}${viewer}`);
+    const data = opts.data || await api(gameDayUrl(leagueId, sessionId));
+    noteRenderedData(`gd:${leagueId}:${sessionId}`, data);
     const { league, session, window: win, counts, playing, notPlaying, matches, groups, myCourt, warnings } = data;
     const rosterMap = new Map();
     [...playing, ...notPlaying].forEach((p) => rosterMap.set(p.person_id, p.name));
@@ -1635,16 +1693,19 @@ async function renderGameDay(leagueId, sessionId) {
     if (gdTab === 'rsvps') renderRsvps(leagueId, sessionId, data, id);
     if (gdTab === 'groups') renderGroups(data, id);
     if (gdTab === 'matches') renderMatches(leagueId, sessionId, data, id);
-   // Refresh quietly, but never while the player is typing a score.
-clearInterval(refreshTimer);
-refreshTimer = setInterval(() => {
-
-      const ae = document.activeElement;
-      if (ae && ae.tagName === 'INPUT') return;
-      if (scoreMatchId) return;
-      if (modalRoot.innerHTML) return;
-      renderGameDay(leagueId, sessionId);
-    }, 30000);
+  // Refresh quietly: fetch first, and re-render only when the data
+  // actually changed — otherwise the page flickers for nothing. Never
+  // while the player is typing a score.
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(async () => {
+    const ae = document.activeElement;
+    if (ae && ae.tagName === 'INPUT') return;
+    if (scoreMatchId) return;
+    if (modalRoot.innerHTML) return;
+    await quietRefresh(`gd:${leagueId}:${sessionId}`,
+      () => api(gameDayUrl(leagueId, sessionId)),
+      (fresh) => renderGameDay(leagueId, sessionId, { quiet: true, data: fresh }));
+  }, 30000);
   } catch (e) {
     clearInterval(refreshTimer);
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div><p><a href="#/league/${leagueId}">&larr; Back to league</a></p>`;
@@ -4922,9 +4983,7 @@ async function renderRREvent(id, opts = {}) {
   // scores are never wiped mid-entry.
   clearInterval(refreshTimer);
   if (archived) rrScoreMatchId = null; // archived nights never open a score screen
-  const data = await api(archived
-    ? `/api/admin/archive/rr/${id}`
-    : `/api/round-robin/events/${id}${viewerQs()}`).catch((e) => ({ error: e.message }));
+  const data = opts.data || await api(rrEventUrl(id, archived)).catch((e) => ({ error: e.message }));
   if (data.error || !data.event) {
     app.innerHTML = archived
       ? `<div class="fin-dark">${finBackBar('rr', id, 'finished')}<p>${esc(data.error || 'Not found.')}</p></div>`
@@ -4935,6 +4994,7 @@ async function renderRREvent(id, opts = {}) {
   // Rotating nights have their own page (players, not teams) — the fixed
   // path below is untouched.
   if (data.event.format === 'rotating') { renderRotEvent(id, data, opts); return; }
+  noteRenderedData(`rr:${id}`, data);
   const { event, teams, solos = [], matches, standings, payouts, byes, isAdmin } = data;
   // "View as player": when an Admin flips the switch, the page renders
   // exactly as a player sees it — every admin-control gate below reads
@@ -5381,12 +5441,14 @@ async function renderRREvent(id, opts = {}) {
     };
   }
   if (!rrScoreMatchId) {
-    refreshTimer = setInterval(() => {
+    refreshTimer = setInterval(async () => {
       // Don't wipe a join in progress — if the viewer is typing in the
       // join box, skip this refresh cycle.
       const ae = document.activeElement;
       if (ae && ae.closest && ae.closest('#rr-join-box')) return;
-      renderRREvent(id, opts);
+      await quietRefresh(`rr:${id}`,
+        () => api(rrEventUrl(id, archived)),
+        (fresh) => renderRREvent(id, { ...opts, data: fresh }));
     }, 30000);
   }
 }
@@ -5457,9 +5519,7 @@ async function renderRotEvent(id, data, opts = {}) {
   clearInterval(refreshTimer);
   if (archived) rrScoreMatchId = null; // archived nights never open a score screen
   if (!data) {
-    data = await api(archived
-      ? `/api/admin/archive/rr/${id}`
-      : `/api/round-robin/events/${id}${viewerQs()}`).catch((e) => ({ error: e.message }));
+    data = await api(rrEventUrl(id, archived)).catch((e) => ({ error: e.message }));
     if (data.error || !data.event) {
       app.innerHTML = archived
         ? `<div class="fin-dark">${finBackBar('rr', id, 'finished')}<p>${esc(data.error || 'Not found.')}</p></div>`
@@ -5468,6 +5528,7 @@ async function renderRotEvent(id, data, opts = {}) {
       return;
     }
   }
+  noteRenderedData(`rr-rot:${id}`, data);
   const { event, players, matches, standings, byes, mainPlayerId, rotatorIds, isAdmin } = data;
   // "View as player": when an Admin flips the switch, the page renders
   // exactly as a player sees it — every admin-control gate below reads
@@ -5838,8 +5899,15 @@ async function renderRotEvent(id, data, opts = {}) {
       renderRotEvent(id, data, opts);
     };
   });
-  refreshTimer = setInterval(() => {
-    if (document.getElementById('rr-join-box')) renderRotEvent(id);
+  refreshTimer = setInterval(async () => {
+    // Only the join view refreshes, and never while the viewer is typing
+    // in the join box — same guard as the fixed-team night.
+    if (!document.getElementById('rr-join-box')) return;
+    const ae = document.activeElement;
+    if (ae && ae.closest && ae.closest('#rr-join-box')) return;
+    await quietRefresh(`rr-rot:${id}`,
+      () => api(rrEventUrl(id, archived)),
+      (fresh) => renderRotEvent(id, fresh, opts));
   }, 30000);
 }
 
@@ -6007,9 +6075,7 @@ async function renderBrEvent(id, opts = {}) {
   // open, so typed scores are never wiped mid-entry.
   clearInterval(refreshTimer);
   if (archived) brScoreMatchId = null; // archived nights never open a score screen
-  const data = await api(archived
-    ? `/api/admin/archive/bracket/${id}`
-    : `/api/bracket/events/${id}${viewerQs()}`).catch((e) => ({ error: e.message }));
+  const data = opts.data || await api(brEventUrl(id, archived)).catch((e) => ({ error: e.message }));
   if (data.error || !data.event) {
     app.innerHTML = archived
       ? `<div class="fin-dark">${finBackBar('bracket', id, 'finished')}<p>${esc(data.error || 'Not found.')}</p></div>`
@@ -6017,6 +6083,7 @@ async function renderBrEvent(id, opts = {}) {
     if (archived) wireFinBar();
     return;
   }
+  noteRenderedData(`br:${id}`, data);
   const { event, teams, solos = [], matches, podium, records, payouts, isAdmin } = data;
   // "View as player": when an Admin flips the switch, the page renders
   // exactly as a player sees it — every admin-control gate below reads
@@ -6606,12 +6673,14 @@ async function renderBrEvent(id, opts = {}) {
     };
   }
   if (!brScoreMatchId) {
-    refreshTimer = setInterval(() => {
+    refreshTimer = setInterval(async () => {
       // Don't wipe a join in progress — if the viewer is typing in the
       // join box, skip this refresh cycle.
       const ae = document.activeElement;
       if (ae && ae.closest && ae.closest('#br-join-box')) return;
-      renderBrEvent(id);
+      await quietRefresh(`br:${id}`,
+        () => api(brEventUrl(id, archived)),
+        (fresh) => renderBrEvent(id, { ...opts, data: fresh }));
     }, 30000);
   }
 }
