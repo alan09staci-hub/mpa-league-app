@@ -1,7 +1,7 @@
 'use strict';
 // Shared helpers for leagues / sessions / standings / schedules.
 const { pool } = require('../db');
-const { addHours, zonedToUtc } = require('./time');
+const { TZ, addHours, zonedToUtc } = require('./time');
 const { generateSchedule, matchKey } = require('./schedule');
 const { computeStandings } = require('./standings');
 
@@ -271,6 +271,14 @@ function weeklyDates(startDateStr, count = 8) {
   return out;
 }
 
+// Weekday name for a YYYY-MM-DD date, matching the move-a-game-day label
+// in server/routes/api.js. Sessions are labeled by their own date's
+// weekday, not the league's nominal day, so a league on mixed weekdays
+// reads Thursday Night / Friday Night / Monday Night as the dates fall.
+function weekdayName(dateStr) {
+  return new Date(dateStr + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long' });
+}
+
 async function createLeagueWithSessions(client, fields) {
   const {
     name, type, skill, format, day, time, season = '',
@@ -297,9 +305,9 @@ async function createLeagueWithSessions(client, fields) {
     'INSERT INTO league_settings (league_id, registration_open) VALUES ($1, TRUE)',
     [league.id]
   );
-  const label = `${day} Night`;
   for (let i = 0; i < dates.length; i++) {
     const startsAt = zonedToUtc(dates[i], time);
+    const label = `${weekdayName(dates[i])} Night`;
     await client.query(
       `INSERT INTO sessions (league_id, session_number, date, starts_at, label)
        VALUES ($1,$2,$3,$4,$5)`,
@@ -344,6 +352,7 @@ module.exports = {
   rebuildInPlace,
   findOrCreatePerson,
   weeklyDates,
+  weekdayName,
   createLeagueWithSessions,
   dateOnly,
   normalizeLeague,

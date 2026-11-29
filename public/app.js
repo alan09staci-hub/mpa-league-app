@@ -325,6 +325,30 @@ function skillRangeError(skill, rating, label = 'DUPR rating') {
   if (r < lo || r > hi) return `Your ${label} ${r} is outside this league's skill range (${skill}).`;
   return null;
 }
+// ---------- Create-a-league game days ----------
+// Same-day-every-week mode: the first `day` on or after `start`, then 7
+// more weekly dates. Returns 8 YYYY-MM-DD strings.
+function weeklyGameDates(start, day) {
+  const dayNum = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 }[day];
+  const d = new Date(start + 'T12:00:00');
+  while (d.getDay() !== dayNum) d.setDate(d.getDate() + 1);
+  const dates = [];
+  for (let i = 0; i < 8; i++) {
+    const c = new Date(d.getTime() + i * 7 * 86400000);
+    dates.push(`${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`);
+  }
+  return dates;
+}
+// Pick-each-day mode: 8 empty date inputs, Week 1..Week 8.
+function clPickDatesHtml() {
+  return `<p class="fineprint">Pick each game day — the days can be different weekdays.</p>` +
+    Array.from({ length: 8 }, (_, i) => `<label>Week ${i + 1}</label><input type="date" class="cl-date">`).join('');
+}
+// Pick-each-day mode needs all 8 dates before the league can be created.
+function clPickError(mode, count) {
+  return mode === 'pick' && count !== 8 ? 'Pick all 8 game days before creating the league.' : null;
+}
+// ---------- /Create-a-league game days ----------
 // A DUPR ID is exactly 6 letters and numbers (e.g. 7D6WR0). Blank is fine —
 // self-rated members have no DUPR ID yet. Normalizes to uppercase so
 // "pw5jnx" passes and is stored as "PW5JNX".
@@ -2032,6 +2056,12 @@ async function renderAdminBody(leagues, league, me) {
       <div><label>Season</label><select id="cl-season"><option value="">Not set</option><option>Winter 2026</option><option>Spring 2027</option><option>Summer 2027</option><option>Fall 2027</option></select></div>
       <div><label>Max players</label><input type="number" id="cl-max" value="36" min="4" max="36"><p class="fineprint">Max 36 players, max 6 courts.</p></div>
     </div>
+    <div class="field-row">
+      <div><label>Game days</label><select id="cl-date-mode">
+        <option value="weekly" selected>Same day every week</option>
+        <option value="pick">Pick each day</option>
+      </select><p class="fineprint">Same day: pick the day above and generate 8 weekly dates. Pick each day: choose all 8 dates yourself — the days can be different weekdays.</p></div>
+    </div>
     <div class="btnrow"><button class="btn secondary small" id="cl-gen-dates">Generate the 8 weekly dates</button></div>
     <div id="cl-dates"><p class="fineprint">Pick the start date and day above, then generate the 8 weekly game days. Each week's date can be edited — move a week that falls on a holiday or during school vacation.</p></div>
     <div class="btnrow"><button class="btn" id="cl-create">Create league</button></div>
@@ -2647,17 +2677,25 @@ async function renderAdminBody(leagues, league, me) {
       const start = document.getElementById('cl-start').value;
       const day = document.getElementById('cl-day').value;
       if (!start) { toast('Pick the season start date first.'); return; }
-      const dayNum = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 }[day];
-      const d = new Date(start + 'T12:00:00');
-      while (d.getDay() !== dayNum) d.setDate(d.getDate() + 1);
-      const dates = [];
-      for (let i = 0; i < 8; i++) {
-        const c = new Date(d.getTime() + i * 7 * 86400000);
-        dates.push(`${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`);
-      }
+      const dates = weeklyGameDates(start, day);
       document.getElementById('cl-dates').innerHTML =
         `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before creating the league.</p>` +
         dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="cl-date" value="${dt}">`).join('');
+    };
+  }
+  // ---- create-a-league date mode: same day weekly vs pick each day ----
+  const modeSel = document.getElementById('cl-date-mode');
+  const datesBox = document.getElementById('cl-dates');
+  if (modeSel && datesBox) {
+    const weeklyHtml = datesBox.innerHTML;
+    modeSel.onchange = () => {
+      if (modeSel.value === 'pick') {
+        if (genBtn) genBtn.style.display = 'none';
+        datesBox.innerHTML = clPickDatesHtml();
+      } else {
+        if (genBtn) genBtn.style.display = '';
+        datesBox.innerHTML = weeklyHtml;
+      }
     };
   }
   const createBtn = document.getElementById('cl-create');
@@ -2666,6 +2704,9 @@ async function renderAdminBody(leagues, league, me) {
       const err = document.getElementById('cl-err');
       try {
         const dateInputs = [...document.querySelectorAll('.cl-date')].map((i) => i.value).filter(Boolean);
+        const modeEl = document.getElementById('cl-date-mode');
+        const pickErr = clPickError(modeEl ? modeEl.value : 'weekly', dateInputs.length);
+        if (pickErr) { err.textContent = pickErr; return; }
         const payload = {
           name: document.getElementById('cl-name').value.trim(),
           type: document.getElementById('cl-type').value,
