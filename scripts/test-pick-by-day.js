@@ -144,7 +144,8 @@ check(visibleSessions(allSessions.slice(0, 5)).length === 5, 'visibleSessions ke
 check(appJs.includes('const shown = visibleSessions(sessions);'), 'league page next line uses visibleSessions');
 check(appJs.includes('for (const s of visibleSessions(sessions))'), 'schedule tab lists only visible sessions');
 check(appJs.includes('${visibleSessions(sessions).map((s) =>'), 'all-days modal lists only visible sessions');
-check(appJs.includes('const dayLines = visibleSessions(sessions).map((s) => {'), 'announce draft game days list only visible sessions');
+check(appJs.includes('const shown = [...visibleSessions(sessions)].sort('), 'announce draft builds from visible sessions only (fillers dropped, sorted)');
+check(appJs.includes('const dayLines = shown.map((s) => {'), 'announce draft game days list only visible sessions');
 check((appJs.match(/s\.auto_filled \? ' · filled in automatically' : ''/g) || []).length === 2,
   'Admin game-day tools mark filled sessions in both pickers');
 

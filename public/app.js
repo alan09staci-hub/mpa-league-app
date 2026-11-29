@@ -2382,6 +2382,7 @@ async function renderAdminBody(leagues, league, me) {
     <label>League</label>
     <select id="an-league">${leagues.map((l) => `<option value="${l.id}" ${league && l.id === league.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
     <div class="btnrow"><button class="btn" id="an-gen">Write the announcement</button></div>
+    <label><input type="checkbox" id="an-free"${announceFreeLeague ? ' checked' : ''}> Free league — leave the fee out of this announcement</label>
     <div id="an-out"><p class="fineprint">Picks the league and writes an advertising email and a shorter text version from that league's saved record. Nothing is sent by the app — copy the drafts and send them from your own email or phone.</p></div>
     <div class="card"><h3>Custom message — pick who it goes to</h3>
       <p class="muted small">Type any message and choose who gets it — just yourself to test it, everyone, or pick names. Nothing is sent by the app; it opens your Messages app with the message filled in and only the people you picked.</p>
@@ -3484,18 +3485,35 @@ async function renderAdminBody(leagues, league, me) {
       try {
         if (mode === 'all') {
           const data = await api('/api/admin/announce-all');
+          lastAnnounce = { mode, data };
           out.innerHTML = announceAllHtml(data);
         } else if (mode === 'join') {
           const data = await api('/api/admin/announce-all');
+          lastAnnounce = { mode, data };
           out.innerHTML = announceJoinHtml(data);
         } else {
           const lid = +document.getElementById('an-league').value;
           const data = await api(`/api/admin/leagues/${lid}/announce`);
-          out.innerHTML = announceHtml(data);
+          lastAnnounce = { mode, data };
+          out.innerHTML = announceHtml({ ...data, free: announceFreeLeague });
         }
         wireAnnounceCopy();
       } catch (e) { out.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; }
     };
+    // Free-league checkbox: only the single-league draft carries a fee
+    // line, so only it re-renders when the box flips (and only when its
+    // draft is already on screen).
+    const anFree = document.getElementById('an-free');
+    if (anFree) {
+      anFree.onchange = () => {
+        announceFreeLeague = anFree.checked;
+        const out = document.getElementById('an-out');
+        if (out && lastAnnounce && lastAnnounce.mode === 'one' && document.getElementById('an-email-body')) {
+          out.innerHTML = announceHtml({ ...lastAnnounce.data, free: announceFreeLeague });
+          wireAnnounceCopy();
+        }
+      };
+    }
   }
 
   // ---- custom message: pick recipients, send by text ----
@@ -3544,24 +3562,83 @@ async function renderAdminBody(leagues, league, me) {
   }, 30000);
 }
 
+// Announce drafts: whether the single-league draft leaves the fee out
+// (a free league / test run). Module state so it survives Admin
+// re-renders within the page session; never persisted, defaults off.
+// lastAnnounce is the last draft "Write the announcement" fetched, so
+// flipping the Free checkbox can re-render it without another fetch.
+let announceFreeLeague = false;
+let lastAnnounce = null;
+
 // ---------- announce drafts (client-side; nothing is sent) ----------
-function announceHtml({ league, sessions, members, memberCount, withEmail, withPhone }) {
-  const dayLines = visibleSessions(sessions).map((s) => {
+// ---------- Announce draft (single league; pure) ----------
+// The drafts are built from the nights the players actually see —
+// visibleSessions() drops the auto-filled filler weeks that pad a season
+// to 8, so a picked set of 5 nights is announced as 5 nights ending on
+// the last picked night, not as "8 weeks" ending on a filler date. The
+// weekday word comes from those nights too: one shared weekday keeps its
+// word ("Saturdays"), mixed weekdays get no day word at all.
+// A free league (a test run) leaves the fee out entirely; the checkbox
+// in the Announce section controls it per announcement. Extracted by
+// scripts/test-announce-draft.js — keep the markers.
+// ---------- Announce draft helpers (extracted by test-announce-draft.js) ----------
+function announceNightsLabel(n) {
+  if (n === 8) return '8 weeks';
+  if (n === 1) return '1 night';
+  return `${n} nights`;
+}
+
+// The weekday word for the header ("Saturdays"), from the nights the
+// players see. Returns null when the nights fall on different weekdays
+// (or there are no visible sessions) — the drafts then give just the time.
+function announceDayLabel(shown) {
+  if (!shown.length) return null;
+  const days = new Set(shown.map((s) => asLocalDate(s.date).getDay()));
+  if (days.size !== 1) return null;
+  return `${asLocalDate(shown[0].date).toLocaleDateString('en-US', { weekday: 'long' })}s`;
+}
+
+// First and last night the players see, as date strings for fmtDateShort.
+// Falls back to the league's stored start/stop when there are no visible
+// sessions at all.
+function announceDateRange(shown, league) {
+  if (!shown.length) return { start: league.start_date, end: league.stop_date };
+  return { start: shown[0].date, end: shown[shown.length - 1].date };
+}
+
+// The draft wording for one league: subject, plain-text email, rich email
+// body and text message. free=false reproduces today's draft exactly for
+// a full 8-week league (same weekday, same dates, same fee line).
+function announceDraft({ league, sessions, free = false }) {
+  const shown = [...visibleSessions(sessions)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const dayLines = shown.map((s) => {
     const d = asLocalDate(s.date);
     return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   });
   const subject = `New MPA league: ${league.name} — join now`;
+  const dayLabel = shown.length ? announceDayLabel(shown) : `${league.day}s`;
+  const range = announceDateRange(shown, league);
+  const time = fmtClock(league.time);
+  const dayTime = dayLabel ? `${dayLabel} at ${time}` : time;
+  const headerLine = `${dayTime} · Season ${league.season || 'not set'} · ${fmtDateShort(range.start)} – ${fmtDateShort(range.end)}`;
+  const nightsLabel = shown.length ? announceNightsLabel(shown.length) : '8 weeks';
+  const feeLineText = free
+    ? `It's free — nothing to pay for this league.`
+    : `Joining costs $20 (YMCA member) / $40 (non-member), paid on ReClique: ${RECLIQUE_URL}`;
+  const feeLineHtml = free
+    ? `<p>It's free — nothing to pay for this league.</p>`
+    : `<p>Joining costs $20 (YMCA member) / $40 (non-member), paid on ReClique: <a href="${RECLIQUE_URL}">${RECLIQUE_URL}</a></p>`;
   const emailText = [
     `A new MPA league is open: ${league.name}`,
     ``,
     `${league.type} · Skill ${league.skill} · ${league.format}`,
-    `${league.day}s at ${fmtClock(league.time)} · Season ${league.season || 'not set'} · ${fmtDateShort(league.start_date)} – ${fmtDateShort(league.stop_date)}`,
+    headerLine,
     `At the YMCA, 601 26th Ave SE, Moultrie, GA 31768`,
     ``,
     `Game days:`,
-    ...dayLines.map((d) => `• ${d} at ${fmtClock(league.time)}`),
+    ...dayLines.map((d) => `• ${d} at ${time}`),
     ``,
-    `Joining costs $20 (YMCA member) / $40 (non-member), paid on ReClique: ${RECLIQUE_URL}`,
+    feeLineText,
     ``,
     `Three steps to join:`,
     `1. Get a free DUPR account: ${DUPR_SIGNUP_URL}`,
@@ -3574,21 +3651,27 @@ function announceHtml({ league, sessions, members, memberCount, withEmail, withP
   ].join('\n');
   const emailBodyHtml = [
     `<p><strong>A new MPA league is open: ${esc(league.name)}</strong></p>`,
-    `<p>${esc(league.type)} · Skill ${esc(league.skill)} · ${esc(league.format)}<br>${esc(league.day)}s at ${esc(fmtClock(league.time))} · Season ${esc(league.season || 'not set')} · ${fmtDateShort(league.start_date)} – ${fmtDateShort(league.stop_date)}<br>At the YMCA, 601 26th Ave SE, Moultrie, GA 31768</p>`,
-    `<p><strong>Game days:</strong><br>${dayLines.map((d) => `• ${esc(d)} at ${esc(fmtClock(league.time))}`).join('<br>')}</p>`,
-    `<p>Joining costs $20 (YMCA member) / $40 (non-member), paid on ReClique: <a href="${RECLIQUE_URL}">${RECLIQUE_URL}</a></p>`,
+    `<p>${esc(league.type)} · Skill ${esc(league.skill)} · ${esc(league.format)}<br>${esc(dayTime)} · Season ${esc(league.season || 'not set')} · ${fmtDateShort(range.start)} – ${fmtDateShort(range.end)}<br>At the YMCA, 601 26th Ave SE, Moultrie, GA 31768</p>`,
+    `<p><strong>Game days:</strong><br>${dayLines.map((d) => `• ${esc(d)} at ${esc(time)}`).join('<br>')}</p>`,
+    feeLineHtml,
     `<p><strong>Three steps to join:</strong><br>1. Get a free DUPR account: <a href="${DUPR_SIGNUP_URL}">${DUPR_SIGNUP_URL}</a><br>2. Become a free MPA member<br>3. Join the league — sign up here: <a href="${APP_URL}/#/join/${league.id}">${APP_URL}/#/join/${league.id}</a></p>`,
     `<p><em>Tip: if the DUPR link won't open from your email or text, copy it and paste it into Safari.</em></p>`,
     `<p>Moultrie Pickleball Association</p>`,
   ].join('');
+  const textDayTime = dayLabel ? `${dayLabel} ${time}` : time;
   const textDraft = [
-    `New MPA league: ${league.name} — ${league.format}, ${league.day}s ${fmtClock(league.time)} at the YMCA in Moultrie.`,
-    `Starts ${fmtDateShort(league.start_date)}, 8 weeks. $20 member / $40 non-member.`,
+    `New MPA league: ${league.name} — ${league.format}, ${textDayTime} at the YMCA in Moultrie.`,
+    `Starts ${fmtDateShort(range.start)}, ${nightsLabel}. ${free ? 'Free.' : '$20 member / $40 non-member.'}`,
     `Sign up (about 2 minutes): ${APP_URL}/#/join/${league.id}`,
     `Need a DUPR account first (free): ${DUPR_SIGNUP_URL}`,
     `Tip: if the DUPR link won't open from your email or text, copy it and paste it into Safari.`,
     `— Moultrie Pickleball Association`,
   ].join('\n');
+  return { subject, emailText, emailBodyHtml, textDraft };
+}
+
+function announceHtml({ league, sessions, members, memberCount, withEmail, withPhone, free = false }) {
+  const { subject, emailText, emailBodyHtml, textDraft } = announceDraft({ league, sessions, free });
   const emails = members.filter((m) => m.email).map((m) => m.email).join(', ');
   const phones = members.filter((m) => m.phone).map((m) => m.phone).join(', ');
   return `
@@ -3613,6 +3696,7 @@ function announceHtml({ league, sessions, members, memberCount, withEmail, withP
     </div>
     <div id="an-data" data-emails="${esc(emails)}" data-phones="${esc(phones)}" data-email-text="${esc(emailText)}" hidden></div>`;
 }
+// ---------- /Announce draft helpers ----------
 
 // ---------- all-leagues announcement (client-side; nothing is sent) ----------
 // Lists every league with registration open, so each person picks the one
