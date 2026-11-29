@@ -79,7 +79,23 @@ router.get('/leagues', (req, res) =>
         WHERE l.deleted_at IS NULL
         ORDER BY l.start_date ASC`
     );
-    res.json({ leagues: rows.map(normalizeLeague) });
+    // The stored game_dates array holds all 8 dates, including weeks the
+    // app filled in automatically. Player-facing lists show only the
+    // nights the organizer picked, so drop the filled weeks here.
+    const { rows: filled } = await pool.query(
+      'SELECT league_id, date FROM sessions WHERE auto_filled = TRUE'
+    );
+    const filledByLeague = new Map();
+    for (const f of filled) {
+      if (!filledByLeague.has(f.league_id)) filledByLeague.set(f.league_id, new Set());
+      filledByLeague.get(f.league_id).add(dateOnly(f.date));
+    }
+    res.json({ leagues: rows.map((l) => {
+      const nl = normalizeLeague(l);
+      const f = filledByLeague.get(l.id);
+      if (f && Array.isArray(nl.game_dates)) nl.game_dates = nl.game_dates.filter((d) => !f.has(d));
+      return nl;
+    }) });
   }, req, res)
 );
 
@@ -93,7 +109,7 @@ router.get('/leagues/:id', (req, res) =>
       'SELECT registration_open FROM league_settings WHERE league_id = $1',
       [league.id]
     );
-    const current = sessions.find((s) => effectiveStatus(s, now) !== 'completed') || null;
+    const current = sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
     res.json({
       league: normalizeLeague(league),
       registrationOpen: settings[0] ? settings[0].registration_open : true,
@@ -105,6 +121,7 @@ router.get('/leagues/:id', (req, res) =>
         starts_at: s.starts_at,
         status: effectiveStatus(s, now),
         label: s.label,
+        auto_filled: Boolean(s.auto_filled),
         schedule_generated: Boolean(s.schedule_generated_at),
       })),
     });

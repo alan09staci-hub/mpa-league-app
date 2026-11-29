@@ -116,8 +116,12 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     }
   }
 
+  // The "current" game day is the first real (not auto-filled) session
+  // that has not completed — auto-filled weeks are never played, so they
+  // must never become current (their empty attendee list would mark every
+  // roster player as missing the current game day).
   const currentSession =
-    sessions.find((s) => effectiveStatus(s, now) !== 'completed') || null;
+    sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
   let currentAttendees = null;
   if (currentSession) {
     currentAttendees = new Set(
@@ -295,6 +299,13 @@ async function createLeagueWithSessions(client, fields) {
     e.status = 400;
     throw e;
   }
+  // How many of the 8 dates the organizer actually picked (pick-each-day
+  // mode, 2–8). Sessions after that count are auto-filled weeks padded to
+  // a full 8-week season — never played, hidden from player-facing lists.
+  // Weekly mode (or an absent count) picks all 8, so nothing is filled.
+  const pickedCount = fields.pickedCount != null
+    ? Math.min(8, Math.max(0, +fields.pickedCount || 0))
+    : 8;
   const { rows } = await client.query(
     `INSERT INTO leagues (name, type, skill, format, day, time, season, start_date, stop_date, game_dates, location, max_players, logo_color)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
@@ -305,16 +316,63 @@ async function createLeagueWithSessions(client, fields) {
     'INSERT INTO league_settings (league_id, registration_open) VALUES ($1, TRUE)',
     [league.id]
   );
+  await insertSessions(client, league.id, dates, time, pickedCount);
+  return league;
+}
+
+// Insert a league's sessions from its dates. Sessions after the picked
+// count are auto-filled weeks (padded to a full 8-week season); they are
+// never played and player-facing lists hide them.
+async function insertSessions(client, leagueId, dates, time, pickedCount = 8) {
   for (let i = 0; i < dates.length; i++) {
     const startsAt = zonedToUtc(dates[i], time);
     const label = `${weekdayName(dates[i])} Night`;
     await client.query(
-      `INSERT INTO sessions (league_id, session_number, date, starts_at, label)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [league.id, i + 1, dates[i], startsAt, label]
+      `INSERT INTO sessions (league_id, session_number, date, starts_at, label, auto_filled)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [leagueId, i + 1, dates[i], startsAt, label, i + 1 > pickedCount]
     );
   }
-  return league;
+}
+
+// Can a league's game days be changed? Only before play starts: no session
+// completed or started, no scored matches, and nobody opted in to any
+// session. Returns { ok, blockers } — blockers names what is in the way.
+async function canChangeGameDays(client, leagueId) {
+  const blockers = [];
+  const { rows: started } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM sessions
+      WHERE league_id = $1 AND (status IN ('completed', 'in_progress') OR starts_at <= now())`,
+    [leagueId]
+  );
+  if (started[0].n) blockers.push(`${started[0].n} game day(s) already played or started`);
+  const { rows: scored } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM matches
+      WHERE session_id IN (SELECT id FROM sessions WHERE league_id = $1)`,
+    [leagueId]
+  );
+  if (scored[0].n) blockers.push(`${scored[0].n} scored match(es)`);
+  const { rows: opted } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM session_players
+      WHERE session_id IN (SELECT id FROM sessions WHERE league_id = $1) AND opted_in = TRUE`,
+    [leagueId]
+  );
+  if (opted[0].n) blockers.push(`${opted[0].n} player(s) opted in`);
+  return { ok: blockers.length === 0, blockers };
+}
+
+// Date changes from the edit form: replace a league's sessions with a new
+// set of dates. Only safe before play starts — the caller must check
+// canChangeGameDays first. The old sessions are all upcoming, unscored and
+// un-opted-in, so deleting them loses nothing; matches and opt-ins cascade
+// with them. Resets the league's game_dates / start / stop to the new dates.
+async function regenerateSessions(client, league, dates, pickedCount, time) {
+  await client.query('DELETE FROM sessions WHERE league_id = $1', [league.id]);
+  await insertSessions(client, league.id, dates, time, pickedCount);
+  await client.query(
+    'UPDATE leagues SET game_dates = $1, start_date = $2, stop_date = $3 WHERE id = $4',
+    [dates, dates[0], dates[dates.length - 1], league.id]
+  );
 }
 
 // Skill-range gate for joining: a league's skill band is the qualifier.
@@ -354,6 +412,9 @@ module.exports = {
   weeklyDates,
   weekdayName,
   createLeagueWithSessions,
+  insertSessions,
+  canChangeGameDays,
+  regenerateSessions,
   dateOnly,
   normalizeLeague,
   skillRangeError,

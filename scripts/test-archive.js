@@ -385,6 +385,10 @@ const pool = {
     if (sql === 'SELECT * FROM sessions WHERE league_id = $1 ORDER BY date ASC, session_number ASC') {
       return { rows: sessions.filter((s) => s.league_id === params[0]).sort((a, b) => a.date.localeCompare(b.date) || a.session_number - b.session_number) };
     }
+    if (sql === 'SELECT league_id, date FROM sessions WHERE auto_filled = TRUE') {
+      // The archive fixture has no auto-filled weeks (migration 019).
+      return { rows: sessions.filter((s) => s.auto_filled).map((s) => ({ league_id: s.league_id, date: s.date })) };
+    }
     if (sql.startsWith('SELECT sp.person_id, sp.opted_in_at')) {
       return {
         rows: sessionPlayers

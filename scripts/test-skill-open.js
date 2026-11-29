@@ -95,4 +95,24 @@ const stylesCss = fs.readFileSync(require.resolve('../public/styles.css'), 'utf8
 check(/\.league-card \.mark\.purple \{ background: #8e44ad; \}/.test(stylesCss),
   '.mark.purple badge background is #8e44ad in styles.css');
 
+// --- The edit-form PATCH accepts Open too ---
+// The PATCH handler in server/routes/people.js validates type/skill
+// against hardcoded lists that did not include 'Open' — saving the edit
+// form with Type Open / Skill Open failed with 400 'Unknown league
+// type.' even though the league was created fine (the create route has
+// no such lists; the database CHECK constraints are the guard there).
+const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
+// Run the handler's real validation lists (extracted, not retyped): the
+// PATCH handler checks types.includes(b.type) / skills.includes(b.skill).
+const typeList = peopleJs.match(/const types = \[([^\]]+)\]/);
+assert.ok(typeList, 'PATCH type list must exist in server/routes/people.js');
+const types = eval(`[${typeList[1]}]`);
+check(types.includes('Open'), 'PATCH type list accepts Open');
+check(!types.includes('Beginner'), 'PATCH type list still rejects an unknown type');
+const skillList = peopleJs.match(/const skills = \[([^\]]+)\]/);
+assert.ok(skillList, 'PATCH skill list must exist in server/routes/people.js');
+const skills = eval(`[${skillList[1]}]`);
+check(skills.includes('Open'), 'PATCH skill list accepts Open');
+check(!skills.includes('Beginner'), 'PATCH skill list still rejects an unknown skill range');
+
 console.log(`test-skill-open: ${count} assertions passed`);

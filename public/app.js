@@ -363,17 +363,18 @@ function padGameDates(picked) {
 // Pick-each-day mode: `count` editable date inputs (Week 1..Week N) plus
 // the padded weeks as read-only rows, so the admin sees the full season
 // before creating. `picked` is the values already entered (kept across
-// re-renders when the count changes).
-function clPickDatesHtml(count, picked) {
+// re-renders when the count changes). `prefix` is the input class prefix —
+// 'cl' for the create form, 'el' for the edit form.
+function clPickDatesHtml(count, picked, prefix = 'cl') {
   const n = clPickCount(count);
   const values = picked || [];
   const padded = padGameDates(values.slice(0, n));
   let html = `<p class="fineprint">Pick each game day — the days can be different weekdays. The weeks after your last pick fill in automatically, weekly from that date.</p>`;
   for (let i = 0; i < n; i++) {
-    html += `<label>Week ${i + 1}</label><input type="date" class="cl-date" value="${values[i] || ''}">`;
+    html += `<label>Week ${i + 1}</label><input type="date" class="${prefix}-date" value="${values[i] || ''}">`;
   }
   for (let i = n; i < 8; i++) {
-    html += `<label>Week ${i + 1} — filled in automatically</label><input type="date" class="cl-date-auto" value="${padded[i] || ''}" disabled>`;
+    html += `<label>Week ${i + 1} — filled in automatically</label><input type="date" class="${prefix}-date-auto" value="${padded[i] || ''}" disabled>`;
   }
   return html;
 }
@@ -385,6 +386,12 @@ function clPickError(mode, count, filled) {
   return filled < n ? `Fill in all ${n} game days before creating the league.` : null;
 }
 // ---------- /Create-a-league game days ----------
+// Sessions the players see: auto-filled weeks (padded to a full 8-week
+// season) are never played, so player-facing lists show only the nights
+// the organizer picked. Admin game-day tools use the full list instead.
+function visibleSessions(sessions) {
+  return (sessions || []).filter((s) => !s.auto_filled);
+}
 // A DUPR ID is exactly 6 letters and numbers (e.g. 7D6WR0). Blank is fine —
 // self-rated members have no DUPR ID yet. Normalizes to uppercase so
 // "pw5jnx" passes and is stored as "PW5JNX".
@@ -1298,8 +1305,9 @@ async function renderLeague(leagueId) {
       }
     }
     const cur = sessions.find((s) => s.id === currentSessionId) || null;
-    const next = sessions.find((s) => s.status === 'upcoming') || null;
-    const nextLine = !sessions.length ? '' : next
+    const shown = visibleSessions(sessions);
+    const next = shown.find((s) => s.status === 'upcoming') || null;
+    const nextLine = !shown.length ? '' : next
       ? `Next Game Day: ${new Date(next.starts_at).toLocaleDateString('en-US', { weekday: 'short' })} ${fmtDateShort(next.starts_at).replace(/, \d{4}$/, '')}, ${fmtTimeShort(next.starts_at)}`
       : 'Season complete';
     const sessionLines = [
@@ -1406,7 +1414,7 @@ async function renderStandingsTab(league, sessions, currentSessionId, id) {
 function renderScheduleTab(league, sessions) {
   const body = document.getElementById('tabBody');
   const byMonth = {};
-  for (const s of sessions) {
+  for (const s of visibleSessions(sessions)) {
     const key = new Date(s.starts_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     (byMonth[key] = byMonth[key] || []).push(s);
   }
@@ -1470,7 +1478,7 @@ function openAllDays(league, sessions) {
         <h2>Session — All Game Days</h2>
         <div class="tabs"><button class="active">Current</button><button id="pastTab">Past</button></div>
         <div id="modalList">
-          ${sessions.map((s) => `<button class="modal-row" data-sid="${s.id}">
+          ${visibleSessions(sessions).map((s) => `<button class="modal-row" data-sid="${s.id}">
             <span class="check">${s.status === 'completed' ? '✓' : ''}</span>
             <span><strong>Session ${s.session_number}</strong> — ${fmtDateTime(s.starts_at)}<br>
             <span class="muted small">${esc(s.label)} · ${s.status}</span></span></button>`).join('')}
@@ -2135,7 +2143,17 @@ async function renderAdminBody(leagues, league, me) {
       <div><label>Season start</label><input type="date" id="el-start"></div>
       <div><label>Season stop</label><input type="date" id="el-stop"></div>
     </div>
-    <p class="fineprint">Changing the time moves the start time of upcoming game days (same dates) so the opt-in deadline follows the new time. Game-day dates are moved separately under Game day tools.</p>
+    <div class="field-row">
+      <div><label>Max players</label><input type="number" id="el-max" value="36" min="4" max="36"><p class="fineprint">Max 36 players, max 6 courts.</p></div>
+      <div><label>Game days</label><select id="el-date-mode">
+        <option value="weekly" selected>Same day every week</option>
+        <option value="pick">Pick each day</option>
+      </select><p class="fineprint">Same day: pick the day above and generate 8 weekly dates. Pick each day: choose how many game days, then pick each date — the days can be different weekdays.</p></div>
+    </div>
+    <div id="el-pick-count-wrap" style="display:none"><label>How many game days?</label><input type="number" id="el-pick-count" value="5" min="2" max="8"><p class="fineprint">2–8 game days. The rest of the season fills in automatically, weekly from your last pick.</p></div>
+    <div class="btnrow"><button class="btn secondary small" id="el-gen-dates">Generate the 8 weekly dates</button></div>
+    <div id="el-dates"><p class="fineprint">Pick the start date and day above, then generate the 8 weekly game days. Each week's date can be edited — move a week that falls on a holiday or during school vacation.</p></div>
+    <p class="fineprint">Changing the time moves the start time of upcoming game days (same dates) so the opt-in deadline follows the new time. Game-day dates can be changed here before play starts; once a night is played or scored, move a single day under Game day tools instead.</p>
     <div class="btnrow"><button class="btn" id="el-save">Save league changes</button></div>
     <p class="fineprint" id="el-err"></p>`;
 
@@ -2263,14 +2281,14 @@ async function renderAdminBody(leagues, league, me) {
     const curSession = l.sessions.find((s) => s.status !== 'completed') || l.sessions[l.sessions.length - 1];
     const moveHtml = upcomingSessions.length ? `
       <label>Game day to move</label>
-      <select id="gt-move-session">${upcomingSessions.map((s) => `<option value="${s.id}">Week ${s.session_number} — ${fmtDateShort(s.date)}</option>`).join('')}</select>
+      <select id="gt-move-session">${upcomingSessions.map((s) => `<option value="${s.id}">Week ${s.session_number} — ${fmtDateShort(s.date)}${s.auto_filled ? ' · filled in automatically' : ''}</option>`).join('')}</select>
       <label>New date</label>
       <input type="date" id="gt-move-date">
       <div class="btnrow"><button class="btn" id="gt-move">Move game day</button></div>
       <p class="fineprint" id="gt-move-msg"></p>` : '<p class="muted">No upcoming game days to move.</p>';
     toolsHtml = `
       <label>Game day</label>
-      <select id="gt-session">${l.sessions.map((s) => `<option value="${s.id}" ${curSession && s.id === curSession.id ? 'selected' : ''}>Session ${s.session_number} — ${fmtDateShort(s.starts_at)} (${s.status})</option>`).join('')}</select>
+      <select id="gt-session">${l.sessions.map((s) => `<option value="${s.id}" ${curSession && s.id === curSession.id ? 'selected' : ''}>Session ${s.session_number} — ${fmtDateShort(s.starts_at)} (${s.status}${s.auto_filled ? ' · filled in automatically' : ''})</option>`).join('')}</select>
       <div class="btnrow">
         <button class="btn" id="gt-build">Build / Rebuild schedule</button>
         <button class="btn green" id="gt-finish">Finish game day</button>
@@ -2778,12 +2796,14 @@ async function renderAdminBody(leagues, league, me) {
         const mode = modeEl ? modeEl.value : 'weekly';
         const dateInputs = [...document.querySelectorAll('.cl-date')].map((i) => i.value).filter(Boolean);
         let gameDates = dateInputs;
+        let pickedCount = 8;
         let startDate = document.getElementById('cl-start').value;
         let stopDate = document.getElementById('cl-stop').value;
         if (mode === 'pick') {
           const countEl = document.getElementById('cl-pick-count');
           const pickErr = clPickError(mode, clPickCount(countEl && countEl.value), dateInputs.length);
           if (pickErr) { err.textContent = pickErr; return; }
+          pickedCount = clPickCount(countEl && countEl.value);
           // Pad the picked days to a full 8-date season, weekly from the
           // last pick; the server still needs exactly 8 dates.
           gameDates = padGameDates(dateInputs);
@@ -2803,7 +2823,10 @@ async function renderAdminBody(leagues, league, me) {
           maxPlayers: +document.getElementById('cl-max').value || 36,
           logoColor: colorForLeague({ type: document.getElementById('cl-type').value, skill: document.getElementById('cl-skill').value }),
         };
-        if (gameDates.length) payload.gameDates = gameDates;
+        if (gameDates.length) {
+          payload.gameDates = gameDates;
+          payload.pickedCount = pickedCount;
+        }
         const { league: created } = await api('/api/admin/leagues', { method: 'POST', body: JSON.stringify(payload) });
         toast(`League "${created.name}" created with 8 game days.`);
         adminLeagueId = created.id;
@@ -2815,7 +2838,43 @@ async function renderAdminBody(leagues, league, me) {
   // ---- edit an existing league ----
   const elLeague = document.getElementById('el-league');
   if (elLeague && leagues.length) {
-    const fillEdit = () => {
+    // The league's 8 session dates as last loaded, in session order — the
+    // save only sends gameDates when the dates in the box differ from
+    // these, so a season-only edit on a league already in play is never
+    // blocked by the server's date-change guard.
+    let editOriginalDates = [];
+    const renderElWeeklyDates = (dates) => {
+      const box = document.getElementById('el-dates');
+      if (!box) return;
+      box.innerHTML = dates && dates.length === 8
+        ? `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before saving.</p>` +
+          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="el-date" value="${dt}">`).join('')
+        : '<p class="fineprint">Pick the start date and day above, then generate the 8 weekly game days.</p>';
+    };
+    const fillEditDates = (sessions) => {
+      const byNumber = (sessions || []).slice().sort((a, b) => a.session_number - b.session_number);
+      const picked = byNumber.filter((s) => !s.auto_filled).map((s) => (s.date || '').slice(0, 10));
+      editOriginalDates = byNumber.map((s) => (s.date || '').slice(0, 10));
+      const modeEl = document.getElementById('el-date-mode');
+      const datesBox = document.getElementById('el-dates');
+      const countWrap = document.getElementById('el-pick-count-wrap');
+      const countInput = document.getElementById('el-pick-count');
+      const genBtn = document.getElementById('el-gen-dates');
+      if (!modeEl || !datesBox) return;
+      if (picked.length && picked.length < 8) {
+        modeEl.value = 'pick';
+        if (countInput) countInput.value = picked.length;
+        if (countWrap) countWrap.style.display = '';
+        if (genBtn) genBtn.style.display = 'none';
+        datesBox.innerHTML = clPickDatesHtml(picked.length, picked, 'el');
+      } else {
+        modeEl.value = 'weekly';
+        if (countWrap) countWrap.style.display = 'none';
+        if (genBtn) genBtn.style.display = '';
+        renderElWeeklyDates(editOriginalDates);
+      }
+    };
+    const fillEdit = async () => {
       const l = leagues.find((x) => x.id === +elLeague.value);
       if (!l) return;
       document.getElementById('el-name').value = l.name || '';
@@ -2835,25 +2894,116 @@ async function renderAdminBody(leagues, league, me) {
       setSel('el-time', String(l.time).slice(0, 5));
       document.getElementById('el-start').value = (l.start_date || '').slice(0, 10);
       document.getElementById('el-stop').value = (l.stop_date || '').slice(0, 10);
+      document.getElementById('el-max').value = l.max_players || 36;
+      // Game days come from the league's sessions: pick mode with the
+      // picked nights when weeks were filled in, weekly otherwise.
+      const id = l.id;
+      try {
+        const detail = await api(`/api/leagues/${id}`);
+        if (+elLeague.value !== id) return; // picked another league meanwhile
+        fillEditDates(detail.sessions || []);
+      } catch { if (+elLeague.value === id) fillEditDates([]); }
     };
     elLeague.onchange = fillEdit;
     fillEdit();
+    // ---- edit game days: same two modes as create ----
+    const elModeSel = document.getElementById('el-date-mode');
+    const elDatesBox = document.getElementById('el-dates');
+    const elCountWrap = document.getElementById('el-pick-count-wrap');
+    const elCountInput = document.getElementById('el-pick-count');
+    const elGenBtn = document.getElementById('el-gen-dates');
+    const elPickCount = () => clPickCount(elCountInput && elCountInput.value);
+    const elPickDates = () => [...elDatesBox.querySelectorAll('.el-date')].map((i) => i.value);
+    const syncElSeason = () => {
+      if (!elModeSel || elModeSel.value !== 'pick') return;
+      const full = padGameDates(elPickDates());
+      const startEl = document.getElementById('el-start');
+      const stopEl = document.getElementById('el-stop');
+      if (startEl && full.length) startEl.value = full[0];
+      if (stopEl && full.length) stopEl.value = full[full.length - 1];
+    };
+    const renderElPickDates = () => {
+      elDatesBox.innerHTML = clPickDatesHtml(elPickCount(), elPickDates(), 'el');
+      syncElSeason();
+    };
+    if (elModeSel && elDatesBox) {
+      elModeSel.onchange = () => {
+        if (elModeSel.value === 'pick') {
+          if (elGenBtn) elGenBtn.style.display = 'none';
+          if (elCountWrap) elCountWrap.style.display = '';
+          renderElPickDates();
+        } else {
+          if (elGenBtn) elGenBtn.style.display = '';
+          if (elCountWrap) elCountWrap.style.display = 'none';
+          renderElWeeklyDates(editOriginalDates);
+        }
+      };
+      if (elCountInput) elCountInput.onchange = () => { if (elModeSel.value === 'pick') renderElPickDates(); };
+      // Live-update the auto-filled weeks (and season start/stop) as picked
+      // dates change, without re-rendering the inputs being typed in.
+      const refreshElAuto = () => {
+        if (elModeSel.value !== 'pick') return;
+        const full = padGameDates(elPickDates());
+        const n = elPickCount();
+        [...elDatesBox.querySelectorAll('.el-date-auto')].forEach((inp, j) => { inp.value = full[n + j] || ''; });
+        syncElSeason();
+      };
+      elDatesBox.addEventListener('input', refreshElAuto);
+      elDatesBox.addEventListener('change', refreshElAuto);
+    }
+    if (elGenBtn) {
+      elGenBtn.onclick = () => {
+        const start = document.getElementById('el-start').value;
+        const day = document.getElementById('el-day').value;
+        if (!start) { toast('Pick the season start date first.'); return; }
+        const dates = weeklyGameDates(start, day);
+        elDatesBox.innerHTML =
+          `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before saving.</p>` +
+          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="el-date" value="${dt}">`).join('');
+      };
+    }
     document.getElementById('el-save').onclick = async () => {
       const err = document.getElementById('el-err');
       try {
+        const modeEl = document.getElementById('el-date-mode');
+        const mode = modeEl ? modeEl.value : 'weekly';
+        const dateInputs = [...document.querySelectorAll('.el-date')].map((i) => i.value).filter(Boolean);
+        let gameDates;
+        let pickedCount = 8;
+        if (mode === 'pick') {
+          const pickErr = clPickError(mode, clPickCount(elCountInput && elCountInput.value), dateInputs.length);
+          if (pickErr) { err.textContent = pickErr; return; }
+          pickedCount = clPickCount(elCountInput && elCountInput.value);
+          gameDates = padGameDates(dateInputs);
+        } else if (dateInputs.length === 8) {
+          gameDates = dateInputs;
+        }
+        // Dates go to the server only when they changed — the server
+        // refuses date changes once play has started, and a season-only
+        // edit must never trip that guard.
+        const datesChanged = gameDates && gameDates.length === 8 &&
+          gameDates.join(',') !== editOriginalDates.join(',');
+        const body = {
+          name: document.getElementById('el-name').value.trim(),
+          type: document.getElementById('el-type').value,
+          skill: document.getElementById('el-skill').value,
+          format: document.getElementById('el-format').value,
+          day: document.getElementById('el-day').value,
+          time: document.getElementById('el-time').value,
+          season: document.getElementById('el-season').value,
+          startDate: document.getElementById('el-start').value,
+          stopDate: document.getElementById('el-stop').value,
+          maxPlayers: +document.getElementById('el-max').value || 36,
+        };
+        if (datesChanged) {
+          body.gameDates = gameDates;
+          body.pickedCount = pickedCount;
+          body.startDate = gameDates[0];
+          body.stopDate = gameDates[gameDates.length - 1];
+        }
         await api(`/api/admin/leagues/${elLeague.value}`, {
           method: 'PATCH',
-          body: JSON.stringify({
-            name: document.getElementById('el-name').value.trim(),
-            type: document.getElementById('el-type').value,
-            skill: document.getElementById('el-skill').value,
-            format: document.getElementById('el-format').value,
-            day: document.getElementById('el-day').value,
-            time: document.getElementById('el-time').value,
-            season: document.getElementById('el-season').value,
-            startDate: document.getElementById('el-start').value,
-            stopDate: document.getElementById('el-stop').value,
-          }),
+          body: JSON.stringify(body),
         });
         toast('League updated.');
         renderAdmin();
@@ -3343,7 +3493,7 @@ async function renderAdminBody(leagues, league, me) {
 
 // ---------- announce drafts (client-side; nothing is sent) ----------
 function announceHtml({ league, sessions, members, memberCount, withEmail, withPhone }) {
-  const dayLines = sessions.map((s) => {
+  const dayLines = visibleSessions(sessions).map((s) => {
     const d = asLocalDate(s.date);
     return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   });

@@ -115,8 +115,75 @@ check(appJs.includes('startDate = gameDates[0];'), 'pick mode start follows the 
 check(appJs.includes('stopDate = gameDates[gameDates.length - 1];'), 'pick mode stop follows the last padded date');
 check(appJs.includes('clPickError(mode, clPickCount('), 'submit validates pick mode before creating');
 
+// --- The 'el' prefix generalizes the pick-dates renderer for the edit form ---
+const elHtml = clPickDatesHtml(5, five, 'el');
+check((elHtml.match(/<input type="date" class="el-date"/g) || []).length === 5, 'el prefix renders 5 editable el-date inputs');
+check((elHtml.match(/class="el-date-auto"/g) || []).length === 3, 'el prefix renders 3 read-only el-date-auto weeks');
+check(elHtml.includes('value="2026-12-18"'), 'el prefix keeps the padded Dec 18 value');
+const elDefault = clPickDatesHtml(5, five);
+check(elDefault.includes('class="cl-date"'), 'no prefix still renders cl-date inputs (create unchanged)');
+
+// --- visibleSessions: player-facing lists show only picked nights ---
+const visFn = appJs.match(/function visibleSessions\(sessions\) \{[\s\S]*?\n\}/);
+assert.ok(visFn, 'visibleSessions helper must exist in public/app.js');
+const visibleSessions = eval(`(function () { ${visFn[0]}\n; return visibleSessions; })()`);
+const allSessions = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ session_number: n, auto_filled: n > 5 }));
+check(visibleSessions(allSessions).length === 5, 'visibleSessions drops the 3 filled weeks, keeps 5');
+check(visibleSessions(allSessions).every((s) => !s.auto_filled), 'visibleSessions keeps only non-filled sessions');
+check(visibleSessions([]).length === 0, 'visibleSessions handles no sessions');
+check(visibleSessions(null).length === 0, 'visibleSessions handles null sessions');
+check(visibleSessions(allSessions.slice(0, 5)).length === 5, 'visibleSessions keeps all 5 when none are filled');
+
+// --- The player-facing lists use visibleSessions; Admin tools keep all ---
+check(appJs.includes('const shown = visibleSessions(sessions);'), 'league page next line uses visibleSessions');
+check(appJs.includes('for (const s of visibleSessions(sessions))'), 'schedule tab lists only visible sessions');
+check(appJs.includes('${visibleSessions(sessions).map((s) =>'), 'all-days modal lists only visible sessions');
+check(appJs.includes('const dayLines = visibleSessions(sessions).map((s) => {'), 'announce draft game days list only visible sessions');
+check((appJs.match(/s\.auto_filled \? ' · filled in automatically' : ''/g) || []).length === 2,
+  'Admin game-day tools mark filled sessions in both pickers');
+
+// --- The edit form mirrors the create form ---
+for (const id of ['el-max', 'el-date-mode', 'el-pick-count', 'el-gen-dates', 'el-dates']) {
+  check(appJs.includes(`id="${id}"`), `edit form has ${id}`);
+}
+check(appJs.includes("clPickDatesHtml(picked.length, picked, 'el')"), 'edit form prefills picked dates with the el prefix');
+check(appJs.includes("clPickDatesHtml(elPickCount(), elPickDates(), 'el')"), 'edit pick mode renders with the el prefix');
+check(appJs.includes("maxPlayers: +document.getElementById('el-max').value || 36"), 'edit save sends maxPlayers');
+check(appJs.includes('body.gameDates = gameDates;'), 'edit save sends gameDates when dates changed');
+check(appJs.includes('body.pickedCount = pickedCount;'), 'edit save sends pickedCount when dates changed');
+check(appJs.includes("gameDates.join(',') !== editOriginalDates.join(',')"), 'edit save only sends dates when they changed');
+check(appJs.includes("document.getElementById('el-max').value = l.max_players || 36"), 'edit form prefills Max players from the league');
+
+// --- Server: the session payload and lists carry the flag ---
+const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
+check(apiJs.includes('auto_filled: Boolean(s.auto_filled),'), 'league detail sessions carry auto_filled');
+check(apiJs.includes("!s.auto_filled && effectiveStatus(s, now) !== 'completed'"), 'league detail current skips filled weeks');
+check(apiJs.includes('SELECT league_id, date FROM sessions WHERE auto_filled = TRUE'), 'leagues list fetches filled weeks to filter game_dates');
+check(apiJs.includes('nl.game_dates = nl.game_dates.filter((d) => !f.has(d))'), 'leagues list drops filled weeks from game_dates');
+const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
+check(leagueJs.includes("!s.auto_filled && effectiveStatus(s, now) !== 'completed'"), 'standings current session skips filled weeks');
+check(leagueJs.includes('INSERT INTO sessions (league_id, session_number, date, starts_at, label, auto_filled)'), 'session inserts write auto_filled');
+const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
+check(peopleJs.includes('auto_filled: Boolean(s.auto_filled),'), 'announce sessions carry auto_filled');
+check(peopleJs.includes("push('max_players', maxPlayers)"), 'PATCH handler accepts maxPlayers');
+check(peopleJs.includes('await regenerateSessions(client, league, newDates, newPickedCount'), 'PATCH handler regenerates sessions on date change');
+check(peopleJs.includes("Game days can't be changed — "), 'PATCH handler rejects date changes once play has started');
+
+// --- Migration 019: the flag + league 5 backfill ---
+const mig019 = fs.readFileSync(require.resolve('../server/migrations/019_auto_filled_sessions.sql'), 'utf8');
+check(/ADD COLUMN IF NOT EXISTS auto_filled BOOLEAN NOT NULL DEFAULT FALSE/.test(mig019), 'migration 019 adds auto_filled to sessions');
+check(mig019.includes('UPDATE sessions SET auto_filled = TRUE'), 'migration 019 backfills filled sessions');
+check(mig019.includes("league_id = 5 AND date > '2026-12-11'"), "migration 019 backfills league 5's Dec 18, Dec 25, Jan 1 sessions");
+
+// --- Misses: filled weeks can never count (they never complete) ---
+const standingsJs = fs.readFileSync(require.resolve('../server/lib/standings.js'), 'utf8');
+check(standingsJs.includes("if (s.status !== 'completed') continue;"), 'miss count skips non-completed sessions, so auto-filled weeks never count as misses');
+
+// --- Create sends pickedCount so the server can mark the fillers ---
+check(appJs.includes('payload.pickedCount = pickedCount;'), 'create payload sends pickedCount');
+
 // --- Server: weekday labels + create with a fake client ---
-const { createLeagueWithSessions, weeklyDates, weekdayName } = require('../server/lib/league');
+const { createLeagueWithSessions, weeklyDates, weekdayName, canChangeGameDays, regenerateSessions } = require('../server/lib/league');
 
 check(weekdayName('2026-12-03') === 'Thursday', 'Dec 3 2026 is Thursday');
 check(weekdayName('2026-12-04') === 'Friday', 'Dec 4 2026 is Friday');
@@ -163,6 +230,57 @@ async function createWithFakeClient(fields) {
     await createWithFakeClient({ ...base, gameDates: mixed.slice(0, 5) });
   } catch (e) { threw = e; }
   check(threw && threw.status === 400, '5 game dates still rejected with a 400');
+
+  // pickedCount marks the padded weeks auto-filled at creation.
+  const pick5Calls = await createWithFakeClient({ ...base, gameDates: padded, pickedCount: 5 });
+  check(pick5Calls.length === 8, 'pickedCount 5 still creates 8 sessions');
+  check(pick5Calls.map((c) => c.params[5]).join(',') === 'false,false,false,false,false,true,true,true',
+    `pickedCount 5 marks sessions 6-8 auto-filled, 1-5 not (got ${pick5Calls.map((c) => c.params[5]).join(',')})`);
+  const weeklyCalls = await createWithFakeClient({ ...base, gameDates: weeklyDates('2026-12-03', 8) });
+  check(weeklyCalls.every((c) => c.params[5] === false), 'weekly mode (no pickedCount) marks nothing auto-filled');
+  const pick8Calls = await createWithFakeClient({ ...base, gameDates: mixed, pickedCount: 8 });
+  check(pick8Calls.every((c) => c.params[5] === false), 'pickedCount 8 marks nothing auto-filled');
+
+  // --- Edit date-change guard: only before play starts ---
+  function countsClient({ started = 0, scored = 0, opted = 0 }) {
+    return {
+      query: async (text) => {
+        if (text.includes('FROM session_players')) return { rows: [{ n: opted }] };
+        if (text.includes('FROM matches')) return { rows: [{ n: scored }] };
+        if (text.includes('FROM sessions')) return { rows: [{ n: started }] };
+        return { rows: [] };
+      },
+    };
+  }
+  const fresh = await canChangeGameDays(countsClient({}), 5);
+  check(fresh.ok === true && fresh.blockers.length === 0, 'fresh league (nothing played, scored or opted in) allows date changes');
+  const played = await canChangeGameDays(countsClient({ started: 1 }), 5);
+  check(played.ok === false && played.blockers.length === 1, 'a played/started game day blocks date changes');
+  const scored = await canChangeGameDays(countsClient({ scored: 3 }), 5);
+  check(scored.ok === false, 'scored matches block date changes');
+  const opted = await canChangeGameDays(countsClient({ opted: 4 }), 5);
+  check(opted.ok === false, 'opted-in players block date changes');
+  const allBlocked = await canChangeGameDays(countsClient({ started: 2, scored: 1, opted: 3 }), 5);
+  check(allBlocked.ok === false && allBlocked.blockers.length === 3, 'all three blockers are reported together');
+
+  // --- Regeneration: delete + re-insert from the new dates ---
+  const regenCalls = [];
+  const regenClient = {
+    query: async (text, params) => { regenCalls.push({ text, params }); return { rows: [] }; },
+  };
+  await regenerateSessions(regenClient, { id: 5, time: '18:30' }, padded, 5, '18:30');
+  check(regenCalls[0].text.startsWith('DELETE FROM sessions'), 'regeneration deletes the old sessions first');
+  const regenInserts = regenCalls.filter((c) => c.text.includes('INSERT INTO sessions'));
+  check(regenInserts.length === 8, `regeneration re-inserts 8 sessions (got ${regenInserts.length})`);
+  check(regenInserts.map((c) => c.params[5]).join(',') === 'false,false,false,false,false,true,true,true',
+    'regeneration marks sessions 6-8 auto-filled for pickedCount 5');
+  check(regenInserts.map((c) => c.params[4]).join('|') ===
+    'Thursday Night|Friday Night|Monday Night|Thursday Night|Friday Night|Friday Night|Friday Night|Friday Night',
+    `regeneration labels follow each new date's weekday: ${regenInserts.map((c) => c.params[4]).join(', ')}`);
+  const regenUpdate = regenCalls.find((c) => c.text.includes('UPDATE leagues SET game_dates'));
+  assert.ok(regenUpdate, 'regeneration updates the league game_dates');
+  check(regenUpdate.params[1] === '2026-12-03' && regenUpdate.params[2] === '2027-01-01',
+    'regeneration sets start/stop from the new dates');
 
   console.log(`test-pick-by-day: ${count} assertions passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

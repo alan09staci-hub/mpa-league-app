@@ -14,6 +14,8 @@ const {
   normalizeLeague,
   dateOnly,
   skillRangeError,
+  canChangeGameDays,
+  regenerateSessions,
 } = require('../lib/league');
 const { zonedToUtc } = require('../lib/time');
 
@@ -817,7 +819,7 @@ router.get('/admin/leagues/:id/announce', auth.requireAdmin, (req, res) =>
       league: normalizeLeague(league),
       sessions: sessions.map((s) => ({
         session_number: s.session_number, date: s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date).slice(0, 10), starts_at: s.starts_at,
-        status: s.status, label: s.label,
+        status: s.status, label: s.label, auto_filled: Boolean(s.auto_filled),
       })),
       members,
       memberCount: members.length,
@@ -879,12 +881,12 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
       push('name', name);
     }
     if (b.type !== undefined) {
-      const types = ['Intermediate', 'Intermediate/Advanced', 'Advanced', 'Elite', "Women's"];
+      const types = ['Intermediate', 'Intermediate/Advanced', 'Advanced', 'Elite', "Women's", 'Open'];
       if (!types.includes(b.type)) throw err(400, 'Unknown league type.');
       push('type', b.type);
     }
     if (b.skill !== undefined) {
-      const skills = ['2.5-2.99', '3.0-3.49', '3.5-4.49', '5.0-ABOVE', '50+'];
+      const skills = ['2.5-2.99', '3.0-3.49', '3.5-4.49', '5.0-ABOVE', '50+', 'Open'];
       if (!skills.includes(b.skill)) throw err(400, 'Unknown skill range.');
       push('skill', b.skill);
     }
@@ -905,15 +907,36 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
       push('time', newTime);
     }
     if (b.season !== undefined) push('season', cleanStr(b.season, 100) || '');
-    if (b.startDate !== undefined) {
+    if (b.maxPlayers !== undefined) {
+      const maxPlayers = asInt(b.maxPlayers);
+      if (!maxPlayers || maxPlayers < 4 || maxPlayers > 36) throw err(400, 'Max players must be 4–36.');
+      push('max_players', maxPlayers);
+    }
+    // Game days from the edit form: a full 8-date season (the client pads
+    // picked days, exactly like create) plus how many were actually picked.
+    // Dates are only rewritten before play starts — the guard in the
+    // transaction below enforces that. start/stop come from the new dates
+    // (regenerateSessions sets them); plain start/stop edits are ignored
+    // when dates are present so the column is never set twice.
+    let newDates = null;
+    let newPickedCount = 8;
+    if (b.gameDates !== undefined) {
+      if (!Array.isArray(b.gameDates) || b.gameDates.length !== 8 ||
+          b.gameDates.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(String(d)))) {
+        throw err(400, 'A season needs exactly 8 game-day dates.');
+      }
+      newDates = b.gameDates.map(String);
+      newPickedCount = b.pickedCount != null ? Math.min(8, Math.max(0, +b.pickedCount || 0)) : 8;
+    }
+    if (b.startDate !== undefined && !newDates) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.startDate))) throw err(400, 'Season start must be a date.');
       push('start_date', b.startDate);
     }
-    if (b.stopDate !== undefined) {
+    if (b.stopDate !== undefined && !newDates) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.stopDate))) throw err(400, 'Season stop must be a date.');
       push('stop_date', b.stopDate);
     }
-    if (!sets.length) throw err(400, 'Nothing to update.');
+    if (!sets.length && !newDates) throw err(400, 'Nothing to update.');
     // Changing Day/Time moves the time component of upcoming sessions'
     // starts_at (same dates, new time) so the opt-in deadline follows the
     // new time. Session DATES and labels are never rewritten here — dates
@@ -922,8 +945,21 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
     try {
       await client.query('BEGIN');
       vals.push(league.id);
-      await client.query(`UPDATE leagues SET ${sets.join(', ')} WHERE id = $${++n}`, vals);
-      if (newTime !== null) {
+      if (sets.length) {
+        await client.query(`UPDATE leagues SET ${sets.join(', ')} WHERE id = $${++n}`, vals);
+      }
+      if (newDates) {
+        // Game days change: only before play starts (guard), and the new
+        // dates replace the whole season — sessions are regenerated from
+        // them, so start/stop/game_dates follow the new dates. The
+        // Day/Time starts_at move below is skipped: regeneration already
+        // writes starts_at with the new time.
+        const check = await canChangeGameDays(client, league.id);
+        if (!check.ok) {
+          throw err(400, `Game days can't be changed — ${check.blockers.join('; ')}.`);
+        }
+        await regenerateSessions(client, league, newDates, newPickedCount, newTime || String(league.time).slice(0, 5));
+      } else if (newTime !== null) {
         const time = newTime;
         const { rows: upcoming } = await client.query(
           `SELECT id, starts_at FROM sessions
