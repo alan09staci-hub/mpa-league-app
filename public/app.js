@@ -339,14 +339,50 @@ function weeklyGameDates(start, day) {
   }
   return dates;
 }
-// Pick-each-day mode: 8 empty date inputs, Week 1..Week 8.
-function clPickDatesHtml() {
-  return `<p class="fineprint">Pick each game day — the days can be different weekdays.</p>` +
-    Array.from({ length: 8 }, (_, i) => `<label>Week ${i + 1}</label><input type="date" class="cl-date">`).join('');
+// "How many game days?" — clamp to the 2–8 the form allows (default 5).
+function clPickCount(value) {
+  return Math.min(8, Math.max(2, +value || 5));
 }
-// Pick-each-day mode needs all 8 dates before the league can be created.
-function clPickError(mode, count) {
-  return mode === 'pick' && count !== 8 ? 'Pick all 8 game days before creating the league.' : null;
+function isoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// Pad picked dates to a full 8-date season: weekly dates after the last
+// picked date, same weekday, +7 days each (e.g. 5 picks ending Fri Dec 11
+// pad to Fri Dec 18, Dec 25, Jan 1). Already 8 → unchanged; none → [].
+function padGameDates(picked) {
+  const filled = (picked || []).filter(Boolean);
+  if (!filled.length) return [];
+  const out = filled.slice();
+  const last = new Date(filled[filled.length - 1] + 'T12:00:00');
+  while (out.length < 8) {
+    last.setDate(last.getDate() + 7);
+    out.push(isoDate(last));
+  }
+  return out;
+}
+// Pick-each-day mode: `count` editable date inputs (Week 1..Week N) plus
+// the padded weeks as read-only rows, so the admin sees the full season
+// before creating. `picked` is the values already entered (kept across
+// re-renders when the count changes).
+function clPickDatesHtml(count, picked) {
+  const n = clPickCount(count);
+  const values = picked || [];
+  const padded = padGameDates(values.slice(0, n));
+  let html = `<p class="fineprint">Pick each game day — the days can be different weekdays. The weeks after your last pick fill in automatically, weekly from that date.</p>`;
+  for (let i = 0; i < n; i++) {
+    html += `<label>Week ${i + 1}</label><input type="date" class="cl-date" value="${values[i] || ''}">`;
+  }
+  for (let i = n; i < 8; i++) {
+    html += `<label>Week ${i + 1} — filled in automatically</label><input type="date" class="cl-date-auto" value="${padded[i] || ''}" disabled>`;
+  }
+  return html;
+}
+// Pick-each-day mode needs every shown date filled (the count chosen,
+// not 8). Weekly mode never blocks on dates — the server fills them in.
+function clPickError(mode, count, filled) {
+  if (mode !== 'pick') return null;
+  const n = clPickCount(count);
+  return filled < n ? `Fill in all ${n} game days before creating the league.` : null;
 }
 // ---------- /Create-a-league game days ----------
 // A DUPR ID is exactly 6 letters and numbers (e.g. 7D6WR0). Blank is fine —
@@ -2060,7 +2096,8 @@ async function renderAdminBody(leagues, league, me) {
       <div><label>Game days</label><select id="cl-date-mode">
         <option value="weekly" selected>Same day every week</option>
         <option value="pick">Pick each day</option>
-      </select><p class="fineprint">Same day: pick the day above and generate 8 weekly dates. Pick each day: choose all 8 dates yourself — the days can be different weekdays.</p></div>
+      </select><p class="fineprint">Same day: pick the day above and generate 8 weekly dates. Pick each day: choose how many game days, then pick each date — the days can be different weekdays.</p></div>
+      <div id="cl-pick-count-wrap" style="display:none"><label>How many game days?</label><input type="number" id="cl-pick-count" value="5" min="2" max="8"><p class="fineprint">2–8 game days. The rest of the season fills in automatically, weekly from your last pick.</p></div>
     </div>
     <div class="btnrow"><button class="btn secondary small" id="cl-gen-dates">Generate the 8 weekly dates</button></div>
     <div id="cl-dates"><p class="fineprint">Pick the start date and day above, then generate the 8 weekly game days. Each week's date can be edited — move a week that falls on a holiday or during school vacation.</p></div>
@@ -2686,27 +2723,71 @@ async function renderAdminBody(leagues, league, me) {
   // ---- create-a-league date mode: same day weekly vs pick each day ----
   const modeSel = document.getElementById('cl-date-mode');
   const datesBox = document.getElementById('cl-dates');
+  const countWrap = document.getElementById('cl-pick-count-wrap');
+  const countInput = document.getElementById('cl-pick-count');
+  const pickCount = () => clPickCount(countInput && countInput.value);
+  const pickDates = () => [...datesBox.querySelectorAll('.cl-date')].map((i) => i.value);
+  // In pick mode the season start/stop follow the dates: first picked date
+  // to the last date of the padded 8.
+  const syncPickSeason = () => {
+    if (!modeSel || modeSel.value !== 'pick') return;
+    const full = padGameDates(pickDates());
+    const startEl = document.getElementById('cl-start');
+    const stopEl = document.getElementById('cl-stop');
+    if (startEl && full.length) startEl.value = full[0];
+    if (stopEl && full.length) stopEl.value = full[full.length - 1];
+  };
+  const renderPickDates = () => {
+    datesBox.innerHTML = clPickDatesHtml(pickCount(), pickDates());
+    syncPickSeason();
+  };
   if (modeSel && datesBox) {
     const weeklyHtml = datesBox.innerHTML;
     modeSel.onchange = () => {
       if (modeSel.value === 'pick') {
         if (genBtn) genBtn.style.display = 'none';
-        datesBox.innerHTML = clPickDatesHtml();
+        if (countWrap) countWrap.style.display = '';
+        renderPickDates();
       } else {
         if (genBtn) genBtn.style.display = '';
+        if (countWrap) countWrap.style.display = 'none';
         datesBox.innerHTML = weeklyHtml;
       }
     };
+    if (countInput) countInput.onchange = () => { if (modeSel.value === 'pick') renderPickDates(); };
+    // Live-update the auto-filled weeks (and season start/stop) as picked
+    // dates change, without re-rendering the inputs being typed in.
+    const refreshAuto = () => {
+      if (modeSel.value !== 'pick') return;
+      const full = padGameDates(pickDates());
+      const n = pickCount();
+      [...datesBox.querySelectorAll('.cl-date-auto')].forEach((inp, j) => { inp.value = full[n + j] || ''; });
+      syncPickSeason();
+    };
+    datesBox.addEventListener('input', refreshAuto);
+    datesBox.addEventListener('change', refreshAuto);
   }
   const createBtn = document.getElementById('cl-create');
   if (createBtn) {
     createBtn.onclick = async () => {
       const err = document.getElementById('cl-err');
       try {
-        const dateInputs = [...document.querySelectorAll('.cl-date')].map((i) => i.value).filter(Boolean);
         const modeEl = document.getElementById('cl-date-mode');
-        const pickErr = clPickError(modeEl ? modeEl.value : 'weekly', dateInputs.length);
-        if (pickErr) { err.textContent = pickErr; return; }
+        const mode = modeEl ? modeEl.value : 'weekly';
+        const dateInputs = [...document.querySelectorAll('.cl-date')].map((i) => i.value).filter(Boolean);
+        let gameDates = dateInputs;
+        let startDate = document.getElementById('cl-start').value;
+        let stopDate = document.getElementById('cl-stop').value;
+        if (mode === 'pick') {
+          const countEl = document.getElementById('cl-pick-count');
+          const pickErr = clPickError(mode, clPickCount(countEl && countEl.value), dateInputs.length);
+          if (pickErr) { err.textContent = pickErr; return; }
+          // Pad the picked days to a full 8-date season, weekly from the
+          // last pick; the server still needs exactly 8 dates.
+          gameDates = padGameDates(dateInputs);
+          startDate = gameDates[0];
+          stopDate = gameDates[gameDates.length - 1];
+        }
         const payload = {
           name: document.getElementById('cl-name').value.trim(),
           type: document.getElementById('cl-type').value,
@@ -2715,12 +2796,12 @@ async function renderAdminBody(leagues, league, me) {
           day: document.getElementById('cl-day').value,
           time: document.getElementById('cl-time').value,
           season: document.getElementById('cl-season').value,
-          startDate: document.getElementById('cl-start').value,
-          stopDate: document.getElementById('cl-stop').value,
+          startDate,
+          stopDate,
           maxPlayers: +document.getElementById('cl-max').value || 36,
           logoColor: colorForLeague({ type: document.getElementById('cl-type').value, skill: document.getElementById('cl-skill').value }),
         };
-        if (dateInputs.length) payload.gameDates = dateInputs;
+        if (gameDates.length) payload.gameDates = gameDates;
         const { league: created } = await api('/api/admin/leagues', { method: 'POST', body: JSON.stringify(payload) });
         toast(`League "${created.name}" created with 8 game days.`);
         adminLeagueId = created.id;
