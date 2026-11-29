@@ -44,4 +44,30 @@ for (const id of ['cl-type', 'cl-skill', 'el-type', 'el-skill']) {
   check(sel[0].includes('<option>Open</option>'), `${id} offers Open`);
 }
 
+// --- The database allows Open too (migration 018) ---
+// The dropdowns and the gate were not enough on their own: the original
+// CHECK constraints in 001_init.sql rejected 'Open' at INSERT time
+// ("violates check constraint leagues_skill_check"), so creating an Open
+// league failed even though the form offered it. Migration 018 widens
+// both constraints; the old values must all survive the rewrite.
+const mig018 = fs.readFileSync(
+  require.resolve('../server/migrations/018_open_league_type_skill.sql'),
+  'utf8'
+);
+for (const [name, list] of [
+  ['skill', ['2.5-2.99', '3.0-3.49', '3.5-4.49', '5.0-ABOVE', '50+']],
+  ['type', ['Intermediate', 'Intermediate/Advanced', 'Advanced', 'Elite', "Women''s"]],
+]) {
+  const re = new RegExp(`ADD CONSTRAINT leagues_${name}_check\\s*\\n?\\s*CHECK \\(\\s*${name} IN \\(([^)]+)\\)`, 'i');
+  const m = mig018.match(re);
+  assert.ok(m, `migration 018 re-adds leagues_${name}_check`);
+  const values = m[1];
+  check(values.includes("'Open'"), `migration 018 allows Open in ${name}`);
+  for (const v of list) {
+    check(values.includes(`'${v}'`), `migration 018 keeps '${v}' in ${name}`);
+  }
+  check(mig018.includes(`DROP CONSTRAINT IF EXISTS leagues_${name}_check`),
+    `migration 018 drops the old leagues_${name}_check first`);
+}
+
 console.log(`test-skill-open: ${count} assertions passed`);
