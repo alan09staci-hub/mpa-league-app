@@ -3940,6 +3940,34 @@ async function renderMembersPage() {
 }
 
 // ---------- join the league ----------
+// ---------- Membership gate (client, join page) ----------
+// Joining a league requires being an MPA member first. The server
+// enforces it on submit; these are the courtesy checks so a non-member
+// sees the member-first path instead of a bare error. joinIsMember
+// mirrors the server exactly: a DUPR ID match or a name match both
+// count (a self-rated member has no DUPR ID on file).
+function joinMemberFirstHtml() {
+  return `<div class="card">
+    <h3>Join MPA first</h3>
+    <p>You need to be an MPA member first — join MPA, then sign up for the league.</p>
+    <p class="muted small">Joining MPA is free and automatic, and takes about a minute. Once you're a member, come back here and join the league.</p>
+    <p class="fineprint">Already a member? Make sure this device knows who you are — tap your name on the Members page — then come back here.</p>
+    <div class="btnrow"><a class="btn" href="#/members">Become a free MPA member</a>
+    <button class="btn secondary" id="j-mf-back">Back</button></div>
+  </div>`;
+}
+async function joinIsMember(body) {
+  if (body.duprId) {
+    try { await api(`/api/members/by-dupr/${encodeURIComponent(body.duprId)}`); return true; }
+    catch { /* fall through to the name check */ }
+  }
+  if (!body.name) return false;
+  try {
+    const { members } = await api(`/api/members/search?q=${encodeURIComponent(body.name)}`);
+    return (members || []).some((m) => (m.name || '').toLowerCase() === body.name.toLowerCase());
+  } catch { return false; }
+}
+
 async function renderJoinPage(leagueId) {
   app.innerHTML = `<p><a href="#/">&larr; Back</a></p><h1>Join the League</h1><p class="muted">Loading…</p>`;
   try {
@@ -4053,16 +4081,29 @@ async function renderJoinPage(leagueId) {
       const skillErr = skillRangeError(league.skill, rating);
       if (skillErr) { err.textContent = skillErr; return; }
       // Member check: a DUPR ID already on file means they're an MPA
-      // member, so welcome them back and fill in their name. A miss just
-      // means they're new — they become a free member when they sign up.
+      // member, so welcome them back and fill in their name. A miss
+      // means they're not a member yet — joining a league requires
+      // membership, so show the member-first path instead of the
+      // sign-up form. A device already signed in as a member
+      // (prefill.member) skips the block: the server still checks the
+      // submitted name/DUPR on sign-up.
       let found = null;
       try { ({ member: found } = await api(`/api/members/by-dupr/${encodeURIComponent(dupr)}`)); } catch { /* not a member yet */ }
       const note = document.getElementById('j-member-note');
       if (found) {
         document.getElementById('j-name').value = found.name;
         if (note) note.textContent = `Welcome back, ${found.name} — you're already an MPA member. Your name is filled in below.`;
-      } else if (note) {
-        note.textContent = `No member with that DUPR ID yet — you'll become a free MPA member when you sign up below.`;
+      } else if (prefill && prefill.member) {
+        if (note) note.textContent = `Welcome back — you're already an MPA member. Your DUPR ID isn't on your member record yet; add it on your profile and we'll match it next time.`;
+      } else {
+        document.getElementById('j-step1').style.display = 'none';
+        document.getElementById('j-step2').style.display = 'none';
+        document.getElementById('j-done').innerHTML = joinMemberFirstHtml();
+        document.getElementById('j-mf-back').onclick = () => {
+          document.getElementById('j-done').innerHTML = '';
+          document.getElementById('j-step1').style.display = '';
+        };
+        return;
       }
       document.getElementById('j-step1').style.display = 'none';
       document.getElementById('j-step2').style.display = '';
@@ -4081,6 +4122,20 @@ async function renderJoinPage(leagueId) {
         phone: document.getElementById('j-phone').value.trim(),
         membershipType: document.querySelector('input[name="j-mtype"]:checked').value,
       };
+      // Membership gate (client): the server enforces it on submit,
+      // but check first so a non-member sees the member-first path
+      // instead of a bare error. A device already signed in as a
+      // member skips the check — the server still verifies the
+      // submitted details.
+      if (!(prefill && prefill.member) && !(await joinIsMember(body))) {
+        document.getElementById('j-step2').style.display = 'none';
+        document.getElementById('j-done').innerHTML = joinMemberFirstHtml();
+        document.getElementById('j-mf-back').onclick = () => {
+          document.getElementById('j-done').innerHTML = '';
+          document.getElementById('j-step2').style.display = '';
+        };
+        return;
+      }
       try {
         const { registration } = await api(`/api/leagues/${lid}/registrations`, { method: 'POST', body: JSON.stringify(body) });
         myLeaguesCache = null; // new signup is a pending registration — refetch on next view
@@ -4092,7 +4147,21 @@ async function renderJoinPage(leagueId) {
           The organizer will add you to the league.</div>
           <div class="btnrow"><a class="btn secondary" href="#/league/${lid}">View the league</a></div>`;
         document.getElementById('j-step2').style.display = 'none';
-      } catch (e) { err.textContent = e.message; }
+      } catch (e) {
+        // The server's membership gate: show the member-first path
+        // instead of a bare error (e.g. a membership lapsed between
+        // the pre-check and the submit, or the lookups disagreed).
+        if (String(e.message || '').includes('MPA member first')) {
+          document.getElementById('j-step2').style.display = 'none';
+          document.getElementById('j-done').innerHTML = joinMemberFirstHtml();
+          document.getElementById('j-mf-back').onclick = () => {
+            document.getElementById('j-done').innerHTML = '';
+            document.getElementById('j-step2').style.display = '';
+          };
+          return;
+        }
+        err.textContent = e.message;
+      }
     };
   } catch (e) {
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
