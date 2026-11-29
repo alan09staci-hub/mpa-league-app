@@ -2117,6 +2117,16 @@ function activityRowsHtml(entries) {
       <div class="fp">${e.action === 'sign-in' ? 'signed in' : esc(e.action)} · ${esc(fmtActivityTime(e.created_at))}</div></span></div>`).join('');
 }
 
+// Re-render just the Admin body after a Registrations action, keeping the
+// page where it is: renderAdmin() rebuilds the whole page and throws the
+// scroll back to the top, so a click in Registrations landed Alan at the
+// top of the page every time.
+async function refreshAdminBody(leagues, league, me) {
+  const y = window.scrollY;
+  await renderAdminBody(leagues, league, me);
+  window.scrollTo(0, y);
+}
+
 async function renderAdminBody(leagues, league, me) {
   const body = document.getElementById('adminBody');
 
@@ -3081,7 +3091,7 @@ async function renderAdminBody(leagues, league, me) {
     b.onclick = async () => {
       await post(`/api/admin/registrations/${b.dataset.regConfirm}/status`, { status: 'confirmed' });
       toast('Registration confirmed.');
-      renderAdmin();
+      refreshAdminBody(leagues, league, me);
     };
   });
   body.querySelectorAll('button[data-reg-add]').forEach((b) => {
@@ -3089,7 +3099,7 @@ async function renderAdminBody(leagues, league, me) {
       try {
         await post(`/api/admin/registrations/${b.dataset.regAdd}/status`, { status: 'added' });
         toast('Added to the league.');
-        renderAdmin();
+        refreshAdminBody(leagues, league, me);
       } catch (e) { toast(e.message); }
     };
   });
@@ -3097,7 +3107,7 @@ async function renderAdminBody(leagues, league, me) {
     b.onclick = async () => {
       await post(`/api/admin/registrations/${b.dataset.regWaive}/waive`, { feeWaived: b.dataset.waived !== '1' });
       toast(b.dataset.waived === '1' ? 'Fee waiver removed.' : 'Fee waived.');
-      renderAdmin();
+      refreshAdminBody(leagues, league, me);
     };
   });
   body.querySelectorAll('button[data-reg-del]').forEach((b) => {
@@ -3105,7 +3115,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!confirm('Delete this registration?')) return;
       await api(`/api/admin/registrations/${b.dataset.regDel}`, { method: 'DELETE' });
       toast('Registration deleted.');
-      renderAdmin();
+      refreshAdminBody(leagues, league, me);
     };
   });
 
