@@ -707,6 +707,49 @@ router.get('/admin/activity', auth.requireAdmin, (req, res) =>
   }, req, res)
 );
 
+// ---------------------------------------------------------------- saved links
+// Admin-only internal archive of links to send out for leagues (the
+// "Links to send out" tab under Announce). Saved links live in the
+// database so they show on all of Alan's devices. Per-league join links
+// are NOT stored here — the Admin page generates those live from the
+// leagues list, so a new league gets its row automatically.
+
+router.get('/admin/saved-links', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const { rows } = await pool.query(
+      'SELECT id, label, url, created_at FROM saved_links ORDER BY created_at DESC, id DESC'
+    );
+    res.json({ links: rows });
+  }, req, res)
+);
+
+router.post('/admin/saved-links', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const label = String(req.body.label || '').trim();
+    const url = String(req.body.url || '').trim();
+    if (!label) throw err(400, 'A label is required.');
+    if (!/^https:\/\//i.test(url)) throw err(400, 'The link must start with https://');
+    const { rows } = await pool.query(
+      'INSERT INTO saved_links (label, url) VALUES ($1, $2) RETURNING id, label, url, created_at',
+      [label, url]
+    );
+    res.status(201).json({ link: rows[0] });
+  }, req, res)
+);
+
+router.delete('/admin/saved-links/:id', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const id = asInt(req.params.id);
+    if (!id) throw err(400, 'A link id is required.');
+    const { rows } = await pool.query(
+      'DELETE FROM saved_links WHERE id = $1 RETURNING id',
+      [id]
+    );
+    if (!rows.length) throw err(404, 'Link not found.');
+    res.json({ ok: true });
+  }, req, res)
+);
+
 // ---------------------------------------------------------------- admin
 
 router.post('/admin/leagues', auth.requireAdmin, (req, res) =>

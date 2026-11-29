@@ -2294,6 +2294,46 @@ async function renderAdminBody(leagues, league, me) {
     }
   }
 
+  // ---- links to send out: join links by league (live) + saved links ----
+  // Same fetch pattern as the archive above: only fetched while the
+  // section is open, so opening it always loads fresh data. The join
+  // links are generated from the leagues list, not stored — a new league
+  // gets its row automatically. The saved links come from the database,
+  // so they show on all of Alan's devices.
+  let linksHtml = '';
+  if (adminSections.links) {
+    let savedLinks = null;
+    try {
+      ({ links: savedLinks } = await api('/api/admin/saved-links'));
+    } catch (e) {
+      linksHtml = `<p>${esc(e.message || 'Could not load the saved links.')}</p>`;
+    }
+    if (savedLinks) {
+      const joinRows = leagues.filter((l) => !l.deleted_at).map((l) => {
+        const url = `${APP_URL}/#/join/${l.id}`;
+        return `<div class="person-row"><span class="who"><span class="nm">Join ${esc(l.name)}</span>
+          <div class="fp"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div></span>
+          <span class="rowbtns"><button class="btn secondary small" data-sl-copy="${esc(url)}">Copy</button></span></div>`;
+      }).join('');
+      const savedRows = savedLinks.map((s) => `<div class="person-row"><span class="who"><span class="nm">${esc(s.label)}</span>
+        <div class="fp"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></div></span>
+        <span class="rowbtns"><button class="btn secondary small" data-sl-copy="${esc(s.url)}">Copy</button>
+        <button class="btn secondary small" data-sl-del="${s.id}">Delete</button></span></div>`).join('');
+      linksHtml = `
+        <p class="muted small">Every link you'd send to players, saved in one place. Tap <strong>Copy</strong>, then paste it into a text or email.</p>
+        <h3>Join links by league</h3>
+        ${joinRows || '<p class="muted">No leagues yet.</p>'}
+        <h3>Saved links</h3>
+        ${savedRows || '<p class="muted">No saved links yet.</p>'}
+        <h3>Save a new link</h3>
+        <label>Label — what the link is</label><input type="text" id="sl-label" placeholder="e.g. Spring league sign-up page" autocomplete="off">
+        <label>Link (URL)</label><input type="text" id="sl-url" placeholder="https://…" autocomplete="off">
+        <div class="btnrow"><button class="btn" id="sl-save">Save link</button></div>
+        <p class="fineprint" id="sl-msg"></p>
+        <p class="fineprint">Admin-only — players never see these links.</p>`;
+    }
+  }
+
   if (league) {
     const l = await api(`/api/leagues/${league.id}`);
     regHtml = `
@@ -2496,6 +2536,7 @@ async function renderAdminBody(leagues, league, me) {
   body.innerHTML = logoHtml +
     section('create', 'Create a league', 'Make a new league, or edit an existing one: name, type, skill, format, day, time, and season dates.', createHtml) +
     section('announce', 'Announce this league', 'Writes the email and text announcement for a league, with copy buttons.', announceSectionHtml) +
+    section('links', 'Links to send out', 'Links to send to players — join links by league, plus saved links. Admin-only.', linksHtml) +
     section('registration', 'Registration', 'Open or close league sign-ups.', regHtml) +
     section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml) +
     section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml) +
@@ -3553,6 +3594,45 @@ async function renderAdminBody(leagues, league, me) {
       if (!phones.length) { if (msg) msg.textContent = 'Pick at least one person.'; return; }
       if (msg) msg.textContent = '';
       location.href = smsHref(phones, text);
+    };
+  }
+
+  // ---- links to send out: copy, save, delete ----
+  // Save and Delete re-render just the Admin body (refreshAdminBody), so
+  // the page stays where it is — the same pattern as the Registrations
+  // buttons, which used to rebuild the whole page and throw the scroll
+  // back to the top.
+  body.querySelectorAll('button[data-sl-copy]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.slCopy);
+        toast('Link copied.');
+        b.textContent = 'Copied';
+        setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+      } catch {
+        toast('Copy didn\'t work — long-press the link to copy it.');
+      }
+    };
+  });
+  body.querySelectorAll('button[data-sl-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Delete this link?')) return;
+      await api(`/api/admin/saved-links/${b.dataset.slDel}`, { method: 'DELETE' });
+      toast('Link deleted.');
+      refreshAdminBody(leagues, league, me);
+    };
+  });
+  const slSave = document.getElementById('sl-save');
+  if (slSave) {
+    slSave.onclick = async () => {
+      const label = document.getElementById('sl-label').value.trim();
+      const url = document.getElementById('sl-url').value.trim();
+      const msg = document.getElementById('sl-msg');
+      try {
+        await post('/api/admin/saved-links', { label, url });
+        toast('Link saved.');
+        refreshAdminBody(leagues, league, me);
+      } catch (e) { if (msg) msg.textContent = e.message; }
     };
   }
 

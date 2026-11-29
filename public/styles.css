@@ -320,6 +320,7 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .admin-section .chev { opacity: .85; }
 /* colored section headers (league-colors scheme) */
 .admin-section.sec-announce > button.head { background: var(--yellow); color: var(--black); }
+.admin-section.sec-links > button.head { background: #f0b429; color: var(--black); }
 .admin-section.sec-create > button.head { background: #2f7fe0; }
 .admin-section.sec-registration > button.head { background: #22a04a; }
 .admin-section.sec-registrations > button.head { background: #f7c6dd; color: var(--black); }
