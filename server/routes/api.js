@@ -3,6 +3,9 @@
 // score entry (own court only). Admin (passcode, server-enforced):
 // create league, roster management, walk-ins, build/rebuild, finish/reopen.
 const express = require('express');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { pool } = require('../db');
 const auth = require('../lib/auth');
 const { zonedToUtc, TZ } = require('../lib/time');
@@ -66,6 +69,20 @@ async function handle(fn, req, res) {
 // ---------------------------------------------------------------- public
 
 router.get('/health', (req, res) => res.json({ ok: true }));
+
+// Build id for the deployed code: a short hash of the served client bundle,
+// computed once at startup. The server restarts on every Render deploy, so
+// this is fresh for the running deployment. The client fetches it on
+// return-to-tab and reloads when it changes, so an open tab never keeps
+// running code from before a deploy.
+const BUILD_ID = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'app.js')))
+  .digest('hex').slice(0, 12);
+
+router.get('/version', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ build: BUILD_ID });
+});
 
 router.get('/leagues', (req, res) =>
   handle(async () => {

@@ -585,6 +585,67 @@ function route() {
 function render() { clearInterval(refreshTimer); route(); }
 window.addEventListener('hashchange', render);
 
+// ---------- Refresh on return (shared helpers) ----------
+// When the tab comes back — switching back to it, or alt-tabbing back to the
+// browser — the page re-renders from fresh data. The landing page loads its
+// data once when it opens, so without this it would still say "You are not
+// in a league yet" after the roster changed on another tab. And when a
+// deploy shipped new code meanwhile, the tab reloads instead, so it never
+// keeps running the old app.js.
+//
+// The guards are the game-day auto-refresh's guards: never interrupt the
+// user — skip while typing, while a score view is open, or while a modal is
+// open. A skipped return just waits for the next return.
+function shouldReturnRefresh({ visible, typing, scoring, modalOpen, storedBuild, serverBuild }) {
+  if (!visible) return 'skip';
+  if (typing || scoring || modalOpen) return 'skip';
+  if (serverBuild && storedBuild && serverBuild !== storedBuild) return 'reload';
+  return 'refresh';
+}
+// Typing = focus in any field the user can type or pick in.
+function userIsTyping() {
+  const ae = document.activeElement;
+  if (!ae) return false;
+  if (ae.isContentEditable) return true;
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName);
+}
+// ---------- /Refresh on return ----------
+
+let currentBuild = null; // build id of the code this tab loaded (from /api/version at boot)
+let returnRefreshRunning = false;
+async function handleReturnToTab() {
+  if (returnRefreshRunning) return;
+  returnRefreshRunning = true;
+  try {
+    // Fresh-code check first (cheap, non-blocking): a failed fetch just
+    // skips the reload check and the soft refresh below still runs.
+    let serverBuild = null;
+    try { serverBuild = (await api('/api/version')).build || null; } catch { /* ignore */ }
+    const decision = shouldReturnRefresh({
+      visible: document.visibilityState === 'visible',
+      typing: userIsTyping(),
+      scoring: scoreMatchId !== null,
+      modalOpen: !!modalRoot.innerHTML,
+      storedBuild: currentBuild,
+      serverBuild,
+    });
+    if (decision === 'reload') { location.reload(); return; }
+    if (decision === 'refresh') {
+      if (serverBuild) currentBuild = serverBuild;
+      render();
+    }
+    // 'skip': do nothing; the next return tries again.
+  } finally {
+    returnRefreshRunning = false;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') handleReturnToTab();
+});
+window.addEventListener('focus', handleReturnToTab);
+// Fetch the build id once at boot so later returns can spot a new deploy.
+api('/api/version').then((v) => { currentBuild = v.build || null; }).catch(() => {});
+
 // ---------- root: cover / recognition routing ----------
 async function renderRoot() {
   const id = getIdentity();
