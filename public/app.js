@@ -309,11 +309,12 @@ function smsHref(phones, text) {
 // Skill-range gate for joining (mirror of server/lib/league.js): the
 // league's skill band is the qualifier. Returns an error message when the
 // rating is outside the band, else null. '50+' is an age band, not a
-// rating band, so it never gates on rating.
+// rating band, so it never gates on rating. 'Open' likewise never gates.
 function skillRangeError(skill, rating, label = 'DUPR rating') {
   if (rating == null || Number.isNaN(Number(rating))) return null;
   const r = Number(rating);
   if (skill === '50+') return null;
+  if (skill === 'Open') return null;
   if (skill === '5.0-ABOVE') {
     return r >= 5.0 ? null : `Your ${label} ${r} is below this league's skill range (5.0 and above).`;
   }
@@ -2003,10 +2004,10 @@ async function renderAdminBody(leagues, league, me) {
     <label>League Name</label><input type="text" id="cl-name" placeholder="e.g. Advanced 2026">
     <div class="field-row">
       <div><label>Type</label><select id="cl-type">
-        <option>Intermediate</option><option>Intermediate/Advanced</option><option selected>Advanced</option><option>Elite</option><option>Women's</option>
+        <option>Intermediate</option><option>Intermediate/Advanced</option><option selected>Advanced</option><option>Elite</option><option>Women's</option><option>Open</option>
       </select></div>
       <div><label>Skill</label><select id="cl-skill">
-        <option>2.5-2.99</option><option>3.0-3.49</option><option selected>3.5-4.49</option><option>5.0-ABOVE</option><option>50+</option>
+        <option>2.5-2.99</option><option>3.0-3.49</option><option selected>3.5-4.49</option><option>5.0-ABOVE</option><option>50+</option><option>Open</option>
       </select></div>
     </div>
     <div class="field-row">
@@ -2041,10 +2042,10 @@ async function renderAdminBody(leagues, league, me) {
     <label>League Name</label><input type="text" id="el-name">
     <div class="field-row">
       <div><label>Type</label><select id="el-type">
-        <option>Intermediate</option><option>Intermediate/Advanced</option><option>Advanced</option><option>Elite</option><option>Women's</option>
+        <option>Intermediate</option><option>Intermediate/Advanced</option><option>Advanced</option><option>Elite</option><option>Women's</option><option>Open</option>
       </select></div>
       <div><label>Skill</label><select id="el-skill">
-        <option>2.5-2.99</option><option>3.0-3.49</option><option>3.5-4.49</option><option>5.0-ABOVE</option><option>50+</option>
+        <option>2.5-2.99</option><option>3.0-3.49</option><option>3.5-4.49</option><option>5.0-ABOVE</option><option>50+</option><option>Open</option>
       </select></div>
     </div>
     <div class="field-row">

@@ -312,10 +312,12 @@ async function createLeagueWithSessions(client, fields) {
 // Skill-range gate for joining: a league's skill band is the qualifier.
 // Returns an error message when the rating is outside the band, else null.
 // '50+' is an age band, not a rating band, so it never gates on rating.
+// 'Open' likewise never gates.
 function skillRangeError(skill, rating, label = 'DUPR rating') {
   if (rating == null || Number.isNaN(Number(rating))) return null;
   const r = Number(rating);
   if (skill === '50+') return null;
+  if (skill === 'Open') return null;
   if (skill === '5.0-ABOVE') {
     return r >= 5.0 ? null : `Your ${label} ${r} is below this league's skill range (5.0 and above).`;
   }

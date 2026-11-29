@@ -1,0 +1,47 @@
+// "Open" Type and Skill (2026-11-28).
+//
+// Alan wanted an "Open" choice in the Create-a-League Type and Skill
+// dropdowns (and the edit-league ones) for leagues open to every rating,
+// instead of borrowing the 50+ age band as a never-gates workaround.
+// "Open" never gates on rating, client and server, exactly like 50+.
+// Run: node scripts/test-skill-open.js
+const assert = require('assert');
+const fs = require('fs');
+
+let count = 0;
+function check(cond, label) {
+  count++;
+  assert.ok(cond, label);
+}
+
+const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
+const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
+
+// --- Extract the real gate from both sources and run it ---
+function extractSkillGate(src, file) {
+  const m = src.match(/function skillRangeError\(skill, rating, label = 'DUPR rating'\) \{[\s\S]*?\n\}/);
+  assert.ok(m, `skillRangeError must exist in ${file}`);
+  return eval(`(function () { ${m[0]}\n; return skillRangeError; })()`);
+}
+const clientGate = extractSkillGate(appJs, 'public/app.js');
+const serverGate = extractSkillGate(leagueJs, 'server/lib/league.js');
+
+for (const [name, gate] of [['client', clientGate], ['server', serverGate]]) {
+  check(gate('Open', 2.0) === null, `${name}: Open never gates a 2.0`);
+  check(gate('Open', 5.0) === null, `${name}: Open never gates a 5.0`);
+  check(gate('50+', 2.0) === null, `${name}: 50+ still never gates`);
+  check(gate('3.5-4.49', 2.0) !== null, `${name}: 3.5-4.49 still gates a 2.0 out`);
+  check(gate('3.5-4.49', 4.0) === null, `${name}: 3.5-4.49 still lets a 4.0 in`);
+  check(gate('5.0-ABOVE', 4.5) !== null, `${name}: 5.0-ABOVE still gates a 4.5 out`);
+}
+
+// --- The dropdowns offer Open in all four places ---
+const opens = appJs.match(/<option>Open<\/option>/g) || [];
+check(opens.length === 4, `exactly 4 Open options in app.js (got ${opens.length})`);
+for (const id of ['cl-type', 'cl-skill', 'el-type', 'el-skill']) {
+  const sel = appJs.match(new RegExp(`<select id="${id}">[\\s\\S]*?</select>`));
+  assert.ok(sel, `${id} select must exist`);
+  check(sel[0].includes('<option>Open</option>'), `${id} offers Open`);
+}
+
+console.log(`test-skill-open: ${count} assertions passed`);
