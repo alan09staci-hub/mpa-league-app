@@ -360,21 +360,19 @@ function padGameDates(picked) {
   }
   return out;
 }
-// Pick-each-day mode: `count` editable date inputs (Week 1..Week N) plus
-// the padded weeks as read-only rows, so the admin sees the full season
-// before creating. `picked` is the values already entered (kept across
+// Pick-each-day mode: exactly `count` editable date inputs (Week 1..Week N)
+// and nothing else — if the organizer picks 5 days, the form shows 5
+// inputs, not the padded weeks. The padding to a full 8-week season still
+// happens behind the scenes at submit (padGameDates), but it never shows
+// in the form. `picked` is the values already entered (kept across
 // re-renders when the count changes). `prefix` is the input class prefix —
 // 'cl' for the create form, 'el' for the edit form.
 function clPickDatesHtml(count, picked, prefix = 'cl') {
   const n = clPickCount(count);
   const values = picked || [];
-  const padded = padGameDates(values.slice(0, n));
-  let html = `<p class="fineprint">Pick each game day — the days can be different weekdays. The weeks after your last pick fill in automatically, weekly from that date.</p>`;
+  let html = `<p class="fineprint">Pick each game day — the days can be different weekdays.</p>`;
   for (let i = 0; i < n; i++) {
     html += `<label>Week ${i + 1}</label><input type="date" class="${prefix}-date" value="${values[i] || ''}">`;
-  }
-  for (let i = n; i < 8; i++) {
-    html += `<label>Week ${i + 1} — filled in automatically</label><input type="date" class="${prefix}-date-auto" value="${padded[i] || ''}" disabled>`;
   }
   return html;
 }
@@ -2775,13 +2773,10 @@ async function renderAdminBody(leagues, league, me) {
       }
     };
     if (countInput) countInput.onchange = () => { if (modeSel.value === 'pick') renderPickDates(); };
-    // Live-update the auto-filled weeks (and season start/stop) as picked
-    // dates change, without re-rendering the inputs being typed in.
+    // Keep the season start/stop following the picked dates, without
+    // re-rendering the inputs being typed in.
     const refreshAuto = () => {
       if (modeSel.value !== 'pick') return;
-      const full = padGameDates(pickDates());
-      const n = pickCount();
-      [...datesBox.querySelectorAll('.cl-date-auto')].forEach((inp, j) => { inp.value = full[n + j] || ''; });
       syncPickSeason();
     };
     datesBox.addEventListener('input', refreshAuto);
@@ -2939,13 +2934,10 @@ async function renderAdminBody(leagues, league, me) {
         }
       };
       if (elCountInput) elCountInput.onchange = () => { if (elModeSel.value === 'pick') renderElPickDates(); };
-      // Live-update the auto-filled weeks (and season start/stop) as picked
-      // dates change, without re-rendering the inputs being typed in.
+      // Keep the season start/stop following the picked dates, without
+      // re-rendering the inputs being typed in.
       const refreshElAuto = () => {
         if (elModeSel.value !== 'pick') return;
-        const full = padGameDates(elPickDates());
-        const n = elPickCount();
-        [...elDatesBox.querySelectorAll('.el-date-auto')].forEach((inp, j) => { inp.value = full[n + j] || ''; });
         syncElSeason();
       };
       elDatesBox.addEventListener('input', refreshElAuto);
