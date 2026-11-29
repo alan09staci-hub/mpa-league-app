@@ -70,4 +70,29 @@ for (const [name, list] of [
     `migration 018 drops the old leagues_${name}_check first`);
 }
 
+// --- Open's logo is purple (migration-free: code + the shield file) ---
+// colorForLeague maps an Open type or skill to 'purple'; logoSrcFor maps
+// 'purple' to /mpa-logo-purple.webp, which Alan uploaded to the repo's
+// public/ folder by hand (images can't go through the connector push).
+// The badge background comes from .mark.purple in styles.css.
+function extractFn(src, name) {
+  const m = src.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
+  assert.ok(m, `${name} must exist in public/app.js`);
+  return eval(`(function () { ${m[0]}\n; return ${name}; })()`);
+}
+const colorForLeague = extractFn(appJs, 'colorForLeague');
+const logoSrcFor = extractFn(appJs, 'logoSrcFor');
+check(colorForLeague({ type: 'Open', skill: '3.5-4.49' }) === 'purple', 'Open type -> purple');
+check(colorForLeague({ type: 'Advanced', skill: 'Open' }) === 'purple', 'Open skill -> purple');
+check(colorForLeague({ type: 'Open', skill: 'Open' }) === 'purple', 'Open type and skill -> purple');
+check(colorForLeague({ type: 'Advanced', skill: '3.5-4.49' }) === 'blue', 'Advanced still blue');
+check(colorForLeague({ type: 'Intermediate', skill: '50+' }) === 'red', '50+ still red');
+check(colorForLeague(null) === 'black-yellow', 'no league still black-yellow');
+check(logoSrcFor('purple') === '/mpa-logo-purple.webp', "purple -> '/mpa-logo-purple.webp'");
+check(logoSrcFor('blue') === '/mpa-logo-blue.webp', 'blue still maps to its file');
+check(logoSrcFor('black-yellow') === '/mpa-logo.webp', 'default still maps to the black-yellow shield');
+const stylesCss = fs.readFileSync(require.resolve('../public/styles.css'), 'utf8');
+check(/\.league-card \.mark\.purple \{ background: #8e44ad; \}/.test(stylesCss),
+  '.mark.purple badge background is #8e44ad in styles.css');
+
 console.log(`test-skill-open: ${count} assertions passed`);

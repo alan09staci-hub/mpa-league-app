@@ -636,6 +636,7 @@ async function renderHome() {
 function colorForLeague(l) {
   if (!l) return 'black-yellow';
   if (l.skill === '50+') return 'red';
+  if (l.skill === 'Open' || l.type === 'Open') return 'purple';
   if (l.type === 'Advanced') return 'blue';
   if (l.type === 'Intermediate/Advanced') return 'green';
   if (l.type === "Women's") return 'pink';
@@ -649,6 +650,7 @@ function logoSrcFor(color) {
   if (color === 'green') return '/mpa-logo-green.webp';
   if (color === 'red') return '/mpa-logo-red.webp';
   if (color === 'dark-gray') return '/mpa-logo-dark-gray.webp';
+  if (color === 'purple') return '/mpa-logo-purple.webp';
   return '/mpa-logo.webp';
 }
 
@@ -2054,7 +2056,7 @@ async function renderAdminBody(leagues, league, me) {
   // ---- logo color for the current league (follows the league, no picker) ----
   let logoHtml = '';
   if (league) {
-    logoHtml = `<div class="card"><strong>Logo color for ${esc(league.name)}:</strong> ${esc(colorForLeague(league))} — the logo color follows the league: Advanced blue, Intermediate/Advanced green, Women's pink, Elite dark gray, 50+ red, anything else black and yellow.</div>`;
+    logoHtml = `<div class="card"><strong>Logo color for ${esc(league.name)}:</strong> ${esc(colorForLeague(league))} — the logo color follows the league: Advanced blue, Intermediate/Advanced green, Women's pink, Elite dark gray, 50+ red, Open purple, anything else black and yellow.</div>`;
   }
 
   // ---- create a league (with per-week date editing) ----
@@ -2074,7 +2076,7 @@ async function renderAdminBody(leagues, league, me) {
       <div><label>Format</label><select id="cl-format">
         <option selected>Coed Doubles</option><option>Women's Doubles</option><option>Men's Doubles</option>
       </select></div>
-      <div><label>Logo color</label><p class="fineprint">Set by the league — Advanced blue, Intermediate/Advanced green, Women's pink, Elite dark gray, 50+ red, anything else black and yellow.</p></div>
+      <div><label>Logo color</label><p class="fineprint">Set by the league — Advanced blue, Intermediate/Advanced green, Women's pink, Elite dark gray, 50+ red, Open purple, anything else black and yellow.</p></div>
     </div>
     <div class="field-row">
       <div><label>Day</label><select id="cl-day">
