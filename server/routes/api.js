@@ -717,7 +717,7 @@ router.get('/admin/activity', auth.requireAdmin, (req, res) =>
 router.get('/admin/saved-links', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const { rows } = await pool.query(
-      'SELECT id, label, url, created_at FROM saved_links ORDER BY created_at DESC, id DESC'
+      'SELECT id, label, url, category, created_at FROM saved_links ORDER BY created_at DESC, id DESC'
     );
     res.json({ links: rows });
   }, req, res)
@@ -727,11 +727,12 @@ router.post('/admin/saved-links', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const label = String(req.body.label || '').trim();
     const url = String(req.body.url || '').trim();
+    const category = String(req.body.category || '').trim() || 'Other';
     if (!label) throw err(400, 'A label is required.');
     if (!/^https:\/\//i.test(url)) throw err(400, 'The link must start with https://');
     const { rows } = await pool.query(
-      'INSERT INTO saved_links (label, url) VALUES ($1, $2) RETURNING id, label, url, created_at',
-      [label, url]
+      'INSERT INTO saved_links (label, url, category) VALUES ($1, $2, $3) RETURNING id, label, url, category, created_at',
+      [label, url, category]
     );
     res.status(201).json({ link: rows[0] });
   }, req, res)

@@ -390,6 +390,39 @@ function clPickError(mode, count, filled) {
 function visibleSessions(sessions) {
   return (sessions || []).filter((s) => !s.auto_filled);
 }
+// ---------- saved-links grouping ----------
+// Groups the "Links to send out" tab: "MPA tools" first, then
+// "Announcement links", then any other category alphabetically. Within a
+// group, oldest first (creation order). The auto join-link rows fold into
+// the Announcement links group, first in that group; they carry no
+// savedId, so they get no Delete button (they are generated, not saved).
+const LINKS_GROUP_ORDER = ['MPA tools', 'Announcement links'];
+function groupLinksRows(savedLinks, joinLinks) {
+  const groups = new Map();
+  const add = (category, row) => {
+    const cat = (category || 'Other').trim() || 'Other';
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(row);
+  };
+  for (const j of joinLinks || []) {
+    add('Announcement links', { label: j.label, url: j.url, savedId: null });
+  }
+  const sorted = [...(savedLinks || [])].sort((a, b) =>
+    String(a.created_at || '').localeCompare(String(b.created_at || '')) || (a.id || 0) - (b.id || 0));
+  for (const s of sorted) {
+    add(s.category, { label: s.label, url: s.url, savedId: s.id });
+  }
+  const order = (a, b) => {
+    const ia = LINKS_GROUP_ORDER.indexOf(a);
+    const ib = LINKS_GROUP_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  };
+  return [...groups.keys()].sort(order).map((category) => ({ category, rows: groups.get(category) }));
+}
+// ---------- /saved-links grouping ----------
 // A DUPR ID is exactly 6 letters and numbers (e.g. 7D6WR0). Blank is fine —
 // self-rated members have no DUPR ID yet. Normalizes to uppercase so
 // "pw5jnx" passes and is stored as "PW5JNX".
@@ -2309,24 +2342,25 @@ async function renderAdminBody(leagues, league, me) {
       linksHtml = `<p>${esc(e.message || 'Could not load the saved links.')}</p>`;
     }
     if (savedLinks) {
-      const joinRows = leagues.filter((l) => !l.deleted_at).map((l) => {
-        const url = `${APP_URL}/#/join/${l.id}`;
-        return `<div class="person-row"><span class="who"><span class="nm">Join ${esc(l.name)}</span>
-          <div class="fp"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div></span>
-          <span class="rowbtns"><button class="btn secondary small" data-sl-copy="${esc(url)}">Copy</button></span></div>`;
-      }).join('');
-      const savedRows = savedLinks.map((s) => `<div class="person-row"><span class="who"><span class="nm">${esc(s.label)}</span>
-        <div class="fp"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></div></span>
-        <span class="rowbtns"><button class="btn secondary small" data-sl-copy="${esc(s.url)}">Copy</button>
-        <button class="btn secondary small" data-sl-del="${s.id}">Delete</button></span></div>`).join('');
+      const joinLinks = leagues.filter((l) => !l.deleted_at).map((l) => ({
+        label: `Join ${l.name}`, url: `${APP_URL}/#/join/${l.id}`,
+      }));
+      const groups = groupLinksRows(savedLinks, joinLinks);
+      const groupHtml = groups.map((g) => `
+        <h3>${esc(g.category)}</h3>
+        ${g.rows.map((r) => `<div class="person-row"><span class="who"><span class="nm">${esc(r.label)}</span>
+          <div class="fp"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></div></span>
+          <span class="rowbtns"><button class="btn secondary small" data-sl-copy="${esc(r.url)}">Copy</button>
+          ${r.savedId ? `<button class="btn secondary small" data-sl-del="${r.savedId}">Delete</button>` : ''}</span></div>`).join('')}`).join('');
+      const catOptions = [...new Set(savedLinks.map((s) => (s.category || 'Other').trim() || 'Other'))]
+        .map((c) => `<option value="${esc(c)}">`).join('');
       linksHtml = `
         <p class="muted small">Every link you'd send to players, saved in one place. Tap <strong>Copy</strong>, then paste it into a text or email.</p>
-        <h3>Join links by league</h3>
-        ${joinRows || '<p class="muted">No leagues yet.</p>'}
-        <h3>Saved links</h3>
-        ${savedRows || '<p class="muted">No saved links yet.</p>'}
+        ${groups.length ? groupHtml : '<p class="muted">No links yet — save one below.</p>'}
         <h3>Save a new link</h3>
         <label>Label — what the link is</label><input type="text" id="sl-label" placeholder="e.g. Spring league sign-up page" autocomplete="off">
+        <label>Category</label><input type="text" id="sl-cat" list="sl-cats" placeholder="MPA tools" autocomplete="off">
+        <datalist id="sl-cats">${catOptions}</datalist>
         <label>Link (URL)</label><input type="text" id="sl-url" placeholder="https://…" autocomplete="off">
         <div class="btnrow"><button class="btn" id="sl-save">Save link</button></div>
         <p class="fineprint" id="sl-msg"></p>
@@ -3626,10 +3660,11 @@ async function renderAdminBody(leagues, league, me) {
   if (slSave) {
     slSave.onclick = async () => {
       const label = document.getElementById('sl-label').value.trim();
+      const category = document.getElementById('sl-cat').value.trim();
       const url = document.getElementById('sl-url').value.trim();
       const msg = document.getElementById('sl-msg');
       try {
-        await post('/api/admin/saved-links', { label, url });
+        await post('/api/admin/saved-links', { label, url, category });
         toast('Link saved.');
         refreshAdminBody(leagues, league, me);
       } catch (e) { if (msg) msg.textContent = e.message; }
