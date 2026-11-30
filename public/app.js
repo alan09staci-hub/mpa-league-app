@@ -1493,8 +1493,8 @@ let leagueTab = 'standings';
 async function renderLeague(leagueId) {
   app.innerHTML = `<p class="muted">Loading league…</p>`;
   try {
-    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
     const id = getIdentity();
+    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
     // League visibility: a player sees only their own league(s); Admin sees all.
     const me = await api('/api/admin/me').catch(() => ({ admin: false }));
     if (id && !me.admin) {
