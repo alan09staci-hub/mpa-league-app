@@ -266,6 +266,9 @@ router.post('/members', (req, res) =>
 
 // Submit a league registration (DUPR step, then details). Saves a pending
 // registration for Admin. No payment verification, no payment gate.
+// Membership gate: joining a league requires an MPA member record —
+// signing up here does NOT create one, so a non-member is turned away
+// and sent to Become a Member first.
 router.post('/leagues/:id/registrations', (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
@@ -305,6 +308,27 @@ router.post('/leagues/:id/registrations', (req, res) =>
     const skillErr = skillRangeError(league.skill, rating, selfRated ? 'rating' : 'DUPR rating');
     if (skillErr) throw err(400, skillErr);
 
+    // Membership gate: the signer-upper must already be an MPA member
+    // (a row in members). A DUPR ID match or a name match both count —
+    // a self-rated member has no DUPR ID on file, and a member who
+    // later got a DUPR account may sign up under either. This is the
+    // enforcement: the join page checks the same thing up front, but
+    // only this check closes the back door. Admin add-to-roster is
+    // untouched — Alan is the gatekeeper there.
+    const memberRows = duprId
+      ? (await pool.query(
+        `SELECT id, person_id FROM members
+            WHERE lower(dupr_id) = lower($1) OR lower(name) = lower($2) LIMIT 1`,
+        [duprId, name]
+      )).rows
+      : (await pool.query(
+        'SELECT id, person_id FROM members WHERE lower(name) = lower($1) LIMIT 1',
+        [name]
+      )).rows;
+    if (!memberRows.length) {
+      throw err(403, 'You need to be an MPA member first — join MPA, then sign up for the league.');
+    }
+
     const existing = await pool.query(
       `SELECT id FROM registrations
         WHERE league_id = $1 AND lower(name) = lower($2)
@@ -314,6 +338,20 @@ router.post('/leagues/:id/registrations', (req, res) =>
     if (existing.rows.length) throw err(409, 'That name already has a pending sign-up for this league.');
 
     const person = await pool.query('SELECT id FROM people WHERE lower(name) = lower($1)', [name]);
+    // Roster check: a player already on the roster cannot sign up again.
+    // This is the hole the pending/confirmed guard missed — once Alan
+    // adds a row it leaves 'pending'/'confirmed', so a second sign-up
+    // sailed through and made a duplicate row (Ryley McCoy, Lisa
+    // Demott). Checked against the live roster (player_leagues), not
+    // an old 'added' registration row, so if Alan ever removes a
+    // player from the roster they can sign up again.
+    if (person.rows[0]) {
+      const rostered = await pool.query(
+        'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
+        [league.id, person.rows[0].id]
+      );
+      if (rostered.rows.length) throw err(409, "You're already in this league.");
+    }
     const { rows } = await pool.query(
       `INSERT INTO registrations (person_id, name, league_id, dupr_id, dupr_rating,
                                   membership_type, email, phone, self_rated)

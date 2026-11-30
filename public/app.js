@@ -4324,6 +4324,16 @@ async function renderJoinPage(leagueId) {
           <div class="btnrow"><a class="btn secondary" href="#/league/${lid}">View the league</a></div>`;
         document.getElementById('j-step2').style.display = 'none';
       } catch (e) {
+        // Already on the roster: the sign-up guard turned this away
+        // because the player is already in the league — show the
+        // "already in" notice, not an error.
+        if (String(e.message || '').includes('already in this league')) {
+          document.getElementById('j-step2').style.display = 'none';
+          document.getElementById('j-done').innerHTML = `
+          <div class="banner finished">✓ You're already in ${esc(leagues.find((l) => l.id === lid).name)}.</div>
+          <div class="btnrow"><a class="btn secondary" href="#/league/${lid}">View the league</a></div>`;
+          return;
+        }
         // The server's membership gate: show the member-first path
         // instead of a bare error (e.g. a membership lapsed between
         // the pre-check and the submit, or the lookups disagreed).

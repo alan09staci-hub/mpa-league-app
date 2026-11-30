@@ -10,6 +10,15 @@
 // Member first instead of showing the sign-up form. Admin add-to-roster
 // is untouched — Alan is the gatekeeper there.
 //
+// Roster guard (2026-11-30): the pending/confirmed duplicate guard
+// stopped seeing a row once Alan added it, so Ryley McCoy and Lisa
+// Demott each got a second registration row. A second check now looks
+// at the live roster (player_leagues): a rostered player re-signing up
+// gets 409 "You're already in this league.", and the join page shows
+// the friendly "already in" notice. A player removed from the roster
+// can sign up again — the check is against the roster, not an old
+// 'added' registration row.
+//
 // Stubs ../db + ../lib/auth before the router loads, then exercises the
 // real registration endpoint against an in-memory pool, and extracts the
 // real client helpers (joinIsMember, joinMemberFirstHtml) from app.js.
@@ -24,7 +33,12 @@ const members = [
   { id: 2, person_id: 2, name: 'Kari Neal', dupr_id: 'MEDK5G', dupr_rating: 3.9, self_rated: false },
   { id: 3, person_id: 3, name: 'Aholiba Dillard', dupr_id: null, dupr_rating: 3.0, self_rated: true },
   { id: 4, person_id: 4, name: 'Donna Senkbeil', dupr_id: null, dupr_rating: 3.5, self_rated: true },
+  { id: 5, person_id: 5, name: 'Rostered Ray', dupr_id: 'RAY123', dupr_rating: 3.5, self_rated: false },
+  { id: 6, person_id: 6, name: 'Confirmed Connie', dupr_id: 'CON123', dupr_rating: 3.5, self_rated: false },
 ];
+// The live roster (player_leagues): Ray starts on it for league 5;
+// Connie is not on any roster. Mutated by the roster-guard tests.
+const playerLeagues = [{ person_id: 5, league_id: 5 }];
 const people = members.map((m) => ({ id: m.person_id, name: m.name }));
 const leagues = new Map([
   [5, { id: 5, name: 'Test League', skill: 'Open', deleted_at: null }],
@@ -87,6 +101,11 @@ const pool = {
     }
     if (sql === 'SELECT id FROM people WHERE lower(name) = lower($1)') {
       const found = people.filter((p) => p.name.toLowerCase() === String(params[0]).toLowerCase());
+      return { rows: found, rowCount: found.length };
+    }
+    // Roster guard: the live roster (player_leagues), not registration rows.
+    if (sql === 'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2') {
+      const found = playerLeagues.filter((x) => x.league_id === +params[0] && x.person_id === +params[1]);
       return { rows: found, rowCount: found.length };
     }
     if (sql.startsWith('INSERT INTO registrations')) {
@@ -213,6 +232,55 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
   check(r.status === 409, 'closed league still 409, got ' + r.status);
   check(registrations.length === 5, 'closed-league sign-up inserts nothing');
 
+  // --- server: the roster guard (duplicate sign-ups after being added) -------
+  // Ryley McCoy and Lisa Demott each got a second registration row
+  // because the pending/confirmed guard stops seeing a row once Alan
+  // adds it. The roster check closes that hole: it looks at the live
+  // roster (player_leagues), so a removed player can still sign up again.
+  // A 'confirmed' row still blocks, with the original message.
+  registrations.push({
+    id: nextRegId++, person_id: 6, name: 'Confirmed Connie', league_id: 5,
+    dupr_id: 'CON123', dupr_rating: 3.5, membership_type: 'member',
+    email: 'connie@example.com', phone: '2295550112', self_rated: false, status: 'confirmed',
+  });
+  let before = registrations.length;
+  r = await req('POST', '/api/leagues/5/registrations', {
+    name: 'Confirmed Connie', duprId: 'CON123', duprRating: 3.5,
+    membershipType: 'member', email: 'connie@example.com', phone: '2295550112',
+  });
+  check(r.status === 409, 'confirmed duplicate is still 409, got ' + r.status);
+  check(r.body.error === 'That name already has a pending sign-up for this league.',
+    'confirmed duplicate keeps the original message, got ' + JSON.stringify(r.body));
+  check(registrations.length === before, 'confirmed duplicate inserts nothing');
+
+  // Ray is on the roster for league 5 with no pending/confirmed row —
+  // the old guard would have let him straight through.
+  before = registrations.length;
+  r = await req('POST', '/api/leagues/5/registrations', {
+    name: 'Rostered Ray', duprId: 'RAY123', duprRating: 3.5,
+    membershipType: 'member', email: 'ray@example.com', phone: '2295550111',
+  });
+  check(r.status === 409, 'rostered member re-signing up is 409, got ' + r.status);
+  check(r.body.error === "You're already in this league.",
+    'rostered member gets the already-in message, got ' + JSON.stringify(r.body));
+  check(registrations.length === before, 'rostered re-sign-up inserts nothing');
+
+  // Removed from the roster, old 'added' registration row still on file:
+  // the live roster is empty, so signing up again works.
+  playerLeagues.length = 0;
+  registrations.push({
+    id: nextRegId++, person_id: 5, name: 'Rostered Ray', league_id: 5,
+    dupr_id: 'RAY123', dupr_rating: 3.5, membership_type: 'member',
+    email: 'ray@example.com', phone: '2295550111', self_rated: false, status: 'added',
+  });
+  before = registrations.length;
+  r = await req('POST', '/api/leagues/5/registrations', {
+    name: 'Rostered Ray', duprId: 'RAY123', duprRating: 3.5,
+    membershipType: 'member', email: 'ray@example.com', phone: '2295550111',
+  });
+  check(r.status === 201, 'removed-from-roster member can sign up again (201), got ' + r.status);
+  check(registrations.length === before + 1, 're-sign-up after removal inserts');
+
   // --- existing registrations are untouched -----------------------------------
   const old = registrations.find((x) => x.name === 'Old Timer');
   check(old && old.status === 'pending' && old.person_id === null,
@@ -289,11 +357,19 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
     'submit checks membership before POSTing the registration');
   check(appJs.includes("includes('MPA member first')"),
     'submit renders the member-first card on the server 403');
+  check(appJs.includes("includes('already in this league')"),
+    'submit renders the already-in notice on the roster 409');
+  check(appJs.includes("You're already in "),
+    'already-in notice names the league the player is already in');
 
   // --- server: the gate lives only in the public sign-up ----------------------
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
   check((peopleJs.match(/MPA member first/g) || []).length === 1,
     'the member-first message appears exactly once server-side (the public gate)');
+  check((peopleJs.match(/already in this league/g) || []).length === 1,
+    'the already-in message appears exactly once server-side (the roster guard)');
+  check(peopleJs.includes('SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2'),
+    'roster guard checks the live roster (player_leagues)');
   check(peopleJs.includes("router.post('/admin/registrations/:id/status'"),
     'Admin registration-status endpoint still exists');
   check(peopleJs.includes('findOrCreatePerson(pool, {'),
