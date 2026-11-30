@@ -389,6 +389,16 @@ const pool = {
       // The archive fixture has no auto-filled weeks (migration 019).
       return { rows: sessions.filter((s) => s.auto_filled).map((s) => ({ league_id: s.league_id, date: s.date })) };
     }
+    // --- next opt-in window for the leagues list (api.js, banner) ---
+    if (sql.startsWith('SELECT s.* FROM sessions s JOIN leagues')) {
+      const live = new Set([...leagues.values()].filter((l) => !l.deleted_at).map((l) => l.id));
+      return { rows: sessions.filter((s) => live.has(s.league_id))
+        .sort((a, b) => a.league_id - b.league_id || String(a.date).localeCompare(String(b.date)) || a.session_number - b.session_number) };
+    }
+    if (sql === 'SELECT session_id FROM session_players WHERE person_id = $1 AND opted_in = TRUE AND session_id = ANY($2)') {
+      const found = sessionPlayers.filter((sp) => sp.person_id === +params[0] && sp.opted_in && params[1].includes(sp.session_id));
+      return { rows: found.map((sp) => ({ session_id: sp.session_id })) };
+    }
     if (sql.startsWith('SELECT sp.person_id, sp.opted_in_at')) {
       return {
         rows: sessionPlayers

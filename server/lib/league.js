@@ -22,6 +22,28 @@ function optInWindow(session, prevSession, league) {
   return { opensAt, deadlineAt, startsAt };
 }
 
+// The next game night a player can still opt in to: the first visible
+// (not auto-filled) session that has not completed and has not started
+// yet, with its opt-in window. Null when no such session exists —
+// auto-filled filler weeks never count, and a night already played or
+// in progress has no reminder banner. `sessions` must be in date order
+// (as getSessions returns them); prev is the previous session in the
+// full list, mirroring the game-day endpoint's window.
+function nextOptInInfo(sessions, league, now = new Date()) {
+  const idx = sessions.findIndex((s) => !s.auto_filled && effectiveStatus(s, now) === 'upcoming');
+  if (idx < 0) return null;
+  const session = sessions[idx];
+  const prev = idx > 0 ? sessions[idx - 1] : null;
+  const win = optInWindow(session, prev, league);
+  return {
+    sessionId: session.id,
+    sessionNumber: session.session_number,
+    startsAt: session.starts_at,
+    opensAt: win.opensAt,
+    deadlineAt: win.deadlineAt,
+  };
+}
+
 async function getLeague(client, leagueId, includeDeleted = false) {
   const { rows } = await client.query(
     'SELECT * FROM leagues WHERE id = $1' + (includeDeleted ? '' : ' AND deleted_at IS NULL'),
@@ -399,6 +421,7 @@ module.exports = {
   pool,
   effectiveStatus,
   optInWindow,
+  nextOptInInfo,
   getLeague,
   getSessions,
   getSession,

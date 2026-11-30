@@ -12,6 +12,7 @@ const { zonedToUtc, TZ } = require('../lib/time');
 const {
   effectiveStatus,
   optInWindow,
+  nextOptInInfo,
   getLeague,
   getSessions,
   getSession,
@@ -107,10 +108,41 @@ router.get('/leagues', (req, res) =>
       if (!filledByLeague.has(f.league_id)) filledByLeague.set(f.league_id, new Set());
       filledByLeague.get(f.league_id).add(dateOnly(f.date));
     }
+    // Next opt-in window per league, for the reminder banner/card: the
+    // first visible upcoming session and its window. One query for all
+    // sessions, so the front page needs no fetch per league; opted-in
+    // status only when a viewer is supplied (?personId=).
+    const now = new Date();
+    const { rows: allSessions } = await pool.query(
+      `SELECT s.* FROM sessions s JOIN leagues l ON l.id = s.league_id
+        WHERE l.deleted_at IS NULL ORDER BY s.league_id, s.date ASC, s.session_number ASC`
+    );
+    const sessionsByLeague = new Map();
+    for (const s of allSessions) {
+      if (!sessionsByLeague.has(s.league_id)) sessionsByLeague.set(s.league_id, []);
+      sessionsByLeague.get(s.league_id).push(s);
+    }
+    const nextByLeague = new Map();
+    for (const l of rows) {
+      const n = nextOptInInfo(sessionsByLeague.get(l.id) || [], l, now);
+      if (n) nextByLeague.set(l.id, n);
+    }
+    const viewerId = asInt(req.query.personId);
+    let optedInSessions = new Set();
+    if (viewerId && nextByLeague.size) {
+      const { rows: ins } = await pool.query(
+        'SELECT session_id FROM session_players WHERE person_id = $1 AND opted_in = TRUE AND session_id = ANY($2)',
+        [viewerId, [...nextByLeague.values()].map((n) => n.sessionId)]
+      );
+      optedInSessions = new Set(ins.map((r) => r.session_id));
+    }
     res.json({ leagues: rows.map((l) => {
       const nl = normalizeLeague(l);
       const f = filledByLeague.get(l.id);
       if (f && Array.isArray(nl.game_dates)) nl.game_dates = nl.game_dates.filter((d) => !f.has(d));
+      const n = nextByLeague.get(l.id) || null;
+      nl.nextOptIn = n;
+      nl.optedIn = Boolean(n && optedInSessions.has(n.sessionId));
       return nl;
     }) });
   }, req, res)
@@ -127,10 +159,24 @@ router.get('/leagues/:id', (req, res) =>
       [league.id]
     );
     const current = sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
+    // Next opt-in window for the reminder banner, plus whether the
+    // requesting viewer (optional ?personId=) is already opted in.
+    const viewerId = asInt(req.query.personId);
+    const next = nextOptInInfo(sessions, league, now);
+    let optedIn = false;
+    if (viewerId && next) {
+      const { rows: ins } = await pool.query(
+        'SELECT 1 FROM session_players WHERE session_id = $1 AND person_id = $2 AND opted_in = TRUE',
+        [next.sessionId, viewerId]
+      );
+      optedIn = ins.length > 0;
+    }
     res.json({
       league: normalizeLeague(league),
       registrationOpen: settings[0] ? settings[0].registration_open : true,
       currentSessionId: current ? current.id : null,
+      nextOptIn: next,
+      optedIn,
       sessions: sessions.map((s) => ({
         id: s.id,
         session_number: s.session_number,

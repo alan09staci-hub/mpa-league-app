@@ -390,6 +390,50 @@ function clPickError(mode, count, filled) {
 function visibleSessions(sessions) {
   return (sessions || []).filter((s) => !s.auto_filled);
 }
+// ---------- Opt-in reminder banner ----------
+// Big reminder that opt-in is open for the next game night (2026-11-30).
+// The banner shows on the league page under the Next Game Day line and as
+// a card on the front page, for the next visible (not auto-filled) session
+// the server sends as nextOptIn. States: 'open' (window open, viewer not
+// opted in), 'in' (viewer opted in), 'closed' (deadline passed, night not
+// yet played). null means no banner: no upcoming night, window not open
+// yet, or the night already started. The window is the same one the
+// server computes in optInWindow (server/lib/league.js): opens 1 hour
+// after the previous session starts (or at league creation for Night 1),
+// deadline 3 hours before game time.
+function optInBannerState({ now, nextOptIn, optedIn }) {
+  if (!nextOptIn) return null;
+  const t = now instanceof Date ? now : new Date(now);
+  if (t >= new Date(nextOptIn.startsAt)) return null;
+  if (optedIn) return 'in';
+  if (t < new Date(nextOptIn.opensAt)) return null;
+  if (t <= new Date(nextOptIn.deadlineAt)) return 'open';
+  return 'closed';
+}
+function optInBannerHtml({ leagueId, nextOptIn, state, leagueName }) {
+  const d = new Date(nextOptIn.startsAt);
+  const weekday = d.toLocaleDateString('en-US', { weekday: 'long' });
+  const dateShort = fmtDateShort(nextOptIn.startsAt).replace(/, \d{4}$/, '');
+  const timeShort = fmtTimeShort(nextOptIn.startsAt);
+  const deadlineShort = `${fmtTimeShort(nextOptIn.deadlineAt)} ${new Date(nextOptIn.deadlineAt).toLocaleDateString('en-US', { weekday: 'long' })}`;
+  const url = `#/league/${leagueId}/game/${nextOptIn.sessionId}`;
+  const nameLine = leagueName ? `<div class="optin-league">${esc(leagueName)}</div>` : '';
+  if (state === 'in') {
+    return `<div class="optin-banner in">${nameLine}
+      <div class="optin-title">✓ You're in for Night ${nextOptIn.sessionNumber} — see you ${weekday} at ${timeShort}</div>
+      <div class="btnrow"><a class="btn optin-btn" href="${url}">View game day</a></div></div>`;
+  }
+  if (state === 'closed') {
+    return `<div class="optin-banner closed">${nameLine}
+      <div class="optin-title">Opt-in closed — groups are set for Night ${nextOptIn.sessionNumber}</div>
+      <div class="btnrow"><a class="btn optin-btn" href="${url}">View game day</a></div></div>`;
+  }
+  return `<div class="optin-banner">${nameLine}
+    <div class="optin-title">Opt-in is OPEN for Night ${nextOptIn.sessionNumber} — ${weekday}, ${dateShort}, ${timeShort}</div>
+    <div class="optin-sub">Opt in by ${deadlineShort}</div>
+    <div class="btnrow"><a class="btn optin-btn" href="${url}">Opt in now</a></div></div>`;
+}
+// ---------- /Opt-in reminder banner ----------
 // ---------- saved-links grouping ----------
 // Groups the "Links to send out" tab: "MPA tools" first, then
 // "Announcement links", then any other category alphabetically. Within a
@@ -839,7 +883,7 @@ async function renderLanding(id, mine) {
   app.innerHTML = `<h1>Your league</h1><p class="muted">Loading…</p>`;
   try {
     const [{ leagues }, { members }, { events: rrEvents }, { events: brEvents }, { nights: myNights }] = await Promise.all([
-      api('/api/leagues'),
+      api(`/api/leagues?personId=${id.personId}`),
       api('/api/members').catch(() => ({ members: [] })),
       api('/api/round-robin/events').catch(() => ({ events: [] })),
       api('/api/bracket/events').catch(() => ({ events: [] })),
@@ -847,6 +891,15 @@ async function renderLanding(id, mine) {
     ]);
     const mineIds = new Set(mine.map((l) => l.id));
     const mineFull = leagues.filter((l) => mineIds.has(l.id));
+    // Opt-in reminder cards, one per rostered league whose next night
+    // has opt-in open (or the viewer is already in). The closed state
+    // stays on the league page only — the front page stays quiet once
+    // the deadline has passed.
+    const optInCards = mineFull.map((l) => {
+      const st = optInBannerState({ now: new Date(), nextOptIn: l.nextOptIn, optedIn: Boolean(l.optedIn) });
+      if (!st || st === 'closed') return '';
+      return optInBannerHtml({ leagueId: l.id, nextOptIn: l.nextOptIn, state: st, leagueName: l.name });
+    }).join('');
     // Pending signups: signed up but not yet on the roster — show the
     // signup instead of a duplicate Join card for the same league.
     const pending = await myPendingRegistrations(id.personId).catch(() => []);
@@ -865,6 +918,7 @@ async function renderLanding(id, mine) {
         <span class="stat stat-leagues"><strong>${leagues.length}</strong> Leagues</span>
         <span class="stat stat-teams"><strong>0</strong> Team Leagues</span>
       </div>
+      ${optInCards}
       <div id="myLeagueCards">${mineFull.map(leagueCardHtml).join('') || '<p class="muted">You are not in a league yet.</p>'}</div>
       ${pending.length ? pending.map((r) => `<div class="card"><strong>You're signed up for ${esc(r.name)}</strong><br><span class="muted small">The organizer will add you to the roster.</span></div>`).join('') : ''}
       ${myNights.length ? `<h2>Your nights</h2>
@@ -1439,7 +1493,7 @@ let leagueTab = 'standings';
 async function renderLeague(leagueId) {
   app.innerHTML = `<p class="muted">Loading league…</p>`;
   try {
-    const { league, sessions, currentSessionId, registrationOpen } = await api(`/api/leagues/${leagueId}`);
+    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
     const id = getIdentity();
     // League visibility: a player sees only their own league(s); Admin sees all.
     const me = await api('/api/admin/me').catch(() => ({ admin: false }));
@@ -1462,6 +1516,10 @@ async function renderLeague(leagueId) {
       cur ? `Viewing Session: ${cur.session_number}` : null,
       nextLine || null,
     ].filter(Boolean).join('<br>');
+    // Big opt-in reminder under the Next Game Day line. Unidentified
+    // viewers count as not opted in, so they see the open banner.
+    const bannerState = optInBannerState({ now: new Date(), nextOptIn, optedIn: Boolean(id && optedIn) });
+    const bannerHtml = bannerState ? optInBannerHtml({ leagueId: league.id, nextOptIn, state: bannerState }) : '';
     app.innerHTML = `
       <p><a href="#/">${id ? '← Your leagues' : '← All leagues'}</a></p>
       <h1>${esc(league.name)}</h1>
@@ -1469,6 +1527,7 @@ async function renderLeague(leagueId) {
       <p class="muted">${esc(league.type)} · ${esc(league.skill)} · ${esc(league.format)} · ${esc(league.day)}s ${esc(fmtClock(league.time))}<br>
       <a href="#" data-map="place" data-map-kind="place">${esc(league.location)}</a><br>
       ${fmtDateShort(league.start_date)} – ${fmtDateShort(league.stop_date)}${sessionLines ? `<br>${sessionLines}` : ''}</p>
+      ${bannerHtml}
       ${registrationOpen
         ? `<div class="card reg-open"><strong>✓ Registration Open — Join the League</strong><br>
            <div class="btnrow"><a class="btn green" href="#/join/${league.id}">Join the League</a></div></div>`

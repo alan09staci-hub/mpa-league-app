@@ -396,6 +396,20 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .new-season { border-left: 4px solid var(--green); }
 .reg-open { border-left: 4px solid var(--green); }
 .reg-closed { border-left: 4px solid var(--grey); background: #f4f4f2; }
+/* Big opt-in reminder banner (league page under Next Game Day, and the
+   front-page card): strong green with a gold accent, so it cannot be
+   missed. .in is the calmer "you're already in" version; .closed is the
+   muted "deadline passed, groups are set" version. */
+.optin-banner { background: var(--green); color: #fff; border: 3px solid #f0b429; border-radius: 12px; padding: 18px 20px; margin: 16px 0; }
+.optin-banner .optin-league { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .85; margin-bottom: 4px; }
+.optin-banner .optin-title { font-size: 20px; font-weight: 800; line-height: 1.3; }
+.optin-banner .optin-sub { margin-top: 6px; font-size: 15px; }
+.optin-banner .btnrow { margin-top: 12px; }
+.optin-banner .optin-btn { background: #f0b429; color: #191400; font-weight: 800; border: 0; }
+.optin-banner.in { background: var(--green-bg); color: #14532d; border-color: var(--green); }
+.optin-banner.in .optin-btn { background: var(--green); color: #fff; }
+.optin-banner.closed { background: #f1efe9; color: #6b6558; border-color: #d8d3c5; }
+.optin-banner.closed .optin-btn { background: #8a8474; color: #fff; }
 .fee-waived { color: var(--green); font-weight: 700; }
 .person-row .who .nm.admin-name { color: #d92b2b; }
 .admin-badge { background: var(--black); color: var(--yellow); font-size: 11px; font-weight: 800; letter-spacing: .06em; border-radius: 999px; padding: 2px 8px; margin-left: 6px; vertical-align: middle; white-space: nowrap; }
