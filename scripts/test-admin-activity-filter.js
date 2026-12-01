@@ -133,12 +133,12 @@ function check(cond, label) {
     'refresh targets the section wrapper, not just the row list');
   const intervalAt = appJs.indexOf('refreshTimer = setInterval(async () => {', appJs.indexOf('// ---- admin activity: refresh every 30 seconds'));
   check(intervalAt !== -1, 'the 30-second activity interval still exists');
-  const intervalBlock = appJs.slice(intervalAt, intervalAt + 600);
+  const intervalBlock = appJs.slice(intervalAt, intervalAt + 1200);
   check(intervalBlock.includes("lastActivityEntries = fresh;") && intervalBlock.includes('renderActivitySection();'),
     'each refresh stores the fresh entries and re-renders with the kept open tab');
   check(intervalBlock.includes('}, 30000);'), 'the interval is still every 30 seconds');
-  check(intervalBlock.includes("if (!wrap) return;"),
-    'refresh is skipped while the section is closed');
+  check(intervalBlock.includes('if (wrap) {') && !intervalBlock.includes('if (!wrap) return;'),
+    'activity refresh is skipped while the section is closed (guarded by if (wrap), no early return — the Registrations badge refresh below must still run)');
   check(!intervalBlock.includes("list.innerHTML = activityRowsHtml(fresh);"),
     'refresh no longer writes raw rows (that reset the tabs)');
   check(appJs.includes('lastActivityEntries = activity;'),

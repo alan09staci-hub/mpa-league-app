@@ -329,6 +329,8 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .admin-section.sec-create > button.head { background: #2f7fe0; }
 .admin-section.sec-registration > button.head { background: #22a04a; }
 .admin-section.sec-registrations > button.head { background: #f7c6dd; color: var(--black); }
+/* red warning triangle on the Registrations header when sign-ups wait */
+.regs-badge { color: #d92b2b; font-weight: 800; white-space: nowrap; }
 .admin-section.sec-members > button.head { background: #5a5a5a; }
 .admin-section.sec-players > button.head { background: var(--black); }
 .admin-section.sec-penalties > button.head { background: #d92b2b; }

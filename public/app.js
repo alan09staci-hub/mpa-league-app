@@ -2249,12 +2249,12 @@ async function renderAmbassadors() {
   document.getElementById('ambCopyJoin').onclick = () => copyText(joinUrl, 'How-joining link');
 }
 
-function section(key, title, desc, innerHtml) {
+function section(key, title, desc, innerHtml, badgeHtml = '') {
   const open = !!adminSections[key];
   return `<div class="admin-section sec-${key}">
     <button class="head" data-sec="${key}">
       <span><span class="t">${title}</span><br><span class="d">${desc}</span></span>
-      <span class="chev">${open ? '▾' : '▸'}</span>
+      ${badgeHtml}<span class="chev">${open ? '▾' : '▸'}</span>
     </button>
     ${open ? `<div class="body">${innerHtml}</div>` : ''}
   </div>`;
@@ -2340,6 +2340,42 @@ function activityRowsHtml(entries) {
   return entries.map((e) => `
     <div class="person-row"><span class="who"><span class="nm">${esc(e.name || 'Admin')}</span>
       <div class="fp">${e.action === 'sign-in' ? 'signed in' : esc(e.action)} · ${esc(fmtActivityTime(e.created_at))}</div></span></div>`).join('');
+}
+
+// ---------- Registrations waiting badge ----------
+// A red warning triangle on the Registrations section header when sign-ups
+// are waiting for Alan — status 'pending' or 'confirmed' (signed up but
+// not yet added to the roster). 'added' rows never count: they are
+// already on the roster. Count 0 renders no badge at all, so a clear
+// list shows a plain header.
+// Extracted by scripts/test-registrations-badge.js — keep the markers.
+function waitingRegistrations(registrations) {
+  return (registrations || []).filter((r) => r.status === 'pending' || r.status === 'confirmed');
+}
+function regsBadgeHtml(registrations) {
+  const n = waitingRegistrations(registrations).length;
+  if (!n) return '';
+  return `<span class="regs-badge" id="regs-waiting-badge" title="${n} sign-up${n === 1 ? '' : 's'} waiting — confirm or add them to the league">⚠ ${n} waiting</span>`;
+}
+// ---------- /Registrations waiting badge ----------
+
+// Update just the Registrations header badge from freshly fetched
+// registrations — no body re-render, so scroll position, open sections,
+// and anything typed on the page are untouched. If the header is not
+// in the DOM (Admin page not rendered) there is nothing to update.
+function updateRegsBadge(registrations) {
+  const head = document.querySelector('.admin-section.sec-registrations > button.head');
+  if (!head) return;
+  const html = regsBadgeHtml(registrations);
+  const badge = document.getElementById('regs-waiting-badge');
+  if (badge) {
+    if (html) badge.outerHTML = html;
+    else badge.remove();
+  } else if (html) {
+    const chev = head.querySelector('.chev');
+    if (chev) chev.insertAdjacentHTML('beforebegin', html);
+    else head.insertAdjacentHTML('beforeend', html);
+  }
 }
 
 // Re-render just the Admin body after a Registrations action, keeping the
@@ -2454,6 +2490,7 @@ async function renderAdminBody(leagues, league, me) {
   // ---- per-league data for the sections below ----
   let regHtml = '<p class="muted">Pick a league above.</p>';
   let regsHtml = '<p class="muted">Pick a league above.</p>';
+  let regsWaiting = [];
   let membersHtml = '<p class="muted">Pick a league above.</p>';
   let playersHtml = '<p class="muted">Pick a league above.</p>';
   let penaltiesHtml = '<p class="muted">Pick a league above.</p>';
@@ -2569,6 +2606,7 @@ async function renderAdminBody(leagues, league, me) {
       <div class="btnrow"><button class="btn" id="rg-toggle">${l.registrationOpen ? 'Close registration' : 'Open registration'}</button></div>`;
 
     const { registrations } = await api(`/api/admin/leagues/${league.id}/registrations`);
+    regsWaiting = registrations;
     regsHtml = registrations.map((r) => `
       <div class="person-row"><span class="who"><span class="nm">${esc(r.name)}</span>
         <div class="fp">${r.self_rated ? `Self-rated ${r.dupr_rating ?? ''}` : `DUPR ${esc(r.dupr_id || '—')} · ${r.dupr_rating ?? ''}`} · ${r.membership_type === 'member' ? 'YMCA member $20' : 'Non-member $40'} · ${r.status}${r.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}</div>
@@ -2765,7 +2803,7 @@ async function renderAdminBody(leagues, league, me) {
     section('announce', 'Announce this league', 'Writes the email and text announcement for a league, with copy buttons.', announceSectionHtml) +
     section('links', 'Links to send out', 'Links to send to players — join links by league, plus saved links. Admin-only.', linksHtml) +
     section('registration', 'Registration', 'Open or close league sign-ups.', regHtml) +
-    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml) +
+    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting)) +
     section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml) +
     section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml) +
     section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, and move a game day.', toolsHtml) +
@@ -3875,12 +3913,25 @@ async function renderAdminBody(leagues, league, me) {
   clearInterval(refreshTimer);
   refreshTimer = setInterval(async () => {
     const wrap = document.getElementById('admin-activity');
-    if (!wrap) return;
-    try {
-      const { activity: fresh } = await api('/api/admin/activity');
-      lastActivityEntries = fresh;
-      renderActivitySection();
-    } catch { /* poll quietly fails; the next cycle retries */ }
+    if (wrap) {
+      try {
+        const { activity: fresh } = await api('/api/admin/activity');
+        lastActivityEntries = fresh;
+        renderActivitySection();
+      } catch { /* poll quietly fails; the next cycle retries */ }
+    }
+    // Registrations badge: a new sign-up lands while Alan sits on the
+    // Admin page and the triangle lights up without a refresh. Badge-only
+    // update — never rebuilds the Admin body, so scroll and open sections
+    // stay put. Runs even when the activity section is closed: its
+    // wrapper is only in the DOM while open, but the Registrations
+    // header is always there.
+    if (league) {
+      try {
+        const { registrations: freshRegs } = await api(`/api/admin/leagues/${league.id}/registrations`);
+        updateRegsBadge(freshRegs);
+      } catch { /* poll quietly fails; the next cycle retries */ }
+    }
   }, 30000);
 }
 
