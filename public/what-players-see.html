@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light" />
+<link rel="icon" href="data:," />
+<title>What players see</title>
+<style>
+  :root{
+    --page:#f3f0e8;
+    --ink:#1c2420;
+    --ink-soft:#4a554e;
+    --line:#ddd6c6;
+    --card:#ffffff;
+    --screen:#edebe4;
+    --green-dark:#1e5631;
+    --green:#2e7d32;
+    --green-soft-bg:#e7f3e9;
+    --green-soft-border:#3d8b46;
+    --gold:#f0b90b;
+    --gold-deep:#d99e06;
+    --gold-text:#3a2c00;
+    --closed-bg:#e9e3d5;
+    --closed-border:#b8ae97;
+    --closed-ink:#55503f;
+    --nav:#14181a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.45;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 18px 56px;}
+  header.top{max-width:760px;margin-bottom:22px;}
+  header.top h1{font-size:30px;line-height:1.15;margin:0;font-weight:800;letter-spacing:-.02em;}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start;}
+  @media (max-width:760px){ .grid{grid-template-columns:1fr;} header.top h1{font-size:25px;} }
+
+  .view{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;}
+  .view-head{padding:14px 16px 12px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start;}
+  .num{
+    flex:0 0 auto;width:30px;height:30px;border-radius:50%;
+    background:var(--green-dark);color:#fff;font-weight:800;font-size:15px;
+    display:flex;align-items:center;justify-content:center;margin-top:1px;
+  }
+  .screen{background:var(--screen);padding:14px;}
+
+  /* ---- miniature app chrome ---- */
+  .appbar{
+    background:var(--nav);color:#fff;border-radius:9px 9px 0 0;
+    padding:9px 12px;display:flex;align-items:center;gap:8px;
+  }
+  .appbar .ball{
+    width:22px;height:22px;border-radius:50%;background:var(--gold);
+    color:#111;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:0 0 auto;
+  }
+  .appbar .t1{font-size:13px;font-weight:800;line-height:1.1;}
+  .appbar .t2{font-size:10.5px;color:#c9cdd0;line-height:1.1;}
+  .page{
+    background:#f6f5f0;border:1px solid #d9d4c5;border-top:none;border-radius:0 0 9px 9px;
+    padding:16px 14px 18px;
+  }
+  .page h3{margin:0 0 4px;font-size:21px;font-weight:800;letter-spacing:-.01em;}
+  .greet{margin:0 0 12px;font-size:13.5px;color:var(--ink-soft);}
+  .stats{
+    display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 12px;
+  }
+  .stats div{background:#fff;border:1px solid #e0dacb;border-radius:8px;padding:8px 4px;text-align:center;}
+  .stats b{display:block;font-size:16px;line-height:1.1;}
+  .stats i{display:block;font-style:normal;font-size:10px;color:var(--ink-soft);margin-top:2px;}
+  @media (max-width:420px){ .stats b{font-size:14px;} }
+
+  /* ---- banners ---- */
+  .banner{border-radius:12px;padding:14px 15px 15px;margin:0 0 12px;}
+  .banner .lg{
+    font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;margin:0 0 6px;
+  }
+  .banner .big{font-size:17.5px;font-weight:800;line-height:1.3;margin:0;}
+  .banner .sub{font-size:13.5px;margin:5px 0 0;font-weight:600;}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-height:38px;padding:8px 18px;border-radius:9px;
+    font-size:14.5px;font-weight:800;margin-top:12px;
+  }
+  .banner-in{background:var(--green-soft-bg);border:2.5px solid var(--green-soft-border);}
+  .banner-in .lg{color:#3d6b44;}
+  .banner-in .big{color:#173d1f;}
+  .btn-green{background:var(--green);color:#fff;}
+  .banner-open{background:var(--green-dark);border:3px solid var(--gold);color:#fff;}
+  .banner-open .lg{color:#ffe082;}
+  .banner-open .big{color:#fff;}
+  .banner-open .sub{color:#ffe9a8;}
+  .btn-gold{background:var(--gold);color:var(--gold-text);}
+  .banner-closed{background:var(--closed-bg);border:2px solid var(--closed-border);}
+  .banner-closed .lg{color:#7a7260;}
+  .banner-closed .big{color:var(--closed-ink);font-size:16.5px;}
+  .btn-muted{background:#8a8271;color:#fff;}
+
+  /* ---- league card ---- */
+  .league-card{background:#fff;border:1px solid #e0dacb;border-radius:10px;padding:13px 14px;}
+  .league-card .nm{font-size:15.5px;font-weight:800;margin:0 0 3px;}
+  .league-card .meta{font-size:13px;color:var(--ink-soft);margin:0;line-height:1.5;}
+  .btn-outline{
+    display:inline-flex;align-items:center;justify-content:center;min-height:38px;
+    padding:8px 20px;border-radius:9px;font-size:14px;font-weight:700;margin-top:10px;
+    border:1.5px solid var(--green);color:var(--green-dark);background:#fff;
+  }
+  .btn-join{background:var(--green);color:#fff;border:none;display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:8px 18px;border-radius:9px;font-size:14.5px;font-weight:800;margin-top:10px;}
+  .sect-h{font-size:16px;font-weight:800;margin:16px 0 8px;}
+  .notin{font-size:14px;color:var(--ink-soft);margin:0 0 4px;}
+
+  /* ---- cover page ---- */
+  .cover-intro{font-size:13.5px;color:var(--ink-soft);margin:0 0 12px;}
+  .progress{font-size:13px;font-weight:700;color:var(--green-dark);background:var(--green-soft-bg);border:1px solid #c4ddc8;border-radius:8px;padding:8px 11px;margin:0 0 12px;}
+  .step{background:#fff;border:1px solid #e0dacb;border-radius:10px;padding:12px 13px;margin:0 0 9px;display:flex;gap:11px;}
+  .step .n{
+    flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:var(--green);color:#fff;
+    font-size:13.5px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-top:1px;
+  }
+  .step .st{font-size:14.5px;font-weight:800;margin:0;}
+  .step .sd{font-size:12.5px;color:var(--ink-soft);margin:2px 0 0;}
+  .step .already{
+    margin-top:9px;background:#f4f1e6;border:1px dashed #c9c0a4;border-radius:8px;
+    padding:8px 10px;font-size:12.5px;color:var(--ink);
+  }
+  .step .already b{display:block;font-size:12.5px;}
+
+  /* ---- league page (view 5) ---- */
+  .nextday{
+    background:#fff;border:1px solid #e0dacb;border-radius:10px;padding:11px 13px;margin:0 0 12px;
+    font-size:14px;
+  }
+  .nextday b{font-weight:800;}
+  .faded{opacity:.75;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1>What players see</h1>
+  </header>
+
+  <div class="grid">
+    <!-- ============ VIEW 1 : COVER PAGE ============ -->
+    <section class="view">
+      <div class="view-head">
+        <div class="num">1</div>
+      </div>
+      <div class="screen">
+        <div class="appbar"><div class="ball">M</div><div><div class="t1">Moultrie Pickleball</div><div class="t2">Association</div></div></div>
+        <div class="page">
+          <h3>Home of the Moultrie Pickleball League</h3>
+          <p class="cover-intro">Home of the Moultrie Pickleball League at the YMCA in Moultrie, GA. Complete the three steps below to become a full member, and the league opens right here.</p>
+          <p class="progress">0 of 3 steps done</p>
+          <div class="step">
+            <div class="n">1</div>
+            <div>
+              <p class="st">Step 1 — Get a DUPR account</p>
+              <p class="sd">Sign up for a free DUPR account so your rating is on file.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="n">2</div>
+            <div>
+              <p class="st">Step 2 — Become a free MPA member</p>
+              <p class="sd">Add your name, DUPR ID, and rating.</p>
+              <div class="already"><b>Already a member?</b> I'm already a member — find my name</div>
+            </div>
+          </div>
+          <div class="step">
+            <div class="n">3</div>
+            <div>
+              <p class="st">Step 3 — Join the league</p>
+              <p class="sd">Pick your league and you're on the roster.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ============ VIEW 2 : MEMBER, NOT ON ROSTER ============ -->
+    <section class="view">
+      <div class="view-head">
+        <div class="num">2</div>
+      </div>
+      <div class="screen">
+        <div class="appbar"><div class="ball">M</div><div><div class="t1">Moultrie Pickleball</div><div class="t2">Association</div></div></div>
+        <div class="page">
+          <h3>Your league</h3>
+          <div class="stats">
+            <div><b>39</b><i>Members</i></div>
+            <div><b>0</b><i>Tournaments</i></div>
+            <div><b>1</b><i>League</i></div>
+            <div><b>0</b><i>Team Leagues</i></div>
+          </div>
+          <p class="notin">You are not in a league yet.</p>
+          <p class="sect-h">A new season is open</p>
+          <div class="league-card">
+            <p class="nm">Test League Night's</p>
+            <p class="meta">Open · Open · Coed Doubles · Saturdays 6:30 PM · Winter 2026</p>
+            <span class="btn-join">Join this league</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ============ VIEW 3 : OPEN, NOT OPTED IN ============ -->
+    <section class="view">
+      <div class="view-head">
+        <div class="num">3</div>
+      </div>
+      <div class="screen">
+        <div class="appbar"><div class="ball">M</div><div><div class="t1">Moultrie Pickleball</div><div class="t2">Association</div></div></div>
+        <div class="page">
+          <h3>Your league</h3>
+          <p class="greet">Hi — here are the leagues you are part of.</p>
+          <div class="stats">
+            <div><b>39</b><i>Members</i></div>
+            <div><b>0</b><i>Tournaments</i></div>
+            <div><b>1</b><i>League</i></div>
+            <div><b>0</b><i>Team Leagues</i></div>
+          </div>
+          <div class="banner banner-open">
+            <p class="lg">Test League Night's</p>
+            <p class="big">Opt-in is OPEN for Night 1 — Thursday, Dec 3, 6:30 PM</p>
+            <p class="sub">Opt in by 3:30 PM Thursday</p>
+            <span class="btn btn-gold">Opt in now</span>
+          </div>
+          <div class="league-card">
+            <p class="nm">Test League Night's</p>
+            <p class="meta">Open · Open · Coed Doubles, Saturdays 6:30 PM · 27 player(s) · Winter 2026</p>
+            <span class="btn-outline">View</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+
+    <!-- ============ VIEW 4 : OPTED IN ============ -->
+    <section class="view">
+      <div class="view-head">
+        <div class="num">4</div>
+      </div>
+      <div class="screen">
+        <div class="appbar"><div class="ball">M</div><div><div class="t1">Moultrie Pickleball</div><div class="t2">Association</div></div></div>
+        <div class="page">
+          <h3>Your league</h3>
+          <p class="greet">Hi — here are the leagues you are part of.</p>
+          <div class="stats">
+            <div><b>39</b><i>Members</i></div>
+            <div><b>0</b><i>Tournaments</i></div>
+            <div><b>1</b><i>League</i></div>
+            <div><b>0</b><i>Team Leagues</i></div>
+          </div>
+          <div class="banner banner-in">
+            <p class="lg">Test League Night's</p>
+            <p class="big">✓ You're in for Night 1 — see you Thursday at 6:30 PM</p>
+            <span class="btn btn-green">View game day</span>
+          </div>
+          <div class="league-card">
+            <p class="nm">Test League Night's</p>
+            <p class="meta">Open · Open · Coed Doubles, Saturdays 6:30 PM · 27 player(s) · Winter 2026</p>
+            <span class="btn-outline">View</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ============ VIEW 5 : OPT-IN CLOSED ============ -->
+    <section class="view">
+      <div class="view-head">
+        <div class="num">5</div>
+      </div>
+      <div class="screen">
+        <div class="appbar"><div class="ball">M</div><div><div class="t1">Moultrie Pickleball</div><div class="t2">Association</div></div></div>
+        <div class="page">
+          <h3>Test League Night's</h3>
+          <p class="greet">Open · Open · Coed Doubles · Winter 2026</p>
+          <div class="nextday"><b>Next Game Day:</b> Thursday, Dec 3, 6:30 PM</div>
+          <div class="banner banner-closed">
+            <p class="lg">Test League Night's</p>
+            <p class="big">Opt-in closed — groups are set for Night 1</p>
+            <span class="btn btn-muted">View game day</span>
+          </div>
+          <div class="league-card faded">
+            <p class="nm">Night 1 groups</p>
+            <p class="meta">Courts are set from the 15 players who opted in. Scores and standings appear here as games are played.</p>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+</div>
+</div>
+</body>
+</html>

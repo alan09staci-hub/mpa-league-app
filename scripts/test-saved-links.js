@@ -5,7 +5,8 @@
 // Admin-only internal archive of links to send out for leagues. Saved
 // links live in the database (migration 020 seeds the six starter links;
 // migration 021 adds the category column, backfills the seeds, and seeds
-// the How to opt in row) so they show on all of Alan's devices. The
+// the How to opt in row; migration 022 seeds the What players see row)
+// so they show on all of Alan's devices. The
 // per-league join links are NOT stored — the Admin page generates those
 // live from the leagues list and folds them into the Announcement links
 // group.
@@ -242,6 +243,16 @@ async function req(method, path, body) {
     migration021.includes('https://mpa-league-app.onrender.com/opt-in.html') &&
     migration021.includes('NOT EXISTS'),
     'migration 021 seeds the How to opt in row, guarded against duplicates');
+
+  // --- migration 022: seed the What players see link ---------------------------
+  const migration022 = fs.readFileSync(require.resolve('../server/migrations/022_what_players_see_link.sql'), 'utf8');
+  check(migration022.includes("'What players see'") &&
+    migration022.includes('https://mpa-league-app.onrender.com/what-players-see.html') &&
+    migration022.includes("'MPA tools'"),
+    'migration 022 seeds the What players see row as MPA tools');
+  check(migration022.includes('INSERT INTO saved_links (label, url, category)') &&
+    migration022.includes('WHERE NOT EXISTS (SELECT 1 FROM saved_links WHERE url ='),
+    'migration 022 inserts the row guarded against duplicates');
 
   // --- server: the routes sit behind requireAdmin -------------------------------
   const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
