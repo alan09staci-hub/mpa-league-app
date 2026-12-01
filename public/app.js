@@ -2260,10 +2260,12 @@ function section(key, title, desc, innerHtml) {
   </div>`;
 }
 
-// ---------- admin activity filter ----------
-// The activity list is long and mostly one name, so a dropdown trims it
-// to one person. Names come from the fetched entries — never hardcoded —
-// so a new admin appears in the dropdown the moment they sign in.
+// ---------- admin activity tabs ----------
+// The activity list is long and mostly one name, so each name gets its
+// own tab: click it and it drops down to show that person's sign-ins.
+// "All" is first and open by default. Names come from the fetched
+// entries — never hardcoded — so a new admin gets a tab the moment they
+// sign in.
 // Extracted by scripts/test-admin-activity-filter.js — keep the markers.
 function activityNames(entries) {
   const names = new Set();
@@ -2279,48 +2281,55 @@ function activityCountLabel(entries, name) {
   const who = name || 'All';
   return `${who} — ${shown} sign-in${shown === 1 ? '' : 's'}`;
 }
-// ---------- /admin activity filter ----------
+// ---------- /admin activity tabs ----------
 
-// The name filter for the Admin activity list, and the last entries
-// fetched from /api/admin/activity. Module state so the choice survives
-// Admin re-renders and the 30-second refreshes within the page session;
-// never persisted, defaults to All names.
-let activityFilterName = '';
+// Which Admin activity tab is open, and the last entries fetched from
+// /api/admin/activity. Module state so the choice survives Admin
+// re-renders and the 30-second refreshes within the page session;
+// never persisted. '' = the All tab open (the default), a name = that
+// person's tab open, null = every tab collapsed.
+let activityOpenTab = '';
 let lastActivityEntries = [];
 
-// Full activity section content: the name dropdown + count, then the
-// (filtered) rows. A selected name that is no longer in the entries
-// falls back to All.
-function activitySectionHtml(entries, selectedName) {
+// One tab per name — "All" first, then each distinct name, alphabetical.
+// A tab header shows the name and its count, e.g. "All (34)" or
+// "Alan Cortez (12)". Only the open tab shows its rows beneath it
+// (accordion: opening one closes the others); the open name's full
+// count label sits in the header's title. A selected name that is no
+// longer in the entries falls back to All.
+function activitySectionHtml(entries, openName) {
   const list = entries || [];
   const names = activityNames(list);
-  const sel = names.includes(selectedName) ? selectedName : '';
-  const options = [`<option value="">All names</option>`].concat(
-    names.map((n) => `<option value="${esc(n)}"${n === sel ? ' selected' : ''}>${esc(n)}</option>`)
-  ).join('');
-  return `<div class="activity-filter"><label for="activity-name">Show</label>
-    <select id="activity-name">${options}</select>
-    <span class="muted">${esc(activityCountLabel(list, sel))}</span></div>
-  <div id="admin-activity-list">${activityRowsHtml(activityFilter(list, sel))}</div>`;
+  const open = openName === null ? null : (openName && names.includes(openName) ? openName : '');
+  const tabs = [{ name: '', label: 'All' }].concat(names.map((n) => ({ name: n, label: n })));
+  return tabs.map((t) => {
+    const isOpen = open === t.name;
+    const count = activityFilter(list, t.name).length;
+    return `<div class="activity-tab${isOpen ? ' open' : ''}">
+      <button class="head" data-act-name="${esc(t.name)}" title="${esc(activityCountLabel(list, t.name))}"><span class="t">${esc(t.label)} (${count})</span><span class="chev">${isOpen ? '▾' : '▸'}</span></button>
+      ${isOpen ? `<div class="body">${activityRowsHtml(activityFilter(list, t.name))}</div>` : ''}
+    </div>`;
+  }).join('');
 }
 
 // Re-render the activity section content from the last fetched entries,
-// keeping the chosen name filter. Used by the dropdown and by the
-// 30-second refresh.
+// keeping the open tab. Used by the tab clicks and by the 30-second
+// refresh.
 function renderActivitySection() {
   const wrap = document.getElementById('admin-activity');
   if (!wrap) return;
-  wrap.innerHTML = activitySectionHtml(lastActivityEntries, activityFilterName);
-  wireActivityFilter();
+  wrap.innerHTML = activitySectionHtml(lastActivityEntries, activityOpenTab);
+  wireActivityTabs();
 }
 
-function wireActivityFilter() {
-  const sel = document.getElementById('activity-name');
-  if (!sel) return;
-  sel.onchange = () => {
-    activityFilterName = sel.value;
-    renderActivitySection();
-  };
+function wireActivityTabs() {
+  document.querySelectorAll('#admin-activity .activity-tab > button.head').forEach((b) => {
+    b.onclick = () => {
+      const name = b.dataset.actName || '';
+      activityOpenTab = activityOpenTab === name ? null : name;
+      renderActivitySection();
+    };
+  });
 }
 
 // One row per admin activity entry: "{Name} signed in · {date/time}".
@@ -2495,7 +2504,7 @@ async function renderAdminBody(leagues, league, me) {
   // ---- admin activity (sign-ins; refreshes every 30 seconds below) ----
   const { activity } = await api('/api/admin/activity');
   lastActivityEntries = activity;
-  const activityHtml = `<div id="admin-activity">${activitySectionHtml(activity, activityFilterName)}</div>`;
+  const activityHtml = `<div id="admin-activity">${activitySectionHtml(activity, activityOpenTab)}</div>`;
 
   // ---- archive: finished + deleted leagues/nights, inline in this page ----
   // Same data as the Finished page (GET /api/admin/archive). Only fetched
@@ -2778,8 +2787,8 @@ async function renderAdminBody(leagues, league, me) {
     };
   });
 
-  // ---- admin activity: the name dropdown filters the sign-in list ----
-  wireActivityFilter();
+  // ---- admin activity: the name tabs drop down to one person's sign-ins ----
+  wireActivityTabs();
 
   // ---- archive actions: Restore / Delete forever re-render this page ----
   wireFinBar(() => renderAdminBody(leagues, league, me));
@@ -3859,9 +3868,8 @@ async function renderAdminBody(leagues, league, me) {
   }
 
   // ---- admin activity: refresh every 30 seconds while on the Admin page ----
-  // The filter row + list re-render, keeping the chosen name filter, so
-  // typing in a passcode box (or anything else on the page) is never
-  // disturbed. render() clears this interval on route change, as it does
+  // The tabs re-render, keeping the open tab, so typing in a passcode box
+  // (or anything else on the page) is never disturbed. render() clears this interval on route change, as it does
   // for the game-day refresh. If the section is closed the wrapper is not
   // in the DOM and the cycle is skipped.
   clearInterval(refreshTimer);

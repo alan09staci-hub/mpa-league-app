@@ -279,9 +279,11 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .searchrow { display: flex; gap: 8px; margin: 10px 0; }
 .searchrow input { flex: 1; }
 .searchrow select { width: auto; }
-.activity-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.activity-filter label { margin: 0; }
-.activity-filter select { width: auto; max-width: 220px; }
+.activity-tab { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; overflow: hidden; }
+.activity-tab > button.head { width: 100%; background: #f7f5ef; border: 0; text-align: left; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; font-weight: 800; }
+.activity-tab.open > button.head { background: #0e7c7b; color: #fff; }
+.activity-tab > button.head .chev { opacity: .85; }
+.activity-tab .body { padding: 6px 12px 12px; border-top: 1px solid #f0eee9; }
 
 .court-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
 .court-card h3 { margin-top: 0; }
