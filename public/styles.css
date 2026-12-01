@@ -279,6 +279,9 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .searchrow { display: flex; gap: 8px; margin: 10px 0; }
 .searchrow input { flex: 1; }
 .searchrow select { width: auto; }
+.activity-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.activity-filter label { margin: 0; }
+.activity-filter select { width: auto; max-width: 220px; }
 
 .court-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
 .court-card h3 { margin-top: 0; }

@@ -2260,6 +2260,69 @@ function section(key, title, desc, innerHtml) {
   </div>`;
 }
 
+// ---------- admin activity filter ----------
+// The activity list is long and mostly one name, so a dropdown trims it
+// to one person. Names come from the fetched entries — never hardcoded —
+// so a new admin appears in the dropdown the moment they sign in.
+// Extracted by scripts/test-admin-activity-filter.js — keep the markers.
+function activityNames(entries) {
+  const names = new Set();
+  for (const e of entries || []) names.add(e.name || 'Admin');
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+function activityFilter(entries, name) {
+  if (!name) return entries || [];
+  return (entries || []).filter((e) => (e.name || 'Admin') === name);
+}
+function activityCountLabel(entries, name) {
+  const shown = activityFilter(entries, name).length;
+  const who = name || 'All';
+  return `${who} — ${shown} sign-in${shown === 1 ? '' : 's'}`;
+}
+// ---------- /admin activity filter ----------
+
+// The name filter for the Admin activity list, and the last entries
+// fetched from /api/admin/activity. Module state so the choice survives
+// Admin re-renders and the 30-second refreshes within the page session;
+// never persisted, defaults to All names.
+let activityFilterName = '';
+let lastActivityEntries = [];
+
+// Full activity section content: the name dropdown + count, then the
+// (filtered) rows. A selected name that is no longer in the entries
+// falls back to All.
+function activitySectionHtml(entries, selectedName) {
+  const list = entries || [];
+  const names = activityNames(list);
+  const sel = names.includes(selectedName) ? selectedName : '';
+  const options = [`<option value="">All names</option>`].concat(
+    names.map((n) => `<option value="${esc(n)}"${n === sel ? ' selected' : ''}>${esc(n)}</option>`)
+  ).join('');
+  return `<div class="activity-filter"><label for="activity-name">Show</label>
+    <select id="activity-name">${options}</select>
+    <span class="muted">${esc(activityCountLabel(list, sel))}</span></div>
+  <div id="admin-activity-list">${activityRowsHtml(activityFilter(list, sel))}</div>`;
+}
+
+// Re-render the activity section content from the last fetched entries,
+// keeping the chosen name filter. Used by the dropdown and by the
+// 30-second refresh.
+function renderActivitySection() {
+  const wrap = document.getElementById('admin-activity');
+  if (!wrap) return;
+  wrap.innerHTML = activitySectionHtml(lastActivityEntries, activityFilterName);
+  wireActivityFilter();
+}
+
+function wireActivityFilter() {
+  const sel = document.getElementById('activity-name');
+  if (!sel) return;
+  sel.onchange = () => {
+    activityFilterName = sel.value;
+    renderActivitySection();
+  };
+}
+
 // One row per admin activity entry: "{Name} signed in · {date/time}".
 // The table only holds sign-ins in this build; any future action label
 // renders as-is instead of "signed in".
@@ -2431,7 +2494,8 @@ async function renderAdminBody(leagues, league, me) {
 
   // ---- admin activity (sign-ins; refreshes every 30 seconds below) ----
   const { activity } = await api('/api/admin/activity');
-  const activityHtml = `<div id="admin-activity-list">${activityRowsHtml(activity)}</div>`;
+  lastActivityEntries = activity;
+  const activityHtml = `<div id="admin-activity">${activitySectionHtml(activity, activityFilterName)}</div>`;
 
   // ---- archive: finished + deleted leagues/nights, inline in this page ----
   // Same data as the Finished page (GET /api/admin/archive). Only fetched
@@ -2713,6 +2777,9 @@ async function renderAdminBody(leagues, league, me) {
       renderAdminBody(leagues, league, me);
     };
   });
+
+  // ---- admin activity: the name dropdown filters the sign-in list ----
+  wireActivityFilter();
 
   // ---- archive actions: Restore / Delete forever re-render this page ----
   wireFinBar(() => renderAdminBody(leagues, league, me));
@@ -3792,17 +3859,19 @@ async function renderAdminBody(leagues, league, me) {
   }
 
   // ---- admin activity: refresh every 30 seconds while on the Admin page ----
-  // Only the activity list re-renders, so typing in a passcode box (or
-  // anything else on the page) is never disturbed. render() clears this
-  // interval on route change, as it does for the game-day refresh. If the
-  // section is closed the list is not in the DOM and the cycle is skipped.
+  // The filter row + list re-render, keeping the chosen name filter, so
+  // typing in a passcode box (or anything else on the page) is never
+  // disturbed. render() clears this interval on route change, as it does
+  // for the game-day refresh. If the section is closed the wrapper is not
+  // in the DOM and the cycle is skipped.
   clearInterval(refreshTimer);
   refreshTimer = setInterval(async () => {
-    const list = document.getElementById('admin-activity-list');
-    if (!list) return;
+    const wrap = document.getElementById('admin-activity');
+    if (!wrap) return;
     try {
       const { activity: fresh } = await api('/api/admin/activity');
-      list.innerHTML = activityRowsHtml(fresh);
+      lastActivityEntries = fresh;
+      renderActivitySection();
     } catch { /* poll quietly fails; the next cycle retries */ }
   }, 30000);
 }

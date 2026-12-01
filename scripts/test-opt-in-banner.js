@@ -123,12 +123,13 @@ const mkSession = (id, n, starts, extra = {}) => ({
 // In-memory state. Dates are relative to the real now so the tests do not
 // rot: Night 1 is 3 days out, Night 2 is 4 days out.
 const nowMs = Date.now();
+const dISO = (ms) => new Date(ms).toISOString().slice(0, 10);
 const leagueRows = new Map([
   [5, {
     id: 5, name: "Test League Night's", type: 'Open', skill: 'Open', format: 'Coed Doubles',
     day: 'Saturday', time: '18:30', season: 'Winter 2026',
     start_date: '2026-12-03', stop_date: '2027-01-01',
-    game_dates: ['2026-12-03', '2026-12-04', '2026-12-07', '2026-12-10', '2026-12-11', '2026-12-18', '2026-12-25', '2027-01-01'],
+    game_dates: [dISO(nowMs + 3 * D), dISO(nowMs + 4 * D), dISO(nowMs + 7 * D), dISO(nowMs + 10 * D), dISO(nowMs + 11 * D), dISO(nowMs + 18 * D), dISO(nowMs + 25 * D), dISO(nowMs + 32 * D)],
     location: 'YMCA, 601 26th Ave SE, Moultrie, GA 31768', max_players: 36, logo_color: 'purple',
     created_at: new Date(nowMs - 2 * D), deleted_at: null, player_count: 18, registration_open: true,
   }],
@@ -276,7 +277,7 @@ async function req(path) {
   check(new Date(l5.nextOptIn.deadlineAt).getTime() === new Date(l5.nextOptIn.startsAt).getTime() - 3 * H,
     'list: deadline is 3 hours before game time');
   check(l5.optedIn === false, 'list: no viewer -> optedIn false');
-  check(!l5.game_dates.includes('2026-12-18') && !l5.game_dates.includes('2026-12-25'),
+  check(!l5.game_dates.includes(dISO(nowMs + 18 * D)) && !l5.game_dates.includes(dISO(nowMs + 25 * D)),
     'list: filler dates stay hidden from game_dates');
   const l6 = r.body.leagues.find((l) => l.id === 6);
   check(l6 && l6.nextOptIn === null, 'list: finished league has no nextOptIn');
