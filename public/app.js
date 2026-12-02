@@ -717,7 +717,7 @@ function route() {
   if (parts[0] === 'league' && parts[1]) return renderLeague(+parts[1]);
   return renderRoot();
 }
-function render() { clearInterval(refreshTimer); route(); }
+function render() { clearInterval(refreshTimer); renderIdentity(); route(); }
 window.addEventListener('hashchange', render);
 
 // ---------- Refresh on return (shared helpers) ----------
@@ -1770,6 +1770,12 @@ function openAllDays(league, sessions) {
 let gdTab = 'rsvps';
 let scoreMatchId = null; // id of the match open in the dedicated score view (pauses the 30s auto-refresh)
 async function renderGameDay(leagueId, sessionId, opts = {}) {
+  // The header identity chip lives outside the body, so re-sync it here
+  // too: the 30s quiet-refresh tick re-renders the game day without a
+  // navigation, and the chip would otherwise stay as drawn when the
+  // identity was still empty (e.g. set on this tab or another tab after
+  // the header first rendered).
+  renderIdentity();
   const adminView = location.hash.includes('view=organizer');
   // A quiet refresh (the 30s tick) re-renders over the page that is
   // already showing — flashing "Loading game day…" would defeat the point.

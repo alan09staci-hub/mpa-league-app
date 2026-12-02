@@ -195,8 +195,8 @@ global.document = { getElementById: () => null };
   check(appJs.includes("if (ae && ae.closest && ae.closest('#br-join-box')) return;"), 'bracket tick still skips while typing in the join box');
   check(appJs.includes("if (!document.getElementById('rr-join-box')) return;"),
     'rotating tick still only refreshes the join view — and now also skips while typing there');
-  check(appJs.includes('function render() { clearInterval(refreshTimer); route(); }'),
-    'route changes still clear the refresh timer');
+  check(appJs.includes('function render() { clearInterval(refreshTimer); renderIdentity(); route(); }'),
+    'route changes still clear the refresh timer (and re-sync the header identity chip)');
   check(appJs.includes('refreshTimer = setInterval(async () => {'), 'the four intervals are async (fetch-then-compare)');
   console.log(`test-quiet-refresh: ${count} assertions passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
