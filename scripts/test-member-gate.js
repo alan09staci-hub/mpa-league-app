@@ -22,6 +22,14 @@
 // Stubs ../db + ../lib/auth before the router loads, then exercises the
 // real registration endpoint against an in-memory pool, and extracts the
 // real client helpers (joinIsMember, joinMemberFirstHtml) from app.js.
+//
+// Gate tightening (2026-12-02): the gate used to match a DUPR ID OR a
+// name, so Jana Wear signed up for the test league with Michael Lane
+// Wear's DUPR ID (EWVLJJ) and sailed through on his member row,
+// landing on the roster with no member record of her own. Now the
+// gate is name-only: the signer-upper must be a member under their own
+// name. A DUPR ID belonging to someone else no longer passes; a member
+// signing up with a newly added DUPR ID still passes, by name.
 // Run: node scripts/test-member-gate.js
 const assert = require('assert');
 const express = require('express');
@@ -35,10 +43,14 @@ const members = [
   { id: 4, person_id: 4, name: 'Donna Senkbeil', dupr_id: null, dupr_rating: 3.5, self_rated: true },
   { id: 5, person_id: 5, name: 'Rostered Ray', dupr_id: 'RAY123', dupr_rating: 3.5, self_rated: false },
   { id: 6, person_id: 6, name: 'Confirmed Connie', dupr_id: 'CON123', dupr_rating: 3.5, self_rated: false },
+  { id: 7, person_id: 7, name: 'Michael Lane Wear', dupr_id: 'EWVLJJ', dupr_rating: 3.486, self_rated: false },
 ];
 // The live roster (player_leagues): Ray starts on it for league 5;
 // Connie is not on any roster. Mutated by the roster-guard tests.
 const playerLeagues = [{ person_id: 5, league_id: 5 }];
+// Michael Lane Wear is the member whose DUPR ID Jana Wear borrowed
+// (2026-12-02): she signed up with EWVLJJ and the old OR gate let
+// her through on his member row. He is a member in his own right.
 const people = members.map((m) => ({ id: m.person_id, name: m.name }));
 const leagues = new Map([
   [5, { id: 5, name: 'Test League', skill: 'Open', deleted_at: null }],
@@ -81,14 +93,10 @@ const pool = {
       const s = leagueSettings.get(+params[0]);
       return { rows: s ? [s] : [], rowCount: s ? 1 : 0 };
     }
-    // Membership gate, DUPR branch: DUPR match OR name match both count.
-    if (sql === 'SELECT id, person_id FROM members WHERE lower(dupr_id) = lower($1) OR lower(name) = lower($2) LIMIT 1') {
-      const found = members.find((m) =>
-        (m.dupr_id && m.dupr_id.toLowerCase() === String(params[0]).toLowerCase()) ||
-        m.name.toLowerCase() === String(params[1]).toLowerCase());
-      return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
-    }
-    // Membership gate, name branch (self-rated sign-ups).
+    // Membership gate: name only. The old DUPR-OR-name query is gone —
+    // a DUPR ID belonging to someone else must not pass, so the stub
+    // has no DUPR branch at all: if the server ever issues the old
+    // query again, the stub throws 'unhandled SQL' and the test fails.
     if (sql === 'SELECT id, person_id FROM members WHERE lower(name) = lower($1) LIMIT 1') {
       const found = members.find((m) => m.name.toLowerCase() === String(params[0]).toLowerCase());
       return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
@@ -281,6 +289,29 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
   check(r.status === 201, 'removed-from-roster member can sign up again (201), got ' + r.status);
   check(registrations.length === before + 1, 're-sign-up after removal inserts');
 
+  // --- server gate: someone else's DUPR ID does not pass -------------------
+  // Jana Wear (2026-12-02) signed up for the test league with Michael
+  // Lane Wear's DUPR ID (EWVLJJ) and the old OR gate let her through
+  // on his member row — she landed on the roster with no member record.
+  // The tightened gate is name-only, so the same sign-up is now 403.
+  before = registrations.length;
+  r = await req('POST', '/api/leagues/5/registrations', {
+    name: 'Jana Wear', duprId: 'EWVLJJ', duprRating: 3.486,
+    membershipType: 'member', email: 'jana@example.com', phone: '2295550113',
+  });
+  check(r.status === 403, "someone else's DUPR ID is 403, got " + r.status + ' ' + JSON.stringify(r.body));
+  check(r.body.error === MEMBER_FIRST, "borrowed-DUPR sign-up gets the member-first message, got " + JSON.stringify(r.body));
+  check(registrations.length === before, 'rejected borrowed-DUPR sign-up inserts nothing');
+
+  // The DUPR ID's rightful owner still passes — by name, as before.
+  before = registrations.length;
+  r = await req('POST', '/api/leagues/5/registrations', {
+    name: 'Michael Lane Wear', duprId: 'EWVLJJ', duprRating: 3.486,
+    membershipType: 'member', email: 'michael@example.com', phone: '2295550114',
+  });
+  check(r.status === 201, 'the DUPR ID owner signs up (201), got ' + r.status);
+  check(registrations.length === before + 1, 'owner registration inserts');
+
   // --- existing registrations are untouched -----------------------------------
   const old = registrations.find((x) => x.name === 'Old Timer');
   check(old && old.status === 'pending' && old.person_id === null,
@@ -297,6 +328,7 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
     { name: 'Kari Neal', dupr_id: 'MEDK5G' },
     { name: 'Aholiba Dillard', dupr_id: null },
     { name: 'Donna Senkbeil', dupr_id: null },
+    { name: 'Michael Lane Wear', dupr_id: 'EWVLJJ' },
   ];
   const apiStub = async (path) => {
     if (path.startsWith('/api/members/by-dupr/')) {
@@ -327,8 +359,12 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
     'client: self-rated non-member fails the check');
   check(await joinIsMember({ duprId: null, name: 'Kari' }) === false,
     'client: a partial name is not a match (search is substring, the check is exact)');
-  check(await joinIsMember({ duprId: '7D6WR0', name: 'Someone Else' }) === true,
-    'client: DUPR hit wins even when the name differs');
+  check(await joinIsMember({ duprId: '7D6WR0', name: 'Someone Else' }) === false,
+    'client: a DUPR ID belonging to someone else does not pass');
+  check(await joinIsMember({ duprId: 'EWVLJJ', name: 'Jana Wear' }) === false,
+    'client: Jana Wear with Michael Lane Wear\'s DUPR ID fails the check');
+  check(await joinIsMember({ duprId: 'EWVLJJ', name: 'Michael Lane Wear' }) === true,
+    'client: the DUPR ID owner passes by name');
   const throwingApi = async () => { throw new Error('offline'); };
   const { joinIsMember: joinIsMemberOffline } = new Function(
     'api', `${isMemberSrc[0]}\nreturn { joinIsMember };`
@@ -359,11 +395,23 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
     'submit renders the member-first card on the server 403');
   check(appJs.includes("includes('already in this league')"),
     'submit renders the already-in notice on the roster 409');
+  // Step 1 DUPR-mode check: a by-DUPR hit only fills in the name when
+  // it is this device's own member — never someone else's name.
+  check(appJs.includes('ownDupr'),
+    'Step 1 only welcomes back the device\'s own DUPR owner (ownDupr check)');
+  check(appJs.includes('That DUPR ID is on file'),
+    'Step 1 shows the neutral note when the DUPR ID belongs to someone else');
   check(appJs.includes("You're already in "),
     'already-in notice names the league the player is already in');
 
   // --- server: the gate lives only in the public sign-up ----------------------
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
+  check(peopleJs.includes('SELECT id, person_id FROM members WHERE lower(name) = lower($1) LIMIT 1'),
+    'gate query is name-only (the signer-upper must be a member under their own name)');
+  check(!peopleJs.includes('lower(dupr_id) = lower($1) OR lower(name) = lower($2)'),
+    'the old DUPR-OR-name gate query is gone');
+  check(peopleJs.includes('Jana Wear'),
+    'gate comment records the Jana Wear case that forced the tightening');
   check((peopleJs.match(/MPA member first/g) || []).length === 1,
     'the member-first message appears exactly once server-side (the public gate)');
   check((peopleJs.match(/already in this league/g) || []).length === 1,

@@ -4427,8 +4427,12 @@ async function renderMembersPage() {
 // Joining a league requires being an MPA member first. The server
 // enforces it on submit; these are the courtesy checks so a non-member
 // sees the member-first path instead of a bare error. joinIsMember
-// mirrors the server exactly: a DUPR ID match or a name match both
-// count (a self-rated member has no DUPR ID on file).
+// mirrors the server exactly: the signer-upper must be a member under
+// their OWN name. A DUPR ID belonging to someone else does not pass —
+// Jana Wear signed up with Michael Lane Wear's DUPR ID (EWVLJJ) and
+// the old DUPR-first check let her through. A member signing up with
+// a newly added DUPR ID still passes: the name check below matches
+// her member row, whatever DUPR ID she types.
 function joinMemberFirstHtml() {
   return `<div class="card">
     <h3>Join MPA first</h3>
@@ -4441,8 +4445,12 @@ function joinMemberFirstHtml() {
 }
 async function joinIsMember(body) {
   if (body.duprId) {
-    try { await api(`/api/members/by-dupr/${encodeURIComponent(body.duprId)}`); return true; }
-    catch { /* fall through to the name check */ }
+    try {
+      const { member } = await api(`/api/members/by-dupr/${encodeURIComponent(body.duprId)}`);
+      // The DUPR ID must belong to the person signing up: a hit for
+      // someone else is not a pass — fall through to the name check.
+      if (member && (member.name || '').toLowerCase() === (body.name || '').toLowerCase()) return true;
+    } catch { /* fall through to the name check */ }
   }
   if (!body.name) return false;
   try {
@@ -4564,21 +4572,30 @@ async function renderJoinPage(leagueId) {
       // on the server when the sign-up is submitted.
       const skillErr = skillRangeError(league.skill, rating);
       if (skillErr) { err.textContent = skillErr; return; }
-      // Member check: a DUPR ID already on file means they're an MPA
-      // member, so welcome them back and fill in their name. A miss
-      // means they're not a member yet — joining a league requires
-      // membership, so show the member-first path instead of the
-      // sign-up form. A device already signed in as a member
-      // (prefill.member) skips the block: the server still checks the
-      // submitted name/DUPR on sign-up.
+      // Member check: the DUPR ID must belong to the person signing
+      // up. A hit for someone else is not a welcome — Jana Wear typed
+      // Michael Lane Wear's DUPR ID (EWVLJJ) and the old code greeted
+      // her as Michael and filled in his name. Only fill in the name
+      // when the hit is this device's own member; otherwise the name
+      // is typed in Step 2 and membership is checked by name on
+      // submit. A device already signed in as a member (prefill.member)
+      // skips the block: the server still checks the submitted
+      // name/DUPR on sign-up.
       let found = null;
       try { ({ member: found } = await api(`/api/members/by-dupr/${encodeURIComponent(dupr)}`)); } catch { /* not a member yet */ }
       const note = document.getElementById('j-member-note');
-      if (found) {
+      const ownDupr = found && prefill && prefill.person
+        && (found.name || '').toLowerCase() === (prefill.person.name || '').toLowerCase();
+      if (ownDupr) {
         document.getElementById('j-name').value = found.name;
         if (note) note.textContent = `Welcome back, ${found.name} — you're already an MPA member. Your name is filled in below.`;
       } else if (prefill && prefill.member) {
         if (note) note.textContent = `Welcome back — you're already an MPA member. Your DUPR ID isn't on your member record yet; add it on your profile and we'll match it next time.`;
+      } else if (found) {
+        // That DUPR ID is on file, but this device hasn't identified
+        // as its owner — don't fill in someone else's name. Type your
+        // name in Step 2; membership is checked by name when you sign up.
+        if (note) note.textContent = `That DUPR ID is on file — type your name below and we'll check your membership when you sign up.`;
       } else {
         document.getElementById('j-step1').style.display = 'none';
         document.getElementById('j-step2').style.display = 'none';

@@ -335,22 +335,20 @@ router.post('/leagues/:id/registrations', (req, res) =>
     if (skillErr) throw err(400, skillErr);
 
     // Membership gate: the signer-upper must already be an MPA member
-    // (a row in members). A DUPR ID match or a name match both count —
-    // a self-rated member has no DUPR ID on file, and a member who
-    // later got a DUPR account may sign up under either. This is the
-    // enforcement: the join page checks the same thing up front, but
-    // only this check closes the back door. Admin add-to-roster is
-    // untouched — Alan is the gatekeeper there.
-    const memberRows = duprId
-      ? (await pool.query(
-        `SELECT id, person_id FROM members
-            WHERE lower(dupr_id) = lower($1) OR lower(name) = lower($2) LIMIT 1`,
-        [duprId, name]
-      )).rows
-      : (await pool.query(
-        'SELECT id, person_id FROM members WHERE lower(name) = lower($1) LIMIT 1',
-        [name]
-      )).rows;
+    // (a row in members) under their OWN name. The old check matched a
+    // DUPR ID OR a name — a DUPR ID belonging to someone else counted,
+    // so Jana Wear signed up for the test league with Michael Lane
+    // Wear's DUPR ID (EWVLJJ) and sailed through on his member row,
+    // landing on the roster with no member record of her own. A member
+    // who later got a DUPR account still passes: the name matches her
+    // member row, whatever DUPR ID she types. This is the enforcement:
+    // the join page checks the same thing up front, but only this check
+    // closes the back door. Admin add-to-roster is untouched — Alan is
+    // the gatekeeper there.
+    const { rows: memberRows } = await pool.query(
+      'SELECT id, person_id FROM members WHERE lower(name) = lower($1) LIMIT 1',
+      [name]
+    );
     if (!memberRows.length) {
       throw err(403, 'You need to be an MPA member first — join MPA, then sign up for the league.');
     }
