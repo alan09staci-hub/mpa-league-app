@@ -2677,6 +2677,28 @@ async function renderAdminBody(leagues, league, me) {
       <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week.</p>`;
   }
 
+  // ---------- Custom message remembered text ----------
+  // The Admin → Announce → Custom message box used to forget what Alan
+  // typed every time the Admin body re-rendered — coming back from
+  // Messages after sending, tab switches, full reloads. The last
+  // message text is kept in localStorage, so the box is prefilled with
+  // it whenever the card renders. Only the text is remembered — the
+  // recipient picks still reset every time, so Alan can't accidentally
+  // re-text the same group. Deleting all the text clears the stored
+  // value, so the box comes back empty.
+  // Extracted by scripts/test-custom-message-remember.js — keep the markers.
+  const CM_TEXT_KEY = 'mpa_last_custom_message';
+  function loadCustomMessageText() {
+    try { return localStorage.getItem(CM_TEXT_KEY) || ''; } catch { return ''; }
+  }
+  function saveCustomMessageText(text) {
+    try {
+      if (text && text.trim()) localStorage.setItem(CM_TEXT_KEY, text);
+      else localStorage.removeItem(CM_TEXT_KEY);
+    } catch {}
+  }
+  // ---------- /Custom message remembered text ----------
+
   // ---- custom message: type any text and pick who it goes to ----
   // Who "Just me" is: the signed-in admin, or the one flagged admin
   // when the sign-in is a legacy token with no person id.
@@ -2702,7 +2724,7 @@ async function renderAdminBody(leagues, league, me) {
     <div class="card"><h3>Custom message — pick who it goes to</h3>
       <p class="muted small">Type any message and choose who gets it — just yourself to test it, everyone, or pick names. Nothing is sent by the app; it opens your Messages app with the message filled in and only the people you picked.</p>
       <label>Message</label>
-      <textarea id="cm-text" rows="4" style="width:100%" placeholder="Type your message here"></textarea>
+      <textarea id="cm-text" rows="4" style="width:100%" placeholder="Type your message here">${esc(loadCustomMessageText())}</textarea>
       <label>Who gets it</label>
       <div class="btnrow">
         <button class="btn secondary small" id="cm-just-me" type="button">Just me</button>
@@ -3839,6 +3861,10 @@ async function renderAdminBody(leagues, league, me) {
   const cmSend = document.getElementById('cm-send');
   if (cmSend) {
     const cmPicks = () => Array.from(document.querySelectorAll('.cm-pick'));
+    // Remember the message text as Alan types it, so it survives a
+    // re-render even before he sends it. Picks are never remembered.
+    const cmTextEl = document.getElementById('cm-text');
+    if (cmTextEl) cmTextEl.addEventListener('input', () => saveCustomMessageText(cmTextEl.value));
     const cmUpdate = () => {
       const n = cmPicks().filter((c) => c.checked).length;
       const el = document.getElementById('cm-count');
@@ -3861,6 +3887,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!text) { if (msg) msg.textContent = 'Type the message first.'; return; }
       if (!phones.length) { if (msg) msg.textContent = 'Pick at least one person.'; return; }
       if (msg) msg.textContent = '';
+      saveCustomMessageText(text);
       location.href = smsHref(phones, text);
     };
   }
