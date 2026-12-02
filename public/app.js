@@ -1854,7 +1854,7 @@ function renderRsvps(leagueId, sessionId, data, id) {
         : '');
     return `<div class="person-row ${!id ? 'tappable' : ''}" data-pid="${p.person_id}">
       <span class="rank">${p.rank ?? '—'}</span>
-      <span class="who"><span class="nm">${esc(p.name)}</span>${phoneTypeTag(p.phone_type)}${isMe ? '<span class="you-badge">YOU</span>' : ''}${fp}</span>
+      <span class="who"><span class="nm">${esc(p.name)}</span>${isMe ? '<span class="you-badge">YOU</span>' : ''}${fp}</span>
       ${btn}
     </div>`;
   };

@@ -8,8 +8,9 @@
 // the person record (migration 023: people.phone_type, 'iphone' /
 // 'android', NULL = unknown). Every existing member starts unknown —
 // nothing is backfilled or guessed. It shows only as a small tag next to
-// the name on the game-day RSVP lists, the Admin Members list, and the
-// custom-message picker — never on the public member directory, and it
+// the name on the Admin Members list and the custom-message picker —
+// never on the game-day RSVP lists (players must not see anyone's phone
+// type) and never on the public member directory, and it
 // changes nothing about who can be texted, the sms: links, or opt-in.
 // The Admin Members list also carries two quick-tag buttons next to the
 // tag, so Alan can set or clear the type in place without opening the
@@ -430,13 +431,20 @@ const regBody = (over) => ({
   check((appJs.match(/phoneType: document\.getElementById\('[a-z]+-phonetype'\)\.value \|\| null/g) || []).length === 4,
     'all four submits send phoneType (null when Not sure)');
 
-  // --- client: the tag is on the three Admin/organizer views --------------------
-  check(appJs.includes('phoneTypeTag(p.phone_type)'),
-    'game-day RSVP rows tag the player');
+  // --- client: the tag is on the two Admin-only views, NOT the RSVP lists --
+  // Alan clarified (2026-12-02): players must not see anyone's phone type,
+  // so the game-day Playing / Not Playing rows carry no tag. The tag stays
+  // on the Admin Members list (quick tags) and the custom-message picker.
+  const rsvpsStart = appJs.indexOf('function renderRsvps(');
+  const rsvpsEnd = appJs.indexOf('\nfunction ', rsvpsStart + 1);
+  assert.ok(rsvpsStart > -1 && rsvpsEnd > rsvpsStart, 'renderRsvps must exist in public/app.js');
+  const rsvpsSrc = appJs.slice(rsvpsStart, rsvpsEnd);
+  check(!rsvpsSrc.includes('phoneTypeTag') && !rsvpsSrc.includes('phone-type'),
+    'game-day RSVP rows (Playing and Not Playing) carry no phone-type tag');
+  check(rsvpsSrc.includes('<span class="nm">${esc(p.name)}</span>${isMe ?'),
+    'RSVP row goes from the name straight to the YOU badge');
   check((appJs.match(/phoneTypeTag\(m\.phone_type\)/g) || []).length === 1,
     'custom-message picker still tags the member directly (Members list uses the quick tags now)');
-  check(appJs.includes("phoneTypeTag(p.phone_type)}${isMe ? '<span class=\"you-badge\">YOU</span>' : ''}"),
-    'RSVP tag sits next to the name, before the YOU badge');
 
   // --- client: quick tags on the Admin Members list ---------------------------
   // Two small buttons next to the tag set the type in place (tap the
@@ -591,10 +599,13 @@ const regBody = (over) => ({
   check(!listSrc.includes('phoneType') && !listSrc.includes('phone-type'),
     'public list view never mentions phone type');
 
-  // --- server: the payloads behind the three views carry it ----------------------
+  // --- server: the payloads behind the views still carry it -----------------
+  // The endpoints are unchanged: the session payload still carries
+  // phone_type (the RSVP lists just do not render it), and the Admin
+  // members + profile payloads feed the list, the picker, and the pickers.
   const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
   check(leagueJs.includes('p.phone_type'),
-    'getRoster selects phone_type (feeds the RSVP lists)');
+    'getRoster selects phone_type (payload unchanged; RSVP lists do not render it)');
   const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
   check((apiJs.match(/phone_type: p\.phone_type \|\| null/g) || []).length === 2,
     'session endpoint carries phone_type on both playing and notPlaying');
