@@ -326,6 +326,43 @@ function phoneTypePickerHtml(id, selected) {
     <option value="android"${sel === 'android' ? ' selected' : ''}>Android</option>
   </select>`;
 }
+// Quick tags for the Admin Members list: the tag plus two small buttons
+// that set the type in place, so Alan can tag people without opening
+// each person's Edit form. Tapping the button for the value already set
+// clears it back to unknown. The current value lives on the wrapping
+// span (data-pt-current) so the click handler can toggle without
+// re-reading the server. Both helpers are free of document access except
+// applyPhoneTypeQuick's wrap argument, so scripts/test-phone-type.js can
+// extract and run the real code against a stub wrap.
+function phoneTypeQuickHtml(mid, phoneType) {
+  const t = String(phoneType || '').toLowerCase();
+  const cur = t === 'iphone' || t === 'android' ? t : '';
+  const btn = (v, label) => `<button type="button" class="phone-type pt-quick ${v}${cur === v ? ' active' : ''}" data-pt-quick="${mid}" data-pt-value="${v}" title="${cur === v ? 'Tap again to clear' : `Tag as ${label}`}">${label}</button>`;
+  return `<span class="pt-quick-wrap" data-pt-wrap="${mid}" data-pt-current="${cur}">${phoneTypeTag(phoneType)}${btn('iphone', 'iPhone')}${btn('android', 'Android')}</span>`;
+}
+// Applies a new phone type to one quick-tag wrap in place: swaps the tag,
+// marks the active button, updates data-pt-current. Returns false when
+// the wrap is missing. Used after a successful PATCH; on failure the
+// caller leaves the row untouched, so the old value stays shown.
+function applyPhoneTypeQuick(wrap, next) {
+  if (!wrap) return false;
+  const t = String(next || '').toLowerCase();
+  const cur = t === 'iphone' || t === 'android' ? t : '';
+  const tag = wrap.querySelector('span.phone-type');
+  if (cur) {
+    if (tag) tag.outerHTML = phoneTypeTag(cur);
+    else wrap.insertAdjacentHTML('afterbegin', phoneTypeTag(cur));
+  } else if (tag) {
+    tag.remove();
+  }
+  wrap.dataset.ptCurrent = cur;
+  wrap.querySelectorAll('button[data-pt-quick]').forEach((x) => {
+    const on = x.dataset.ptValue === cur;
+    x.classList.toggle('active', on);
+    x.title = on ? 'Tap again to clear' : `Tag as ${x.dataset.ptValue === 'iphone' ? 'iPhone' : 'Android'}`;
+  });
+  return true;
+}
 // ---------- /Phone type ----------
 // Skill-range gate for joining (mirror of server/lib/league.js): the
 // league's skill band is the qualifier. Returns an error message when the
@@ -2524,7 +2561,7 @@ async function renderAdminBody(leagues, league, me) {
   // leagues live this used to read "Pick a league above.")
   const { members } = await api('/api/admin/members');
   membersHtml = members.map((m) => `
-    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeTag(m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}</span>
+    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}</span>
       <div class="fp">${m.self_rated ? `Self-rated ${m.dupr_rating ?? ''}` : `DUPR ${esc(m.dupr_id || '—')} · ${m.dupr_rating ?? ''}`}${m.leagues && m.leagues.length ? ` · Leagues: ${m.leagues.map(esc).join(', ')}` : ''}</div>
       <div class="fp">${esc(m.email || '')}${m.email && m.phone ? ' · ' : ''}${esc(fmtPhone(m.phone))} · joined ${fmtDateShort(m.joined_at)}${m.updated_at ? ` · updated ${fmtDateShort(m.updated_at)}` : ''}${m.rating_changes ? ` · ${m.rating_changes} rating change${m.rating_changes === 1 ? '' : 's'}` : ''}</div></span>
       <span class="rowbtns">
@@ -3628,6 +3665,31 @@ async function renderAdminBody(leagues, league, me) {
       await api(`/api/admin/members/${b.dataset.memDel}`, { method: 'DELETE' });
       toast('Member removed.');
       renderAdmin();
+    };
+  });
+
+  // ---- members: quick phone-type tags (in place, no page rebuild) ----
+  // Each Members row carries two small iPhone / Android buttons next to
+  // the tag. Tapping one PATCHes just the phone type and updates that row
+  // in place; tapping the one already set clears it back to unknown. The
+  // row is only touched after the server confirms the save — a failed
+  // PATCH leaves the old value shown and toasts the error.
+  body.querySelectorAll('button[data-pt-quick]').forEach((b) => {
+    b.onclick = async () => {
+      const row = b.closest('.person-row');
+      const wrap = row ? row.querySelector('[data-pt-wrap]') : null;
+      if (!wrap) return;
+      const mid = b.dataset.ptQuick;
+      const current = wrap.dataset.ptCurrent || '';
+      const want = b.dataset.ptValue;
+      const next = want === current ? null : want;
+      try {
+        await api(`/api/admin/members/${mid}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ phoneType: next }),
+        });
+        applyPhoneTypeQuick(wrap, next);
+      } catch (e) { toast(e.message || 'Could not save the phone type.'); }
     };
   });
 

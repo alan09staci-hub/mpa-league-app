@@ -11,6 +11,10 @@
 // the name on the game-day RSVP lists, the Admin Members list, and the
 // custom-message picker — never on the public member directory, and it
 // changes nothing about who can be texted, the sms: links, or opt-in.
+// The Admin Members list also carries two quick-tag buttons next to the
+// tag, so Alan can set or clear the type in place without opening the
+// Edit form: tapping one PATCHes just the phone type and updates that row
+// in place; tapping the active one clears it back to unknown.
 //
 // Stubs ../db + ../lib/auth before the router loads, then exercises the
 // real write endpoints (POST /members, POST /leagues/:id/registrations,
@@ -429,10 +433,151 @@ const regBody = (over) => ({
   // --- client: the tag is on the three Admin/organizer views --------------------
   check(appJs.includes('phoneTypeTag(p.phone_type)'),
     'game-day RSVP rows tag the player');
-  check((appJs.match(/phoneTypeTag\(m\.phone_type\)/g) || []).length === 2,
-    'Admin Members list and custom-message picker both tag the member');
+  check((appJs.match(/phoneTypeTag\(m\.phone_type\)/g) || []).length === 1,
+    'custom-message picker still tags the member directly (Members list uses the quick tags now)');
   check(appJs.includes("phoneTypeTag(p.phone_type)}${isMe ? '<span class=\"you-badge\">YOU</span>' : ''}"),
     'RSVP tag sits next to the name, before the YOU badge');
+
+  // --- client: quick tags on the Admin Members list ---------------------------
+  // Two small buttons next to the tag set the type in place (tap the
+  // active one again to clear it). Extract the real helpers and run them.
+  const quickSrc = appJs.match(/function phoneTypeQuickHtml\(mid, phoneType\) \{[\s\S]*?\n\}/);
+  const applySrc = appJs.match(/function applyPhoneTypeQuick\(wrap, next\) \{[\s\S]*?\n\}/);
+  assert.ok(quickSrc, 'phoneTypeQuickHtml must exist in public/app.js');
+  assert.ok(applySrc, 'applyPhoneTypeQuick must exist in public/app.js');
+  const { phoneTypeQuickHtml, applyPhoneTypeQuick } = new Function(
+    `${tagSrc[0]}\n${quickSrc[0]}\n${applySrc[0]}\nreturn { phoneTypeQuickHtml, applyPhoneTypeQuick };`
+  )();
+
+  // phoneTypeQuickHtml: the tag plus two buttons, active state on the set one.
+  const qUnknown = phoneTypeQuickHtml(7, null);
+  check(!qUnknown.includes('phone-type iphone') && !qUnknown.includes('phone-type android'),
+    'quick tags for unknown show no tag and no active button');
+  check(qUnknown.includes('data-pt-quick="7"') && qUnknown.includes('data-pt-value="iphone"') && qUnknown.includes('data-pt-value="android"'),
+    'quick tags carry the member id and both values');
+  check(qUnknown.includes('data-pt-current=""'), 'quick tags record an empty current value when unknown');
+  check(qUnknown.includes('>iPhone<') && qUnknown.includes('>Android<'), 'quick tags read iPhone / Android');
+  const qIphone = phoneTypeQuickHtml(7, 'iphone');
+  check(qIphone.includes('phone-type iphone') && qIphone.includes('iPhone'),
+    'quick tags for iPhone show the iPhone tag');
+  check(qIphone.includes('class="phone-type pt-quick iphone active"'),
+    'quick tags mark the iPhone button active when set');
+  check(qIphone.includes('class="phone-type pt-quick android"') && !qIphone.includes('android active'),
+    'quick tags leave the Android button plain when iPhone is set');
+  check(qIphone.includes('data-pt-current="iphone"'), 'quick tags record the current value when set');
+  const qAndroid = phoneTypeQuickHtml(9, 'android');
+  check(qAndroid.includes('class="phone-type pt-quick android active"'),
+    'quick tags mark the Android button active when set');
+  check(qAndroid.includes('data-pt-quick="9"'), 'quick tags use the given member id');
+  check(phoneTypeQuickHtml(3, 'windows').includes('data-pt-current=""'),
+    'quick tags treat a made-up type as unknown');
+
+  // applyPhoneTypeQuick: in-place update against a stub wrap.
+  function makeWrap(current) {
+    const calls = { inserted: null, insertPos: null, outerHtml: null, removed: false };
+    const tag = current ? { remove() { calls.removed = true; } } : null;
+    if (tag) {
+      Object.defineProperty(tag, 'outerHTML', {
+        set(v) { calls.outerHtml = v; },
+        get() { return ''; },
+      });
+    }
+    const mkBtn = (v) => {
+      const set = new Set(v === current ? ['active'] : []);
+      return {
+        dataset: { ptValue: v },
+        title: '',
+        isActive() { return set.has('active'); },
+        classList: {
+          toggle(name, force) { if (force) set.add(name); else set.delete(name); },
+          contains(name) { return set.has(name); },
+        },
+      };
+    };
+    const buttons = [mkBtn('iphone'), mkBtn('android')];
+    const wrap = {
+      dataset: { ptCurrent: current || '' },
+      querySelector(sel) { return sel === 'span.phone-type' ? tag : null; },
+      querySelectorAll(sel) { return sel === 'button[data-pt-quick]' ? buttons : []; },
+      insertAdjacentHTML(pos, html) { calls.inserted = html; calls.insertPos = pos; },
+    };
+    return { wrap, buttons, calls };
+  }
+
+  // Unknown -> iPhone: tag inserted, iPhone button active, current recorded.
+  {
+    const { wrap, buttons, calls } = makeWrap(null);
+    check(applyPhoneTypeQuick(wrap, 'iphone') === true, 'apply returns true when the wrap exists');
+    check(calls.inserted && calls.inserted.includes('phone-type iphone'), 'setting from unknown inserts the tag');
+    check(calls.insertPos === 'afterbegin', 'inserted tag goes first in the wrap');
+    check(!calls.outerHtml && !calls.removed, 'setting from unknown replaces nothing');
+    check(wrap.dataset.ptCurrent === 'iphone', 'current value updates to iphone');
+    check(buttons[0].isActive() && !buttons[1].isActive(), 'only the iPhone button is active after setting it');
+    check(buttons[0].title === 'Tap again to clear' && buttons[1].title === 'Tag as Android',
+      'button titles follow the new state');
+  }
+  // iPhone -> Android: tag swapped in place, active moves.
+  {
+    const { wrap, buttons, calls } = makeWrap('iphone');
+    applyPhoneTypeQuick(wrap, 'android');
+    check(calls.outerHtml && calls.outerHtml.includes('phone-type android'), 'switching swaps the tag in place');
+    check(!calls.inserted && !calls.removed, 'switching neither inserts nor removes a tag');
+    check(wrap.dataset.ptCurrent === 'android', 'current value updates to android');
+    check(!buttons[0].isActive() && buttons[1].isActive(), 'active moves to the Android button');
+  }
+  // Android -> unknown: tag removed, no button active.
+  {
+    const { wrap, buttons, calls } = makeWrap('android');
+    applyPhoneTypeQuick(wrap, null);
+    check(calls.removed, 'clearing removes the tag');
+    check(!calls.outerHtml && !calls.inserted, 'clearing inserts no replacement');
+    check(wrap.dataset.ptCurrent === '', 'current value clears to empty');
+    check(!buttons[0].isActive() && !buttons[1].isActive(), 'no button is active once cleared');
+    check(buttons[0].title === 'Tag as iPhone' && buttons[1].title === 'Tag as Android',
+      'cleared buttons offer both tags again');
+  }
+  // A made-up value is treated as unknown; a missing wrap never throws.
+  {
+    const { wrap, calls } = makeWrap('iphone');
+    applyPhoneTypeQuick(wrap, 'windows');
+    check(calls.removed && wrap.dataset.ptCurrent === '', 'a made-up value clears the tag (never guessed)');
+    let threw = null;
+    try { check(applyPhoneTypeQuick(null, 'iphone') === false, 'missing wrap returns false'); } catch (e) { threw = e; }
+    check(!threw, 'missing wrap does not throw');
+  }
+
+  // --- client: the quick tags live only on the Admin Members list -------------
+  check(appJs.includes("phoneTypeQuickHtml(m.id, m.phone_type)"),
+    'Admin Members list rows render the quick tags');
+  check(appJs.includes("${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class=\"admin-badge\">ADMIN</span>' : ''}"),
+    'quick tags sit next to the name in the Members row, before the badges');
+  check((appJs.match(/phoneTypeQuickHtml\(/g) || []).length === 2,
+    'quick tags are used in exactly one place (definition + Members list call)');
+
+  // --- client: tapping a quick tag PATCHes and updates in place ---------------
+  const quickWireStart = appJs.indexOf('// ---- members: quick phone-type tags');
+  assert.ok(quickWireStart > -1, 'quick-tag wiring block must exist in public/app.js');
+  const quickWireEnd = appJs.indexOf('// ---- players: autocomplete', quickWireStart);
+  const quickWire = appJs.slice(quickWireStart, quickWireEnd > -1 ? quickWireEnd : undefined);
+  check(quickWire.includes("body.querySelectorAll('button[data-pt-quick]')"),
+    'wiring finds the quick-tag buttons');
+  check(quickWire.includes("b.closest('.person-row')"),
+    'wiring finds the row from the tapped button');
+  check(quickWire.includes("row.querySelector('[data-pt-wrap]')"),
+    'wiring finds the row wrap');
+  check(quickWire.includes('const next = want === current ? null : want;'),
+    'tapping the set value clears it, tapping the other sets it');
+  check(quickWire.includes('api(`/api/admin/members/${mid}`'),
+    'tapping PATCHes the member by id');
+  check(quickWire.includes('body: JSON.stringify({ phoneType: next })'),
+    'PATCH sends only the new phone type');
+  check(quickWire.includes('applyPhoneTypeQuick(wrap, next)'),
+    'a successful PATCH updates the row in place');
+  check(quickWire.includes('toast(e.message'),
+    'a failed PATCH toasts the error');
+  check(!quickWire.includes('renderAdminBody') && !quickWire.includes('renderAdmin(') &&
+    !quickWire.includes('refreshAdminBody') && !quickWire.includes('scrollTo'),
+    'quick-tag update never rebuilds the page, resets scroll, or collapses sections');
 
   // --- client: the public directory never sees it --------------------------------
   const tileStart = appJs.indexOf('function memberTileHtml(m) {');
@@ -470,6 +615,9 @@ const regBody = (over) => ({
   check(css.includes('.phone-type'), 'styles carry the .phone-type tag');
   check(css.includes('.phone-type.iphone') && css.includes('.phone-type.android'),
     'styles carry the iPhone / Android variants');
+  check(css.includes('button.phone-type.pt-quick'), 'styles carry the quick-tag buttons');
+  check(css.includes('button.phone-type.pt-quick.active.iphone') && css.includes('button.phone-type.pt-quick.active.android'),
+    'styles carry the active quick-tag colors');
 
   // --- server: the four write endpoints all validate + parse -------------------
   check((peopleJs.match(/phoneTypeError\(req\.body\.phoneType\)/g) || []).length === 4,
