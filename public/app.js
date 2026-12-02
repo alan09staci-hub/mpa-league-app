@@ -306,6 +306,27 @@ function smsHref(phones, text) {
   return `sms:${nums[0] || ''}?&body=${body}`;
 }
 // ---------- /sms: links ----------
+// ---------- Phone type (iPhone / Android) ----------
+// Recorded, never inferred: a phone number cannot say which it is, so
+// the type is picked on the join / profile / Admin edit forms and stored
+// on the person record. The tag shows only when the type is known —
+// unknown players get no tag and no guess. Kept free of DOM access so
+// scripts/test-phone-type.js can extract and run the real code.
+function phoneTypeTag(phoneType) {
+  const t = String(phoneType || '').toLowerCase();
+  if (t === 'iphone') return ' <span class="phone-type iphone">iPhone</span>';
+  if (t === 'android') return ' <span class="phone-type android">Android</span>';
+  return '';
+}
+function phoneTypePickerHtml(id, selected) {
+  const sel = selected === 'iphone' || selected === 'android' ? selected : '';
+  return `<label>Phone type (optional)</label><select id="${id}">
+    <option value=""${sel === '' ? ' selected' : ''}>Not sure</option>
+    <option value="iphone"${sel === 'iphone' ? ' selected' : ''}>iPhone</option>
+    <option value="android"${sel === 'android' ? ' selected' : ''}>Android</option>
+  </select>`;
+}
+// ---------- /Phone type ----------
 // Skill-range gate for joining (mirror of server/lib/league.js): the
 // league's skill band is the qualifier. Returns an error message when the
 // rating is outside the band, else null. '50+' is an age band, not a
@@ -1387,6 +1408,7 @@ function renderMemberForm(container, onDone) {
         <div><label>Email</label><input type="text" id="mf-email" autocomplete="email"></div>
         <div><label>Phone</label><input type="text" id="mf-phone" autocomplete="tel"></div>
       </div>
+      ${phoneTypePickerHtml('mf-phonetype', null)}
       <label class="radio"><input type="radio" name="mf-mode" value="dupr" checked> I have a DUPR account</label><br>
       <label class="radio"><input type="radio" name="mf-mode" value="self"> I don't have one yet — I'll rate myself</label>
       <div id="mf-dupr-fields">
@@ -1463,6 +1485,7 @@ function renderMemberForm(container, onDone) {
           name: document.getElementById('mf-name').value.trim(),
           email: document.getElementById('mf-email').value.trim(),
           phone: document.getElementById('mf-phone').value.trim(),
+          phoneType: document.getElementById('mf-phonetype').value || null,
           duprId: mode === 'self' ? null : duprId,
           duprRating: mode === 'self' ? null : duprRating,
           selfRated: mode === 'self',
@@ -1794,7 +1817,7 @@ function renderRsvps(leagueId, sessionId, data, id) {
         : '');
     return `<div class="person-row ${!id ? 'tappable' : ''}" data-pid="${p.person_id}">
       <span class="rank">${p.rank ?? '—'}</span>
-      <span class="who"><span class="nm">${esc(p.name)}</span>${isMe ? '<span class="you-badge">YOU</span>' : ''}${fp}</span>
+      <span class="who"><span class="nm">${esc(p.name)}</span>${phoneTypeTag(p.phone_type)}${isMe ? '<span class="you-badge">YOU</span>' : ''}${fp}</span>
       ${btn}
     </div>`;
   };
@@ -2501,7 +2524,7 @@ async function renderAdminBody(leagues, league, me) {
   // leagues live this used to read "Pick a league above.")
   const { members } = await api('/api/admin/members');
   membersHtml = members.map((m) => `
-    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}</span>
+    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeTag(m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}</span>
       <div class="fp">${m.self_rated ? `Self-rated ${m.dupr_rating ?? ''}` : `DUPR ${esc(m.dupr_id || '—')} · ${m.dupr_rating ?? ''}`}${m.leagues && m.leagues.length ? ` · Leagues: ${m.leagues.map(esc).join(', ')}` : ''}</div>
       <div class="fp">${esc(m.email || '')}${m.email && m.phone ? ' · ' : ''}${esc(fmtPhone(m.phone))} · joined ${fmtDateShort(m.joined_at)}${m.updated_at ? ` · updated ${fmtDateShort(m.updated_at)}` : ''}${m.rating_changes ? ` · ${m.rating_changes} rating change${m.rating_changes === 1 ? '' : 's'}` : ''}</div></span>
       <span class="rowbtns">
@@ -2707,7 +2730,7 @@ async function renderAdminBody(leagues, league, me) {
   const cmMembers = members.filter((m) => m.phone).slice().sort((a, b) => a.name.localeCompare(b.name));
   const cmNoPhone = members.length - cmMembers.length;
   const cmListHtml = cmMembers.map((m) => `
-      <label style="display:block"><input type="checkbox" class="cm-pick" value="${esc(m.phone)}" data-pid="${m.person_id}" data-me="${m.person_id === mePid ? '1' : '0'}"> ${esc(m.name)}${m.person_id === mePid ? ' (you)' : ''} · ${esc(fmtPhone(m.phone))}</label>`).join('');
+      <label style="display:block"><input type="checkbox" class="cm-pick" value="${esc(m.phone)}" data-pid="${m.person_id}" data-me="${m.person_id === mePid ? '1' : '0'}"> ${esc(m.name)}${phoneTypeTag(m.phone_type)}${m.person_id === mePid ? ' (you)' : ''} · ${esc(fmtPhone(m.phone))}</label>`).join('');
 
   // ---- announce a league (the drafts) ----
  const announceSectionHtml = `
@@ -3464,6 +3487,7 @@ async function renderAdminBody(leagues, league, me) {
           <div><label>Email</label><input type="text" id="me-email" value="${v(m.email)}"></div>
           <div><label>Phone</label><input type="text" id="me-phone" value="${esc(fmtPhone(m.phone))}"></div>
         </div>
+        ${phoneTypePickerHtml('me-phonetype', m.phone_type)}
         <div class="field-row">
           <div><label>DUPR ID</label><input type="text" id="me-dupr" value="${v(m.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
           <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="me-rating" value="${m.dupr_rating ?? ''}"></div>
@@ -3574,6 +3598,7 @@ async function renderAdminBody(leagues, league, me) {
             body: JSON.stringify({
               email: document.getElementById('me-email').value.trim() || null,
               phone: document.getElementById('me-phone').value.replace(/\D/g, '') || null,
+              phoneType: document.getElementById('me-phonetype').value || null,
               duprId: duprId || null,
               duprRating: document.getElementById('me-rating').value ? +document.getElementById('me-rating').value : null,
               duprProfileUrl: document.getElementById('me-profile').value.trim() || null,
@@ -4417,6 +4442,7 @@ async function renderJoinPage(leagueId) {
           <div><label>Email</label><input type="text" id="j-email" value="${prefill && prefill.member ? esc(prefill.member.email || '') : ''}"></div>
           <div><label>Phone</label><input type="text" id="j-phone" value="${prefill && prefill.member ? esc(prefill.member.phone || '') : ''}"></div>
         </div>
+        ${phoneTypePickerHtml('j-phonetype', prefill && prefill.person ? prefill.person.phone_type : null)}
         <label>YMCA membership</label>
         <label class="radio"><input type="radio" name="j-mtype" value="member" checked> YMCA member</label><br>
         <label class="radio"><input type="radio" name="j-mtype" value="non-member"> Non-member</label>
@@ -4510,6 +4536,7 @@ async function renderJoinPage(leagueId) {
         selfRating: mode === 'self' ? selfLevel : null,
         email: document.getElementById('j-email').value.trim(),
         phone: document.getElementById('j-phone').value.trim(),
+        phoneType: document.getElementById('j-phonetype').value || null,
         membershipType: document.querySelector('input[name="j-mtype"]:checked').value,
       };
       // Membership gate (client): the server enforces it on submit,
@@ -4696,6 +4723,7 @@ async function renderProfile() {
           <div><label>Email</label><input type="text" id="pf-email" value="${member ? v(member.email) : ''}"></div>
           <div><label>Phone</label><input type="text" id="pf-phone" value="${member ? v(member.phone) : ''}"></div>
         </div>
+        ${phoneTypePickerHtml('pf-phonetype', person.phone_type)}
         <div class="field-row">
           <div><label>DUPR ID</label><input type="text" id="pf-dupr" value="${v(person.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
           <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="pf-rating" value="${person.dupr_rating ?? ''}"></div>
@@ -4735,6 +4763,7 @@ async function renderProfile() {
           body: JSON.stringify({
             email: document.getElementById('pf-email').value.trim() || null,
             phone: document.getElementById('pf-phone').value.trim() || null,
+            phoneType: document.getElementById('pf-phonetype').value || null,
             duprId: duprId || null,
             duprRating: document.getElementById('pf-rating').value ? +document.getElementById('pf-rating').value : null,
             duprProfileUrl: document.getElementById('pf-profile').value.trim() || null,

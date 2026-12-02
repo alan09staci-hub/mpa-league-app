@@ -90,7 +90,7 @@ async function getMatches(client, sessionId) {
 async function getRoster(client, leagueId) {
   const { rows } = await client.query(
     `SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived,
-            p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url
+            p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type
        FROM player_leagues pl JOIN people p ON p.id = pl.person_id
       WHERE pl.league_id = $1 ORDER BY p.name ASC`,
     [leagueId]

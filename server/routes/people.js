@@ -101,6 +101,25 @@ function duprIdError(v, selfRateHint = true) {
     : 'That doesn\'t look like a DUPR ID — it\'s 6 letters and numbers.';
 }
 
+// A phone's type — iPhone or Android — is recorded, never inferred: a
+// phone number cannot say which it is. Blank/unknown is fine everywhere;
+// it only ever shows as a small tag next to the name, so Alan knows
+// whether he can text them from the iMac or needs his phone.
+function cleanPhoneType(v) {
+  if (v == null) return null;
+  const s = String(v).trim().toLowerCase();
+  return (s === 'iphone' || s === 'android') ? s : null;
+}
+
+// Returns an error message when a supplied phone type is neither iPhone,
+// Android, nor blank — else null. Used by the four write endpoints.
+function phoneTypeError(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s || s.toLowerCase() === 'iphone' || s.toLowerCase() === 'android') return null;
+  return 'Phone type must be iPhone, Android, or left blank.';
+}
+
 // Leagues a person is on the roster of (names only).
 async function leaguesOfPerson(client, personId) {
   const { rows } = await client.query(
@@ -187,6 +206,7 @@ router.post('/members', (req, res) =>
     const name = cleanStr(req.body.name);
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
+    const phoneType = cleanPhoneType(req.body.phoneType);
     const duprId = cleanDuprId(req.body.duprId);
     const duprRating = cleanRating(req.body.duprRating);
     const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
@@ -209,6 +229,8 @@ router.post('/members', (req, res) =>
     if (!phone) throw err(400, 'A phone number is required.');
     const idErr = duprIdError(duprId);
     if (idErr) throw err(400, idErr);
+    const ptErr = phoneTypeError(req.body.phoneType);
+    if (ptErr) throw err(400, ptErr);
     const rating = selfRated ? selfRating : duprRating;
     if (selfRated) {
       if (rating == null || rating < 2.5 || rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
@@ -232,9 +254,10 @@ router.post('/members', (req, res) =>
     });
     await pool.query(
       `UPDATE people SET photo_url = COALESCE(photo_url, $2), resides = COALESCE(resides, $3),
-         age = COALESCE(age, $4), country = COALESCE(country, $5), updated_at = now()
+         age = COALESCE(age, $4), country = COALESCE(country, $5),
+         phone_type = COALESCE(phone_type, $6), updated_at = now()
        WHERE id = $1`,
-      [person.id, photoUrl, resides, age, country]
+      [person.id, photoUrl, resides, age, country, phoneType]
     );
     const { rows } = await pool.query(
       `INSERT INTO members (person_id, name, email, phone, dupr_id, dupr_rating,
@@ -286,6 +309,7 @@ router.post('/leagues/:id/registrations', (req, res) =>
     const membershipType = req.body.membershipType === 'non-member' ? 'non-member' : 'member';
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
+    const phoneType = cleanPhoneType(req.body.phoneType);
     // Self-rating fallback: no DUPR account yet, so the player rates
     // themself from the 2.5–5.0 picker. DUPR stays the standard path.
     const selfRated = req.body.selfRated === true;
@@ -293,6 +317,8 @@ router.post('/leagues/:id/registrations', (req, res) =>
     if (!name) throw err(400, 'Name is required.');
     const idErr = duprIdError(duprId);
     if (idErr) throw err(400, idErr);
+    const ptErr = phoneTypeError(req.body.phoneType);
+    if (ptErr) throw err(400, ptErr);
     const rating = selfRated ? selfRating : duprRating;
     if (selfRated) {
       if (rating == null || rating < 2.5 || rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
@@ -351,6 +377,14 @@ router.post('/leagues/:id/registrations', (req, res) =>
         [league.id, person.rows[0].id]
       );
       if (rostered.rows.length) throw err(409, "You're already in this league.");
+      // A phone type picked on the join form is recorded on the person
+      // row (only when given — "Not sure" leaves whatever is there).
+      if (phoneType) {
+        await pool.query(
+          'UPDATE people SET phone_type = $2, updated_at = now() WHERE id = $1',
+          [person.rows[0].id, phoneType]
+        );
+      }
     }
     const { rows } = await pool.query(
       `INSERT INTO registrations (person_id, name, league_id, dupr_id, dupr_rating,
@@ -479,6 +513,7 @@ router.get('/people/:id/profile', (req, res) =>
         dupr_rating: p.dupr_rating == null ? null : Number(p.dupr_rating),
         dupr_profile_url: p.dupr_profile_url, photo_url: p.photo_url,
         resides: p.resides, age: p.age, country: p.country,
+        phone_type: p.phone_type || null,
       },
       member: m ? {
         id: m.id, email: m.email, phone: m.phone, dupr_id: m.dupr_id,
@@ -512,6 +547,11 @@ router.patch('/people/:id/profile', (req, res) =>
     const oldM = oldMember[0] || null;
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
+    const phoneType = cleanPhoneType(req.body.phoneType);
+    // Key present means the picker was on the form: set it (null clears
+    // a stale value back to unknown). Key absent means an old client
+    // that never sent it — leave whatever is there alone.
+    const hasPhoneType = Object.prototype.hasOwnProperty.call(req.body, 'phoneType');
     const duprId = cleanDuprId(req.body.duprId);
     const duprRating = cleanRating(req.body.duprRating);
     const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
@@ -527,6 +567,8 @@ router.patch('/people/:id/profile', (req, res) =>
     const skinnyRating = cleanRating(req.body.skinnyRating);
     const idErr = duprIdError(duprId, false);
     if (idErr) throw err(400, idErr);
+    const ptErr = phoneTypeError(req.body.phoneType);
+    if (ptErr) throw err(400, ptErr);
     if (email && !email.includes('@')) throw err(400, 'That email does not look valid.');
     if (duprProfileUrl && !/^https:\/\//i.test(duprProfileUrl)) {
       throw err(400, 'The DUPR profile link must start with https://');
@@ -536,8 +578,9 @@ router.patch('/people/:id/profile', (req, res) =>
       `UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating),
          dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url),
          resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country),
+         phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END,
          updated_at = now() WHERE id = $1`,
-      [personId, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country]
+      [personId, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType]
     );
     const { rows: member } = await pool.query('SELECT id FROM members WHERE person_id = $1', [personId]);
     if (member.length) {
@@ -595,7 +638,7 @@ router.patch('/people/:id/profile', (req, res) =>
 router.get('/admin/members', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const { rows } = await pool.query(
-      `SELECT m.*, p.updated_at,
+      `SELECT m.*, p.updated_at, p.phone_type AS phone_type,
          (SELECT COUNT(*)::int FROM member_rating_history h
            WHERE h.person_id = m.person_id AND h.changed_by <> 'system') AS rating_changes,
          EXISTS (SELECT 1 FROM admin_passcodes ap WHERE ap.person_id = m.person_id) AS has_admin_passcode,
@@ -633,6 +676,11 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     const m = member[0];
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
+    const phoneType = cleanPhoneType(req.body.phoneType);
+    // Key present means the picker was on the form: set it (null clears
+    // a stale value back to unknown). Key absent means an old client
+    // that never sent it — leave whatever is there alone.
+    const hasPhoneType = Object.prototype.hasOwnProperty.call(req.body, 'phoneType');
     const duprId = cleanDuprId(req.body.duprId);
     const duprRating = cleanRating(req.body.duprRating);
     const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
@@ -653,6 +701,8 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     const isAmbassador = req.body.isAmbassador === true ? true : req.body.isAmbassador === false ? false : null;
     const idErr = duprIdError(duprId, false);
     if (idErr) throw err(400, idErr);
+    const ptErr = phoneTypeError(req.body.phoneType);
+    if (ptErr) throw err(400, ptErr);
     if (duprProfileUrl && !/^https:\/\//i.test(duprProfileUrl)) {
       throw err(400, 'The DUPR profile link must start with https://');
     }
@@ -687,8 +737,9 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
         `UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating),
            dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url),
            resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country),
+           phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END,
            updated_at = now() WHERE id = $1`,
-        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country]
+        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType]
       );
     }
     // Rating history: record what actually moved (effective new value vs

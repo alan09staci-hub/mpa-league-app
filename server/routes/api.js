@@ -248,6 +248,7 @@ router.get('/leagues/:id/sessions/:sid', (req, res) =>
         person_id: p.person_id,
         name: p.name,
         dupr_rating: p.dupr_rating,
+        phone_type: p.phone_type || null,
         rank: rankByPerson.get(p.person_id) ?? null,
         opted_in_at: optedAt.get(p.person_id),
       }))
@@ -258,6 +259,7 @@ router.get('/leagues/:id/sessions/:sid', (req, res) =>
         person_id: p.person_id,
         name: p.name,
         dupr_rating: p.dupr_rating,
+        phone_type: p.phone_type || null,
         rank: rankByPerson.get(p.person_id) ?? null,
       }))
       .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
