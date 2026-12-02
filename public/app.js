@@ -3526,6 +3526,7 @@ async function renderAdminBody(leagues, league, me) {
       const v = (x) => (x == null ? '' : esc(x));
       slot.innerHTML = `<div class="card">
         <p class="fineprint">Member since ${fmtDateShort(m.joined_at)} · Last updated ${m.updated_at ? fmtDateShort(m.updated_at) : '—'}</p>
+        <label>Name</label><input type="text" id="me-name" value="${v(m.name)}">
         <div class="field-row">
           <div><label>Email</label><input type="text" id="me-email" value="${v(m.email)}"></div>
           <div><label>Phone</label><input type="text" id="me-phone" value="${esc(fmtPhone(m.phone))}"></div>
@@ -3639,6 +3640,7 @@ async function renderAdminBody(leagues, league, me) {
           await api(`/api/admin/members/${m.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
+              name: document.getElementById('me-name').value.trim() || null,
               email: document.getElementById('me-email').value.trim() || null,
               phone: document.getElementById('me-phone').value.replace(/\D/g, '') || null,
               phoneType: document.getElementById('me-phonetype').value || null,

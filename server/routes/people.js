@@ -672,6 +672,7 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     const { rows: member } = await pool.query('SELECT * FROM members WHERE id = $1', [id]);
     if (!member.length) throw err(404, 'Member not found.');
     const m = member[0];
+    const name = cleanStr(req.body.name, 100);
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
     const phoneType = cleanPhoneType(req.body.phoneType);
@@ -704,6 +705,15 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     if (duprProfileUrl && !/^https:\/\//i.test(duprProfileUrl)) {
       throw err(400, 'The DUPR profile link must start with https://');
     }
+    // Same duplicate-name guard as POST /members (case-insensitive),
+    // excluding this member so saving their own current name is fine.
+    if (name) {
+      const dup = await pool.query(
+        'SELECT id FROM members WHERE lower(name) = lower($1) AND id <> $2',
+        [name, id]
+      );
+      if (dup.rows.length) throw err(409, 'That name is already a member.');
+    }
     // Safety: the last flagged admin cannot be unflagged — with no admin
     // flagged, nobody could sign in at all, not even with the master
     // passcode (the sign-in picker lists flagged admins only).
@@ -725,10 +735,11 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
          singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating),
          self_rated = CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END,
          is_admin = COALESCE($17, is_admin),
-         is_ambassador = COALESCE($18, is_ambassador)
+         is_ambassador = COALESCE($18, is_ambassador),
+         name = COALESCE($19, name)
        WHERE id = $1`,
       [id, email, phone, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country,
-       nickname, gender, height, handed, singlesRating, skinnyRating, isAdmin, isAmbassador]
+       nickname, gender, height, handed, singlesRating, skinnyRating, isAdmin, isAmbassador, name]
     );
     if (m.person_id) {
       await pool.query(
@@ -736,8 +747,9 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
            dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url),
            resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country),
            phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END,
+           name = COALESCE($11, name),
            updated_at = now() WHERE id = $1`,
-        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType]
+        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType, name]
       );
     }
     // Rating history: record what actually moved (effective new value vs
