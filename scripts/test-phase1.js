@@ -203,8 +203,11 @@ async function main() {
   const auto = await get(`/api/leagues/${leagueB.id}/sessions/${bs1.id}?viewer=${bIds['P1 One']}`);
   check('schedule auto-generated on load', auto.data.matches && auto.data.matches.length > 0, JSON.stringify(auto.data.matches || auto.data));
   const bGames = auto.data.matches.filter((m) => m.kind === 'match');
-  check('4 players -> 3 games to 20', bGames.length === 3 && bGames.every((m) => m.target_score === 20), `got ${bGames.length}`);
+  check('4 players -> 4 games to 15', bGames.length === 4 && bGames.every((m) => m.target_score === 15), `got ${bGames.length}`);
   check('4 players -> no byes', auto.data.matches.filter((m) => m.kind === 'bye').length === 0);
+  check('4 players -> Game 4 repeats Game 1',
+    [bGames[3].team1_p1, bGames[3].team1_p2, bGames[3].team2_p1, bGames[3].team2_p2].sort().join() ===
+    [bGames[0].team1_p1, bGames[0].team1_p2, bGames[0].team2_p1, bGames[0].team2_p2].sort().join());
   check('player sees only own court (court 1 of 1)', auto.data.myCourt === 1);
 
   // Score validation + player scoping on a 2-court league: use league A after
@@ -213,27 +216,30 @@ async function main() {
   const bad = await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[0].id}/score`, {
     personId: bIds['P1 One'], score1: 14, score2: 10,
   });
-  check('score 14-10 rejected (must reach 20)', bad.status === 400, JSON.stringify(bad.data));
+  check('score 14-10 rejected (must reach 15)', bad.status === 400, JSON.stringify(bad.data));
   const good = await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[0].id}/score`, {
-    personId: bIds['P1 One'], score1: 20, score2: 13,
+    personId: bIds['P1 One'], score1: 15, score2: 13,
   });
-  check('score 20-13 saved by a player on that court', good.status === 200, JSON.stringify(good.data));
-  // Score the other two games: game2 20-18, game3 12-20.
+  check('score 15-13 saved by a player on that court', good.status === 200, JSON.stringify(good.data));
+  // Score the other three games: game2 15-12, game3 10-15, game4 15-11.
   await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[1].id}/score`, {
-    personId: bIds['P2 Two'], score1: 20, score2: 18,
+    personId: bIds['P2 Two'], score1: 15, score2: 12,
   });
   await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[2].id}/score`, {
-    personId: bIds['P3 Three'], score1: 12, score2: 20,
+    personId: bIds['P3 Three'], score1: 10, score2: 15,
+  });
+  await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[3].id}/score`, {
+    personId: bIds['P1 One'], score1: 15, score2: 11,
   });
 
-  // Standings math check (4-player court, rounds: 1v2 vs 3v4, 1v3 vs 2v4, 1v4 vs 2v3).
+  // Standings math check (4-player court, rounds: 1v2 vs 3v4, 1v3 vs 2v4, 1v4 vs 2v3, then Game 1 again).
   const stB = await get(`/api/leagues/${leagueB.id}/standings`);
   const row = (name) => stB.data.standings.find((s) => s.name === name);
-  // P1: games 20-13 (W), 20-18 (W), 12-20 (L) -> earned 52, against 51, possible 60.
-  check('P1 earned 52 / against 51 / possible 60', row('P1 One').earned === 52 && row('P1 One').against === 51 && row('P1 One').possible === 60,
+  // P1: games 15-13 (W), 15-12 (W), 10-15 (L), 15-11 (W) -> earned 55, against 51, possible 60.
+  check('P1 earned 55 / against 51 / possible 60', row('P1 One').earned === 55 && row('P1 One').against === 51 && row('P1 One').possible === 60,
     JSON.stringify(row('P1 One')));
-  check('P1 E/P 86.667%', Math.abs(row('P1 One').epDiff - (52 / 60) * 100) < 0.001, String(row('P1 One').epDiff));
-  check('P1 2W-1L', row('P1 One').wins === 2 && row('P1 One').losses === 1);
+  check('P1 E/P 91.667%', Math.abs(row('P1 One').epDiff - (55 / 60) * 100) < 0.001, String(row('P1 One').epDiff));
+  check('P1 3W-1L', row('P1 One').wins === 3 && row('P1 One').losses === 1);
 
   // Finish: blocked while unscored? All 3 are scored now — test the 409 path
   // on league A session 1 (built, unscored).
@@ -268,10 +274,10 @@ async function main() {
   await adminPost(`/api/admin/leagues/${leagueB.id}/sessions/${bs2.id}/opt-in`, { personId: bIds['P5 Five'] });
   const d2b = await get(`/api/leagues/${leagueB.id}/sessions/${bs2.id}?viewer=${bIds['P1 One']}`);
   const g2 = (d2b.data.matches || []).filter((m) => m.kind === 'match');
-  check('walk-in makes 4 -> 3 games', g2.length === 3, `got ${g2.length}`);
+  check('walk-in makes 4 -> 4 games', g2.length === 4, `got ${g2.length}`);
   for (const m of g2) {
     await post(`/api/leagues/${leagueB.id}/sessions/${bs2.id}/matches/${m.id}/score`, {
-      personId: bIds['P1 One'], score1: 20, score2: 10,
+      personId: bIds['P1 One'], score1: 15, score2: 10,
     });
   }
   const finB2 = await adminPost(`/api/admin/leagues/${leagueB.id}/sessions/${bs2.id}/finish`, {});
@@ -290,7 +296,7 @@ async function main() {
   const d3 = await get(`/api/leagues/${leagueB.id}/sessions/${bs3.id}?viewer=${bIds['P1 One']}`);
   for (const m of (d3.data.matches || []).filter((mm) => mm.kind === 'match')) {
     await post(`/api/leagues/${leagueB.id}/sessions/${bs3.id}/matches/${m.id}/score`, {
-      personId: bIds['P1 One'], score1: 20, score2: 10,
+      personId: bIds['P1 One'], score1: 15, score2: 10,
     });
   }
   await adminPost(`/api/admin/leagues/${leagueB.id}/sessions/${bs3.id}/finish`, {});

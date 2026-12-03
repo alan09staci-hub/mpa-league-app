@@ -1,0 +1,94 @@
+// Schedule generation — court-size builds (spec):
+//   4 on a court = 4 games to 15, no byes (Game 4 repeats Game 1)
+//   5 on a court = 5 games to 15, 1 bye per game
+//   6 on a court = 9 games to 10, 2 byes per game
+// Every player reaches 60 possible points per session.
+// Pure unit tests on server/lib/schedule.js — no DB, no HTTP.
+// Run: node scripts/test-schedule.js
+const assert = require('assert');
+const { partitionCourts, courtMatches, generateSchedule } = require('../server/lib/schedule');
+
+let count = 0;
+function check(cond, label) {
+  count++;
+  assert.ok(cond, label);
+}
+
+function teamKey(m) {
+  return [m.team1, m.team2].map((t) => [...t].sort().join('+')).sort().join(' vs ');
+}
+
+function possiblePerPlayer(players, matches) {
+  const out = {};
+  for (const p of players) {
+    out[p] = matches
+      .filter((m) => m.kind === 'match' && (m.team1.includes(p) || m.team2.includes(p)))
+      .reduce((s, m) => s + m.target, 0);
+  }
+  return out;
+}
+
+// --- 4-player court ---
+const four = ['A', 'B', 'C', 'D'];
+const m4 = courtMatches(four, 1);
+const g4 = m4.filter((m) => m.kind === 'match');
+check(g4.length === 4, '4 players -> 4 games');
+check(g4.every((m) => m.target === 15), '4-player games are to 15');
+check(m4.filter((m) => m.kind === 'bye').length === 0, '4 players -> no byes');
+check(teamKey(g4[3]) === teamKey(g4[0]), '4-player Game 4 repeats Game 1');
+// First 3 games: every player partners every other player exactly once.
+const pairs = {};
+for (const m of g4.slice(0, 3)) {
+  for (const t of [m.team1, m.team2]) {
+    const k = [...t].sort().join('+');
+    pairs[k] = (pairs[k] || 0) + 1;
+  }
+}
+check(Object.keys(pairs).length === 6 && Object.values(pairs).every((n) => n === 1),
+  '4-player first 3 games cover all 6 partnerships exactly once');
+const poss4 = possiblePerPlayer(four, m4);
+check(Object.values(poss4).every((p) => p === 60), '4-player court: 60 possible per player');
+
+// --- 5-player court ---
+const five = ['A', 'B', 'C', 'D', 'E'];
+const m5 = courtMatches(five, 1);
+const g5 = m5.filter((m) => m.kind === 'match');
+check(g5.length === 5, '5 players -> 5 games');
+check(g5.every((m) => m.target === 15), '5-player games are to 15');
+const byes5 = m5.filter((m) => m.kind === 'bye');
+check(byes5.length === 5, '5 players -> 5 bye rows (1 per game)');
+check(new Set(byes5.map((m) => m.bye)).size === 5, '5-player: every player BYEs exactly once');
+const poss5 = possiblePerPlayer(five, m5);
+check(Object.values(poss5).every((p) => p === 60), '5-player court: 60 possible per player');
+
+// --- 6-player court ---
+const six = ['A', 'B', 'C', 'D', 'E', 'F'];
+const m6 = courtMatches(six, 1);
+const g6 = m6.filter((m) => m.kind === 'match');
+check(g6.length === 9, '6 players -> 9 games');
+check(g6.every((m) => m.target === 10), '6-player games are to 10');
+const byes6 = m6.filter((m) => m.kind === 'bye');
+check(byes6.length === 18, '6 players -> 18 bye rows (2 per game)');
+const played6 = {};
+for (const p of six) {
+  played6[p] = g6.filter((m) => m.team1.includes(p) || m.team2.includes(p)).length;
+}
+check(Object.values(played6).every((n) => n === 6), '6-player: every player plays 6 games');
+const poss6 = possiblePerPlayer(six, m6);
+check(Object.values(poss6).every((p) => p === 60), '6-player court: 60 possible per player');
+
+// --- partition + full schedule ---
+check(JSON.stringify(partitionCourts(four).courts) === JSON.stringify([four]),
+  '4 players -> 1 court of 4');
+check(partitionCourts(Array.from({ length: 10 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,5',
+  '10 players -> 2 courts of 5');
+check(partitionCourts(Array.from({ length: 23 }, (_, i) => i)).courts.map((c) => c.length).join() === '6,6,6,5',
+  '23 players -> 6,6,6,5');
+const g23 = generateSchedule(Array.from({ length: 23 }, (_, i) => i));
+check(g23.matches.filter((m) => m.kind === 'match').length === 32,
+  '23-player schedule: 32 games (3x9 + 5)');
+check(g23.warnings.length === 0, '23-player schedule: no warnings');
+const small = partitionCourts(['A', 'B', 'C']);
+check(small.courts.length === 0 && small.warnings.length > 0, '3 players -> no court + warning');
+
+console.log(`\nALL SCHEDULE TESTS PASSED (${count} checks)`);

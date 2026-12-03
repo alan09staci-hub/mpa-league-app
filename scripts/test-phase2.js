@@ -327,17 +327,20 @@ async function main() {
   check('4-player build ok', built.status === 200, JSON.stringify(built.data));
   const sessDetail = await adminGet(`/api/leagues/${leagueC.id}/sessions/${cSess.id}`);
   const games = sessDetail.data.matches.filter((m) => m.kind === 'match');
-  check('4 players -> 3 games to 20', games.length === 3 && games.every((m) => m.target_score === 20), `got ${games.length}`);
+  check('4 players -> 4 games to 15', games.length === 4 && games.every((m) => m.target_score === 15), `got ${games.length}`);
+  check('4 players -> Game 4 repeats Game 1',
+    [games[3].team1_p1, games[3].team1_p2, games[3].team2_p1, games[3].team2_p2].sort().join() ===
+    [games[0].team1_p1, games[0].team1_p2, games[0].team2_p1, games[0].team2_p2].sort().join());
   for (const [i, g] of games.entries()) {
-    const s = await adminPost(`/api/leagues/${leagueC.id}/sessions/${cSess.id}/matches/${g.id}/score`, { score1: 20, score2: 13 + i });
+    const s = await adminPost(`/api/leagues/${leagueC.id}/sessions/${cSess.id}/matches/${g.id}/score`, { score1: 15, score2: 10 + i });
     if (s.status !== 200) check(`score game ${g.id}`, false, JSON.stringify(s.data));
   }
-  check('all 3 games scored', true);
+  check('all 4 games scored', true);
   const fin = await adminPost(`/api/admin/leagues/${leagueC.id}/sessions/${cSess.id}/finish`, {});
   check('finish league C session 1', fin.status === 200, JSON.stringify(fin.data));
   const fayDash = await get(`/api/people/${ids4[0]}/dashboard`);
   const fayLeague = fayDash.data.leagues.find((l) => l.league.id === leagueC.id);
-  check('Fay dashboard: 3 games played', fayLeague && fayLeague.games.length === 3, JSON.stringify(fayLeague && fayLeague.games));
+  check('Fay dashboard: 4 games played', fayLeague && fayLeague.games.length === 4, JSON.stringify(fayLeague && fayLeague.games));
   check('Fay games have partner + opponents + result', fayLeague && fayLeague.games.every((g) => g.partner && g.opponents.length === 2 && (g.result === 'W' || g.result === 'L')));
   check('Fay standings rank present', fayLeague && fayLeague.standings && fayLeague.standings.rank >= 1);
   const stC = await get(`/api/leagues/${leagueC.id}/standings`);
