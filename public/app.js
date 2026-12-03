@@ -2425,6 +2425,100 @@ function regsBadgeHtml(registrations) {
 }
 // ---------- /Registrations waiting badge ----------
 
+// ---------- League threshold — over-cap waiters ----------
+// When a league is full, its pending/confirmed registrations move to the
+// Members section: they are filtered out of the Registrations list and
+// surface on the member rows instead, with a "⚠ N waiting" badge on the
+// Members header. The rows stay in the database — the move is a display
+// filter, recomputed live from roster count vs max_players, so a waiter
+// moves back to Registrations the moment a spot opens. A waiter whose
+// person is not a member stays in Registrations: the Members-page add
+// needs a member record, so there is nowhere on Members to decide them.
+// Extracted by scripts/test-registration-stripes.js — keep the markers.
+function isMemberPerson(reg, members) {
+  return (members || []).some((m) =>
+    (reg.person_id != null && m.person_id != null && reg.person_id === m.person_id) ||
+    String(reg.name || '').toLowerCase() === String(m.name || '').toLowerCase());
+}
+function visibleRegistrations(registrations, leagueFull, members) {
+  return (registrations || []).filter((r) => {
+    if (!leagueFull || (r.status !== 'pending' && r.status !== 'confirmed')) return true;
+    return !isMemberPerson(r, members);
+  });
+}
+function overCapWaitingRegs(waitingRegs) {
+  return (waitingRegs || []).filter((r) => r.league_full);
+}
+function waitingLeagueNamesForMember(member, movedRegs) {
+  const names = [];
+  for (const r of movedRegs || []) {
+    if (!isMemberPerson(r, [member])) continue;
+    if (r.league_name && !names.includes(r.league_name)) names.push(r.league_name);
+  }
+  return names;
+}
+function waitingMemberCount(members, movedRegs) {
+  return (members || []).filter((m) => waitingLeagueNamesForMember(m, movedRegs).length > 0).length;
+}
+function membersBadgeHtml(n) {
+  if (!n) return '';
+  return `<span class="regs-badge" id="members-waiting-badge" title="${n} member${n === 1 ? '' : 's'} waiting past a full league — open their Edit form to add them to a league">⚠ ${n} waiting</span>`;
+}
+// Stripe classes for the three Admin sections, from one place so the
+// render and the 30-second tick agree. Registration (green): red-white
+// when registration is closed, plain when open. Registrations (pink):
+// red-white when open and someone waits there, yellow-white when
+// closed (the badge still shows anyone waiting there), plain when open
+// and nobody waits. Members: red-white when over-cap people wait there.
+function adminStripeClasses({ registrationOpen, regsVisibleWaiting, membersWaiting }) {
+  return {
+    registration: registrationOpen ? '' : 'stripe-red',
+    registrations: !registrationOpen ? 'stripe-yellow' : (regsVisibleWaiting > 0 ? 'stripe-red' : ''),
+    members: membersWaiting > 0 ? 'stripe-red' : '',
+  };
+}
+function updateMembersBadge(n) {
+  const head = document.querySelector('.admin-section.sec-members > button.head');
+  if (!head) return;
+  const html = membersBadgeHtml(n);
+  const badge = document.getElementById('members-waiting-badge');
+  if (badge) {
+    if (html) badge.outerHTML = html;
+    else badge.remove();
+  } else if (html) {
+    const chev = head.querySelector('.chev');
+    if (chev) chev.insertAdjacentHTML('beforebegin', html);
+    else head.insertAdjacentHTML('beforeend', html);
+  }
+}
+function setSectionStripe(key, stripeClass) {
+  const sec = document.querySelector(`.admin-section.sec-${key}`);
+  if (!sec) return;
+  sec.classList.remove('stripe-red', 'stripe-yellow');
+  if (stripeClass) sec.classList.add(stripeClass);
+}
+// Keep the three alert states fresh while Alan sits on the Admin page:
+// the Registrations + Members badges and the stripe frames on the
+// Registration / Registrations / Members sections. Badge- and class-only
+// patches — never a body re-render, so scroll and open sections stay put.
+function updateAdminAlertStates({ registrations, roster, waiting, members, league, leagueDetail }) {
+  const full = !!league && (roster || []).length >= (league.max_players || 36);
+  const visibleRegs = visibleRegistrations(registrations, full, members);
+  updateRegsBadge(visibleRegs);
+  const moved = overCapWaitingRegs(waiting);
+  const nWaiting = waitingMemberCount(members, moved);
+  updateMembersBadge(nWaiting);
+  const stripes = adminStripeClasses({
+    registrationOpen: leagueDetail ? leagueDetail.registrationOpen : true,
+    regsVisibleWaiting: waitingRegistrations(visibleRegs).length,
+    membersWaiting: nWaiting,
+  });
+  setSectionStripe('registration', stripes.registration);
+  setSectionStripe('registrations', stripes.registrations);
+  setSectionStripe('members', stripes.members);
+}
+// ---------- /League threshold — over-cap waiters ----------
+
 // Update just the Registrations header badge from freshly fetched
 // registrations — no body re-render, so scroll position, open sections,
 // and anything typed on the page are untouched. If the header is not
@@ -2569,20 +2663,36 @@ async function renderAdminBody(leagues, league, me) {
   let l = null;
   let registrations = [];
   let roster = [];
+  let leagueFull = false;
+  let membersWaitingN = 0;
 
   // Members are not tied to a league — the directory lists every free
   // member with Edit/Remove whether or not a league exists. (With no
   // leagues live this used to read "Pick a league above.")
   const { members } = await api('/api/admin/members');
-  membersHtml = members.map((m) => `
-    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}</span>
+  // Over-cap waiters: pending/confirmed sign-ups for full leagues live
+  // on the Members tab, not in Registrations — fetched once here so the
+  // rows can carry their "Waiting for …" tag and the header its badge.
+  let waitingRegs = [];
+  try { ({ waiting: waitingRegs } = await api('/api/admin/registrations/waiting')); } catch { waitingRegs = []; }
+  const movedRegs = overCapWaitingRegs(waitingRegs);
+  membersWaitingN = waitingMemberCount(members, movedRegs);
+  membersHtml = members.map((m) => {
+    const wl = waitingLeagueNamesForMember(m, movedRegs);
+    const waitingTag = wl.length ? ` <span class="waiting-tag">Waiting for ${esc(wl.join(', '))}</span>` : '';
+    return `
+    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
       <div class="fp">${m.self_rated ? `Self-rated ${m.dupr_rating ?? ''}` : `DUPR ${esc(m.dupr_id || '—')} · ${m.dupr_rating ?? ''}`}${m.leagues && m.leagues.length ? ` · Leagues: ${m.leagues.map(esc).join(', ')}` : ''}</div>
       <div class="fp">${esc(m.email || '')}${m.email && m.phone ? ' · ' : ''}${esc(fmtPhone(m.phone))} · joined ${fmtDateShort(m.joined_at)}${m.updated_at ? ` · updated ${fmtDateShort(m.updated_at)}` : ''}${m.rating_changes ? ` · ${m.rating_changes} rating change${m.rating_changes === 1 ? '' : 's'}` : ''}</div></span>
       <span class="rowbtns">
         <button class="btn secondary small" data-mem-edit="${m.id}">Edit</button>
         <button class="btn secondary small" data-mem-del="${m.id}">Remove</button>
       </span></div>
-    <div class="edit-slot" id="mem-edit-${m.id}"></div>`).join('') || '<p class="muted">No free members yet.</p>';
+    <div class="edit-slot" id="mem-edit-${m.id}"></div>`;
+  }).join('') || '<p class="muted">No free members yet.</p>';
+  if (membersWaitingN > 0) {
+    membersHtml = `<p class="league-full-note"><strong>⚠ ${membersWaitingN} member${membersWaitingN === 1 ? '' : 's'} waiting past a full league — open their Edit form to add them to a league.</strong></p>` + membersHtml;
+  }
 
   // ---- admin passcodes (each admin signs in with their own) ----
   const { admins: passcodeAdmins } = await api('/api/admin/passcodes');
@@ -2679,9 +2789,15 @@ async function renderAdminBody(leagues, league, me) {
       <p class="fineprint">Open: the home panel shows a green "Registration Open — Join the League" button. Closed: it shows a grey locked "Registration Closed" button. The Info tab wording follows this switch.</p>
       <div class="btnrow"><button class="btn" id="rg-toggle">${l.registrationOpen ? 'Close registration' : 'Open registration'}</button></div>`;
 
+    // Roster first: fullness decides which sign-ups this section shows —
+    // when the league is full, waiting sign-ups move to the Members tab.
+    ({ roster } = await api(`/api/leagues/${league.id}/roster`));
+    leagueFull = roster.length >= (league.max_players || 36);
+
     ({ registrations } = await api(`/api/admin/leagues/${league.id}/registrations`));
-    regsWaiting = registrations;
-    regsHtml = registrations.map((r) => `
+    const visibleRegs = visibleRegistrations(registrations, leagueFull, members);
+    regsWaiting = visibleRegs;
+    regsHtml = visibleRegs.map((r) => `
       <div class="person-row"><span class="who"><span class="nm">${esc(r.name)}</span>
         <div class="fp">${r.self_rated ? `Self-rated ${r.dupr_rating ?? ''}` : `DUPR ${esc(r.dupr_id || '—')} · ${r.dupr_rating ?? ''}`} · ${r.membership_type === 'member' ? 'YMCA member $20' : 'Non-member $40'} · ${r.status}${r.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}</div>
         <div class="fp">${esc(r.email || '')}${r.email && r.phone ? ' · ' : ''}${esc(fmtPhone(r.phone))}</div></span>
@@ -2690,10 +2806,10 @@ async function renderAdminBody(leagues, league, me) {
           ${r.status !== 'added' ? `<button class="btn green small" data-reg-add="${r.id}">Add to league</button>` : ''}
           <button class="btn secondary small" data-reg-waive="${r.id}" data-waived="${r.fee_waived ? 1 : 0}">${r.fee_waived ? 'Undo fee waiver' : 'Waive fee'}</button>
           <button class="btn secondary small" data-reg-del="${r.id}">Delete</button>
-        </span></div>`).join('') || '<p class="muted">No sign-ups for this league yet.</p>';
+        </span></div>`).join('') || (registrations.length > visibleRegs.length
+      ? '<p class="muted">Sign-ups for this league are waiting on the Members tab — the league is full.</p>'
+      : '<p class="muted">No sign-ups for this league yet.</p>');
     regsHtml += `<p class="fineprint">Confirm moves a sign-up to confirmed; "Add to league" puts the person on the roster (carrying any fee waiver with them). Waiving a fee hides the ReClique Pay button for that person. Nothing here charges anyone — payment happens on ReClique.</p>`;
-
-    ({ roster } = await api(`/api/leagues/${league.id}/roster`));
     playersHtml = `
       <label>Add a player</label>
       <input type="text" id="ap-name" placeholder="Full name" autocomplete="off">
@@ -2894,25 +3010,30 @@ async function renderAdminBody(leagues, league, me) {
     <div class="btnrow"><button class="btn secondary small" id="dl-delete">Delete league</button></div>
     <p class="fineprint" id="dl-msg"></p>`;
 
-  // League threshold — full state: the Registrations section gets a
-  // red-and-white striped frame so a full league is unmissable, whether
-  // registration closed automatically when it filled or Alan closed it
-  // by hand. The note says which. (A reopened-while-full league still
-  // turns new sign-ups away — the join flow's full check is the
-  // backstop — so the note says so instead of claiming it closed.)
-  const leagueFull = !!league && roster.length >= (league.max_players || 36);
+  // League threshold — full state: the note says which (a reopened-
+  // while-full league still turns new sign-ups away — the join flow's
+  // full check is the backstop — so the note says so instead of
+  // claiming it closed). The striped frames follow adminStripeClasses():
+  // Registration goes red-white when closed, Registrations goes
+  // red-white when open and someone waits there (yellow-white when
+  // closed), Members goes red-white when over-cap people wait there.
   if (leagueFull) {
     regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — ${l && l.registrationOpen ? 'registration is open, but new sign-ups are turned away while the league is full.' : 'registration closed automatically.'}</strong></p>` + regsHtml;
   }
+  const stripes = adminStripeClasses({
+    registrationOpen: l ? l.registrationOpen : true,
+    regsVisibleWaiting: waitingRegistrations(regsWaiting).length,
+    membersWaiting: membersWaitingN,
+  });
 
   body.innerHTML = logoHtml +
     section('create', 'Create a league', 'Make a new league, or edit an existing one: name, type, skill, format, day, time, and season dates.', createHtml) +
     section('announce', 'Announce this league', 'Writes the email and text announcement for a league, with copy buttons.', announceSectionHtml) +
     section('links', 'Links to send out', 'Links to send to players — join links by league, plus saved links. Admin-only.', linksHtml) +
-    section('registration', 'Registration', 'Open or close league sign-ups.', regHtml) +
-    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), leagueFull ? 'league-full' : '') +
+    section('registration', 'Registration', 'Open or close league sign-ups.', regHtml, '', stripes.registration) +
+    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations) +
     section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml) +
-    section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml) +
+    section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml, membersBadgeHtml(membersWaitingN), stripes.members) +
     section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, and move a game day.', toolsHtml) +
     section('penalties', 'Standings penalties', 'Miss penalties and Admin adjustments per player.', penaltiesHtml) +
     section('roundrobin', 'Round Robin', 'Create a one-off round robin night — members join themselves once it is published.', rrCreateHtml) +
@@ -4124,16 +4245,29 @@ async function renderAdminBody(leagues, league, me) {
         renderActivitySection();
       } catch { /* poll quietly fails; the next cycle retries */ }
     }
-    // Registrations badge: a new sign-up lands while Alan sits on the
-    // Admin page and the triangle lights up without a refresh. Badge-only
-    // update — never rebuilds the Admin body, so scroll and open sections
-    // stay put. Runs even when the activity section is closed: its
-    // wrapper is only in the DOM while open, but the Registrations
-    // header is always there.
+    // Alert states: a new sign-up lands while Alan sits on the Admin
+    // page and the triangles light up without a refresh — the
+    // Registrations + Members badges and the stripe frames on the
+    // Registration / Registrations / Members sections. Badge- and
+    // class-only patches — never a body re-render, so scroll and open
+    // sections stay put. Runs even when the activity section is closed.
     if (league) {
       try {
-        const { registrations: freshRegs } = await api(`/api/admin/leagues/${league.id}/registrations`);
-        updateRegsBadge(freshRegs);
+        const [freshRegs, freshRoster, freshWaiting, freshMembers, freshDetail] = await Promise.all([
+          api(`/api/admin/leagues/${league.id}/registrations`),
+          api(`/api/leagues/${league.id}/roster`),
+          api('/api/admin/registrations/waiting'),
+          api('/api/admin/members'),
+          api(`/api/leagues/${league.id}`),
+        ]);
+        updateAdminAlertStates({
+          registrations: freshRegs.registrations,
+          roster: freshRoster.roster,
+          waiting: freshWaiting.waiting,
+          members: freshMembers.members,
+          league,
+          leagueDetail: freshDetail,
+        });
       } catch { /* poll quietly fails; the next cycle retries */ }
     }
   }, 30000);

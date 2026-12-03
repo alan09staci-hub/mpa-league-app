@@ -153,10 +153,10 @@ const bodyStart = appJs.indexOf('async function renderAdminBody');
 const fetchIdx = appJs.indexOf("api(`/api/admin/leagues/${league.id}/registrations`)");
 check(bodyStart !== -1 && fetchIdx > bodyStart, 'renderAdminBody fetches the registrations');
 check(appJs.includes('let regsWaiting = [];'), 'renderAdminBody declares regsWaiting');
-check(appJs.indexOf('regsWaiting = registrations;') > fetchIdx,
-  'renderAdminBody keeps the fetched registrations for the badge');
-check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), leagueFull ? 'league-full' : '')"),
-  'Registrations section passes the badge from the fetched registrations, title and description unchanged (plus the league-full striped class, Dec 2026)');
+check(appJs.indexOf('regsWaiting = visibleRegs;') > fetchIdx,
+  'renderAdminBody keeps the VISIBLE registrations for the badge — over-cap waiters moved to Members never count here');
+check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations)"),
+  'Registrations section passes the badge from the fetched registrations, title and description unchanged (stripe class now comes from adminStripeClasses, Dec 2026)');
 
 // --- Static pins: updateRegsBadge touches only the badge ---
 check(!updaterSrc[0].includes('renderAdminBody'), 'updateRegsBadge never re-renders the Admin body');
@@ -175,7 +175,9 @@ assert.ok(tickSrc, '30-second Admin refresh tick must exist in public/app.js');
 const tick = tickSrc;
 check(tick.includes("api(`/api/admin/leagues/${league.id}/registrations`)"),
   'tick re-fetches the registrations for the current league');
-check(tick.includes('updateRegsBadge(freshRegs)'), 'tick updates just the badge with the fresh registrations');
+check(tick.includes('updateAdminAlertStates({'), 'tick updates the alert states (badges + stripes) with the fresh data');
+check(tick.includes("api('/api/admin/registrations/waiting')"), 'tick re-fetches the cross-league waiting list for the Members badge');
+check(appJs.includes('updateRegsBadge(visibleRegs)'), 'the alert update passes the FILTERED registrations to the badge — moved waiters never re-light it');
 check(tick.includes("api('/api/admin/activity')"), 'tick still refreshes the activity list');
 check(!tick.includes('if (!wrap) return;'), 'tick no longer bails out before the badge refresh when the activity section is closed');
 check(tick.includes('if (league) {'), 'badge refresh is guarded on a league being selected');

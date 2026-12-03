@@ -860,6 +860,29 @@ router.get('/admin/leagues/:id/registrations', auth.requireAdmin, (req, res) =>
   }, req, res)
 );
 
+// Admin: sign-ups waiting anywhere — pending/confirmed registrations
+// with the league's full state attached (roster count vs max_players).
+// The Members section uses it to surface over-cap waiters (full league)
+// with a "Waiting for {league}" tag; a waiter already on that league's
+// roster is not waiting — their sign-up was answered by an Admin add,
+// which does not flip the registration status. Rows are never deleted
+// here: the move to Members is a display filter, recomputed live, so a
+// waiter moves back to Registrations the moment a spot opens.
+router.get('/admin/registrations/waiting', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const { rows } = await pool.query(
+      `SELECT r.*, l.name AS league_name, l.max_players,
+              (SELECT COUNT(*)::int FROM player_leagues pl WHERE pl.league_id = r.league_id) AS roster_count
+         FROM registrations r JOIN leagues l ON l.id = r.league_id
+        WHERE r.status IN ('pending','confirmed') AND l.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM player_leagues pl
+                           WHERE pl.league_id = r.league_id AND pl.person_id = r.person_id)
+        ORDER BY r.created_at ASC`
+    );
+    res.json({ waiting: rows.map((r) => ({ ...r, league_full: r.roster_count >= r.max_players })) });
+  }, req, res)
+);
+
 // Confirm / add a registration. "added" also puts the person on the roster,
 // carrying the fee waiver with them. The roster insert and the
 // threshold auto-close run in one transaction: if the insert fills the

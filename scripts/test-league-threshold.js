@@ -393,18 +393,29 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
     'the Add to league button is wired once (defined + onclick)');
 
   // --- client: Registrations stripes + full note (Admin only) -------------------------
+  // Stripe rules moved on (Dec 2026 refinement): the frames now follow
+  // adminStripeClasses() — Registration red-white when closed,
+  // Registrations red-white when open and someone waits there (yellow-
+  // white when closed), Members red-white when over-cap people wait
+  // there. The full note text is unchanged.
   check(appJs.includes("section('registrations', 'Registrations'"), 'Registrations section still renders');
-  check(appJs.includes("leagueFull ? 'league-full' : ''"), 'full league passes the striped class to the section');
+  check(appJs.includes('stripes.registrations'), 'Registrations section gets its stripe class from adminStripeClasses');
+  check(appJs.includes('stripes.registration'), 'Registration section gets its stripe class from adminStripeClasses');
+  check(appJs.includes('stripes.members'), 'Members section gets its stripe class from adminStripeClasses');
   check(appJs.includes('League is full (${roster.length}/${league.max_players})'),
     'Registrations banner names the full count');
   check(appJs.includes('registration closed automatically.'), 'Registrations banner says registration closed');
   check(appJs.includes('new sign-ups are turned away while the league is full'),
     'reopened-while-full banner says sign-ups are still turned away');
   const stylesCss = fs.readFileSync(require.resolve('../public/styles.css'), 'utf8');
-  check(stylesCss.includes('.admin-section.sec-registrations.league-full'),
-    'striped-frame rule targets the full Registrations section');
+  check(stylesCss.includes('.admin-section.stripe-red'),
+    'striped-frame rule exists for the red-white frame');
+  check(stylesCss.includes('.admin-section.stripe-yellow'),
+    'striped-frame rule exists for the yellow-white frame');
   check(stylesCss.includes('repeating-linear-gradient(45deg, #d92b2b 0 12px, #ffffff 12px 24px)'),
-    'stripes are red-and-white');
+    'red stripes are red-and-white');
+  check(stylesCss.includes('repeating-linear-gradient(45deg, #f0b429 0 12px, #ffffff 12px 24px)'),
+    'yellow stripes are yellow-and-white');
   check(stylesCss.includes('.league-full-note'), 'full-note style exists');
 
   // --- server: the threshold lives in the shared helpers ------------------------------
