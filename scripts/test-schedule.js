@@ -82,12 +82,42 @@ check(JSON.stringify(partitionCourts(four).courts) === JSON.stringify([four]),
   '4 players -> 1 court of 4');
 check(partitionCourts(Array.from({ length: 10 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,5',
   '10 players -> 2 courts of 5');
-check(partitionCourts(Array.from({ length: 23 }, (_, i) => i)).courts.map((c) => c.length).join() === '6,6,6,5',
-  '23 players -> 6,6,6,5');
+// Court 1 rule (Alan, 2026-11-29; live 2026-12-03): Court 1 is always the
+// top 5, extras on the LAST courts; the even split is only the fallback
+// where 5 can't split (4, 6, 7, 8, 12, 36 — and 18, 24, 30).
+check(partitionCourts(Array.from({ length: 23 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,6,6,6',
+  '23 players -> 5,6,6,6 (Court 1 = top 5)');
+check(partitionCourts(Array.from({ length: 27 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,5,5,6,6',
+  '27 players -> 5,5,5,6,6');
+check(partitionCourts(Array.from({ length: 11 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,6',
+  '11 players -> 5,6');
+check(partitionCourts(Array.from({ length: 16 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,5,6',
+  '16 players -> 5,5,6');
+check(partitionCourts(Array.from({ length: 25 }, (_, i) => i)).courts.map((c) => c.length).join() === '5,5,5,5,5',
+  '25 players -> 5 courts of 5');
+check(partitionCourts(Array.from({ length: 4 }, (_, i) => i)).courts.map((c) => c.length).join() === '4',
+  '4 players -> 1 court of 4 (Court-1=5 exception)');
+check(partitionCourts(Array.from({ length: 6 }, (_, i) => i)).courts.map((c) => c.length).join() === '6',
+  '6 players -> 1 court of 6 (Court-1=5 exception)');
+check(partitionCourts(Array.from({ length: 8 }, (_, i) => i)).courts.map((c) => c.length).join() === '4,4',
+  '8 players -> 4,4 (Court-1=5 exception)');
+check(partitionCourts(Array.from({ length: 12 }, (_, i) => i)).courts.map((c) => c.length).join() === '6,6',
+  '12 players -> 6,6 (Court-1=5 exception)');
+check(partitionCourts(Array.from({ length: 36 }, (_, i) => i)).courts.map((c) => c.length).join() === '6,6,6,6,6,6',
+  '36 players -> 6 courts of 6 (Court-1=5 exception)');
+const seven = partitionCourts(Array.from({ length: 7 }, (_, i) => i));
+check(seven.courts.map((c) => c.length).join() === '4,3' && seven.warnings.length === 1,
+  '7 players -> 4,3 + warning (Court-1=5 exception)');
 const g23 = generateSchedule(Array.from({ length: 23 }, (_, i) => i));
 check(g23.matches.filter((m) => m.kind === 'match').length === 32,
   '23-player schedule: 32 games (3x9 + 5)');
 check(g23.warnings.length === 0, '23-player schedule: no warnings');
+const g27 = generateSchedule(Array.from({ length: 27 }, (_, i) => i));
+check(g27.matches.filter((m) => m.kind === 'match').length === 33,
+  '27-player schedule: 33 games (3x5 + 2x9)');
+check(g27.warnings.length === 0, '27-player schedule: no warnings');
+const poss27 = possiblePerPlayer(Array.from({ length: 27 }, (_, i) => i), g27.matches);
+check(Object.values(poss27).every((p) => p === 60), '27-player schedule: 60 possible per player');
 const small = partitionCourts(['A', 'B', 'C']);
 check(small.courts.length === 0 && small.warnings.length > 0, '3 players -> no court + warning');
 

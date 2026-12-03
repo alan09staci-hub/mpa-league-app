@@ -5,6 +5,12 @@
 //   6 on a court = 9 games to 10 each, 2 byes per game
 // Every player reaches 60 possible points per session. Courts are assigned
 // by standings order (top players Court 1), same court all session.
+// Court 1 rule (Alan, 2026-11-29; live 2026-12-03): Court 1 is always
+// exactly the top 5, unless the count can't split that way — the rest
+// must form courts of 4-6, so n = 4, 6, 7, 8, 12, 36 (and by the same
+// arithmetic 18, 24, 30) fall back to the even split. After Court 1, the
+// remaining courts split evenly with the extra players on the LAST courts,
+// not the first (so 27 -> 5,5,5,6,6, not 6,6,5,5,5).
 // Pairings: the 4- and 5-player builds rotate so every player partners
 // every other player exactly once. The 4-player build then repeats Game 1
 // as Game 4 (only 3 distinct splits exist for 4 players). The 6-player
@@ -16,13 +22,36 @@ function partitionCourts(playersInOrder) {
   const n = playersInOrder.length;
   if (n < 4) return { courts: [], warnings: [`Only ${n} player(s) opted in — at least 4 are needed for a court.`] };
   const courtCount = Math.ceil(n / 6);
-  const base = Math.floor(n / courtCount);
-  const rem = n % courtCount;
+  // Court 1 rule: Court 1 is exactly the top 5, and the rest split evenly
+  // with extras on the LAST courts. It applies only when the rest can form
+  // courts of 4-6; otherwise fall back to the even split (extras on the
+  // first courts), which is what n = 4, 6, 7, 8, 12, 36 (and 18, 24, 30)
+  // need. A single court (n = 4, 5, 6) is the fallback too.
+  let sizes = [];
+  if (courtCount > 1) {
+    const rest = n - 5;
+    const restCourts = courtCount - 1;
+    if (rest >= 4 * restCourts && rest <= 6 * restCourts) {
+      sizes.push(5);
+      const base = Math.floor(rest / restCourts);
+      const rem = rest % restCourts;
+      for (let c = 0; c < restCourts; c++) {
+        sizes.push(base + (c >= restCourts - rem ? 1 : 0));
+      }
+    }
+  }
+  if (!sizes.length) {
+    const base = Math.floor(n / courtCount);
+    const rem = n % courtCount;
+    for (let c = 0; c < courtCount; c++) {
+      sizes.push(base + (c < rem ? 1 : 0));
+    }
+  }
   const courts = [];
   const warnings = [];
   let i = 0;
   for (let c = 0; c < courtCount; c++) {
-    const size = base + (c < rem ? 1 : 0);
+    const size = sizes[c];
     const members = playersInOrder.slice(i, i + size);
     i += size;
     if (size < 4) {
