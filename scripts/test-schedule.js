@@ -60,6 +60,33 @@ check(byes5.length === 5, '5 players -> 5 bye rows (1 per game)');
 check(new Set(byes5.map((m) => m.bye)).size === 5, '5-player: every player BYEs exactly once');
 const poss5 = possiblePerPlayer(five, m5);
 check(Object.values(poss5).every((p) => p === 60), '5-player court: 60 possible per player');
+// 5-player pairings (fixed 2026-12-03 — Alan found every player played the
+// same partner twice): the old rest[0]+rest[2] vs rest[1]+rest[3] only ever
+// paired cyclically-adjacent players, so each partnership appeared twice
+// and half never happened. rest[0]+rest[3] vs rest[1]+rest[2] covers all
+// 10 distinct partnerships exactly once — every player partners all 4
+// others once.
+const pairs5 = {};
+for (const m of g5) {
+  for (const t of [m.team1, m.team2]) {
+    const k = [...t].sort().join('+');
+    pairs5[k] = (pairs5[k] || 0) + 1;
+  }
+}
+check(Object.keys(pairs5).length === 10 && Object.values(pairs5).every((n) => n === 1),
+  '5-player: all 10 partnerships exactly once, no repeats');
+const partners5 = {};
+for (const p of five) partners5[p] = new Set();
+for (const k of Object.keys(pairs5)) {
+  const [a, b] = k.split('+');
+  partners5[a].add(b);
+  partners5[b].add(a);
+}
+check(Object.values(partners5).every((s) => s.size === 4),
+  '5-player: every player partners all 4 others once');
+check(JSON.stringify(g5.map((m) => teamKey(m))) === JSON.stringify([
+  'B+E vs C+D', 'A+C vs D+E', 'A+E vs B+D', 'A+B vs C+E', 'A+D vs B+C',
+]), '5-player: exact corrected pairings (G1 B+E/C+D, G2 C+A/D+E, G3 D+B/E+A, G4 E+C/A+B, G5 A+D/B+C)');
 
 // --- 6-player court ---
 const six = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -118,6 +145,21 @@ check(g27.matches.filter((m) => m.kind === 'match').length === 33,
 check(g27.warnings.length === 0, '27-player schedule: no warnings');
 const poss27 = possiblePerPlayer(Array.from({ length: 27 }, (_, i) => i), g27.matches);
 check(Object.values(poss27).every((p) => p === 60), '27-player schedule: 60 possible per player');
+// Every 5-player court in the 27-player schedule covers all 10
+// partnerships exactly once (the 2026-12-03 fix); the 6-player courts
+// keep the greedy build.
+for (const court of [1, 2, 3]) {
+  const cm = g27.matches.filter((m) => m.court === court && m.kind === 'match');
+  const cp = {};
+  for (const m of cm) {
+    for (const t of [m.team1, m.team2]) {
+      const k = [...t].sort((a, b) => a - b).join('+');
+      cp[k] = (cp[k] || 0) + 1;
+    }
+  }
+  check(Object.keys(cp).length === 10 && Object.values(cp).every((n) => n === 1),
+    `27-player schedule: Court ${court} (5 players) covers all 10 partnerships exactly once`);
+}
 const small = partitionCourts(['A', 'B', 'C']);
 check(small.courts.length === 0 && small.warnings.length > 0, '3 players -> no court + warning');
 

@@ -86,7 +86,7 @@ function courtMatches(players, court) {
       const bye = players[r];
       const rest = [1, 2, 3, 4].map((k) => players[(r + k) % 5]);
       out.push({ court, round: r + 1, kind: 'bye', bye, target: 15 });
-      out.push({ court, round: r + 1, kind: 'match', team1: [rest[0], rest[2]], team2: [rest[1], rest[3]], target: 15 });
+      out.push({ court, round: r + 1, kind: 'match', team1: [rest[0], rest[3]], team2: [rest[1], rest[2]], target: 15 });
     }
   } else if (n === 6) {
     greedySix(players, court, out);
