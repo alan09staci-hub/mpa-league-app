@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>How to Add a Member and Get Them Playing</title>
+<style>
+  :root{
+    --bg:#f7f5ef;
+    --surface:#ffffff;
+    --surface-2:#eef3ea;
+    --ink:#17211a;
+    --muted:#5b6b5f;
+    --line:#dde3d8;
+    --green:#1d5c33;
+    --green-dark:#143f23;
+    --green-soft:#e6f0e4;
+    --gold:#b98a12;
+    --gold-soft:#fdf3d7;
+    --red:#b42318;
+    --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#121713;
+      --surface:#1c241e;
+      --surface-2:#232e26;
+      --ink:#eef2ec;
+      --muted:#a8b5aa;
+      --line:#2f3d33;
+      --green:#4caf6d;
+      --green-dark:#8fd0a0;
+      --green-soft:#1e3324;
+      --gold:#e0b73a;
+      --gold-soft:#332c14;
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family: ui-sans-system, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:var(--green);font-weight:600}
+  .wrap{max-width:760px;margin:0 auto;padding:28px 20px 56px}
+  /* Header */
+  .kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:var(--gold);margin:0 0 10px}
+  h1{font-size:36px;line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;font-weight:900}
+  @media(min-width:640px){h1{font-size:44px}}
+  .lede{font-size:17px;color:var(--muted);margin:0 0 22px;max-width:620px}
+  .lede strong{color:var(--ink)}
+  /* At a glance */
+  .glance{display:grid;grid-template-columns:1fr;gap:10px;margin:24px 0 28px}
+  @media(min-width:640px){.glance{grid-template-columns:1fr 1fr 1fr}}
+  .glance-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .glance-card .num{width:32px;height:32px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font-weight:800;font-size:15px;margin-bottom:10px}
+  @media (prefers-color-scheme: dark){.glance-card .num{color:#0f1a12}}
+  .glance-card h3{margin:0 0 4px;font-size:15px}
+  .glance-card p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45}
+  /* Before you start */
+  .prep{background:var(--gold-soft);border:1px solid color-mix(in srgb, var(--gold) 28%, transparent);border-radius:var(--radius);padding:18px 18px 14px;margin:0 0 32px}
+  .prep h2{margin:0 0 8px;font-size:15px;letter-spacing:.02em}
+  .prep ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+  .prep li{display:flex;gap:10px;font-size:14.5px}
+  .prep li::before{content:"✓";font-weight:900;color:var(--green);flex-shrink:0}
+  .prep li span{color:var(--muted)}
+  /* Steps */
+  .step{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:22px 20px;margin:0 0 16px;overflow:hidden}
+  .step-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:14px}
+  .step-num{width:44px;height:44px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font-weight:900;font-size:20px;flex-shrink:0}
+  @media (prefers-color-scheme: dark){.step-num{color:#0f1a12}}
+  .step-head h2{margin:2px 0 4px;font-size:21px;line-height:1.15;letter-spacing:-.01em}
+  .step-head p{margin:0;color:var(--muted);font-size:14.5px}
+  .path{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--surface-2);border-radius:10px;padding:10px 12px;margin:0 0 16px;font-size:13.5px;font-weight:700}
+  .path span{white-space:nowrap}
+  .path i{font-style:normal;color:var(--muted);font-weight:400}
+  .path .btn-pill{background:var(--green);color:#fff;padding:3px 9px;border-radius:999px;font-size:12.5px}
+  @media (prefers-color-scheme: dark){.path .btn-pill{color:#0f1a12}}
+  .fields{display:grid;gap:0;margin:0 0 6px}
+  .field{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+  .field:first-child{border-top:none;padding-top:2px}
+  .field-label{width:118px;flex-shrink:0;font-weight:700;font-size:14px}
+  @media(max-width:520px){.field{flex-direction:column;gap:2px}.field-label{width:auto}}
+  .field-body{font-size:14.5px;color:var(--muted)}
+  .field-body strong{color:var(--ink)}
+  .field-body .req{color:var(--red);font-weight:700;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+  .field-body .opt{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .happens{margin-top:14px;background:var(--green-soft);border-radius:10px;padding:12px 14px;font-size:14px;display:flex;gap:10px}
+  .happens::before{content:"→";font-weight:900;color:var(--green);flex-shrink:0}
+  .note{margin-top:12px;font-size:14px;color:var(--muted);border-left:3px solid var(--gold);padding:2px 0 2px 12px}
+  .note strong{color:var(--ink)}
+  /* Timing */
+  .timing{display:grid;grid-template-columns:1fr;gap:12px;margin:28px 0}
+  @media(min-width:640px){.timing{grid-template-columns:1fr 1fr}}
+  .timing-card{border-radius:var(--radius);padding:18px;border:1px solid var(--line);background:var(--surface)}
+  .timing-card.good{border-color:color-mix(in srgb, var(--green) 35%, var(--line))}
+  .timing-card h3{margin:0 0 6px;font-size:15px;display:flex;align-items:center;gap:8px}
+  .timing-card p{margin:0;font-size:14.5px;color:var(--muted)}
+  .timing-card p strong{color:var(--ink)}
+  .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+  .dot.g{background:var(--green)} .dot.a{background:var(--gold)}
+  /* Section titles */
+  .section-title{font-size:13px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:var(--muted);margin:36px 0 14px}
+  /* FAQ / good to know */
+  .faq{display:grid;gap:10px}
+  .faq-item{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+  .faq-item h3{margin:0 0 5px;font-size:15.5px}
+  .faq-item p{margin:0;font-size:14.5px;color:var(--muted)}
+  /* Quick checklist */
+  .checklist{background:var(--green-dark);color:#fff;border-radius:18px;padding:22px 20px;margin-top:36px}
+  @media (prefers-color-scheme: dark){.checklist{background:#1e3324;border:1px solid var(--line);color:var(--ink)}}
+  .checklist h2{margin:0 0 4px;font-size:19px;color:#fff}
+  @media (prefers-color-scheme: dark){.checklist h2{color:var(--ink)}}
+  .checklist .sub{margin:0 0 16px;font-size:14px;opacity:.85}
+  .checklist ol{margin:0;padding:0;list-style:none;counter-reset:cl;display:grid;gap:10px}
+  .checklist li{counter-increment:cl;display:flex;gap:12px;font-size:15px;align-items:flex-start}
+  .checklist li::before{content:counter(cl);width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.18);display:grid;place-items:center;font-weight:800;font-size:13px;flex-shrink:0;margin-top:1px}
+  @media (prefers-color-scheme: dark){.checklist li::before{background:var(--green-soft)}}
+  .checklist li span{opacity:.92}
+  .footer{margin-top:28px;text-align:center;font-size:13px;color:var(--muted)}
+  .footer strong{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p class="kicker">MPA League &nbsp;·&nbsp; Admin Guide</p>
+  <h1>How to add a member<br>and get them playing</h1>
+  <p class="lede">Someone new shows up and wants to play — you don’t have to wait for them to sign themselves up. <strong>As Admin, you can do the whole thing for them:</strong> add them as a member, put them in a league, and opt them in for game night.</p>
+
+  <div class="glance" aria-label="Process at a glance">
+    <div class="glance-card"><div class="num">1</div><h3>Add member</h3><p>Create their member record in Admin.</p></div>
+    <div class="glance-card"><div class="num">2</div><h3>Add to league</h3><p>Put them on the league roster.</p></div>
+    <div class="glance-card"><div class="num">3</div><h3>Opt them in</h3><p>Mark them playing for tonight — courts re-split.</p></div>
+  </div>
+
+  <div class="prep">
+    <h2>Before you start — have this ready</h2>
+    <ul>
+      <li><div><strong>Their name and rating</strong> <span>— the two things you need to get started. For the rating, use either a DUPR ID + doubles rating, or a self-rating from 2.5 to 5.0 if they don’t have a DUPR yet. Only phone and email are optional.</span></div></li>
+      <li><div><strong>Phone number, if you have it</strong> <span>— optional, but add it so they show up in your text list later. Email is optional too.</span></div></li>
+      <li><div><strong>Which league</strong> <span>— you’ll pick it in Step 2.</span></div></li>
+    </ul>
+  </div>
+
+  <!-- STEP 1 -->
+  <article class="step">
+    <div class="step-head">
+      <div class="step-num">1</div>
+      <div>
+        <h2>Add them as a member</h2>
+        <p>If they’re already a member, skip to Step 2. If not, sign in to Admin first if you haven’t already.</p>
+      </div>
+    </div>
+    <div class="path"><span>Admin page</span><i>→</i><span>Members tab</span><i>→</i><span class="btn-pill">Add member</span></div>
+
+    <div class="fields">
+      <div class="field"><div class="field-label">Name</div><div class="field-body"><strong>Enter their full name.</strong> <span class="req">Required</span></div></div>
+      <div class="field"><div class="field-label">Rating</div><div class="field-body">Use <strong>one</strong> of these: their <strong>DUPR ID and doubles rating</strong>, <em>or</em> pick a <strong>self-rating (2.5 – 5.0)</strong> if they don’t have a DUPR yet.</div></div>
+      <div class="field"><div class="field-label">Phone</div><div class="field-body">Add it if you’ve got it. <span class="opt">Optional</span></div></div>
+      <div class="field"><div class="field-label">Email</div><div class="field-body">Add it if you’ve got it. <span class="opt">Optional</span></div></div>
+    </div>
+
+    <p style="margin:12px 0 0;font-size:14.5px">Then tap <strong>Save</strong>.</p>
+    <div class="happens"><div>They appear in the <strong>Members list</strong> right away. A walk-in who only gives you a name and a rating works fine — you can fill in phone and email later.</div></div>
+  </article>
+
+  <!-- STEP 2 -->
+  <article class="step">
+    <div class="step-head">
+      <div class="step-num">2</div>
+      <div>
+        <h2>Add them to the league</h2>
+        <p>Being a member isn’t the same as being on a roster. This step puts them in the league.</p>
+      </div>
+    </div>
+    <div class="path"><span>Members tab</span><i>→</i><span>Find their name</span><i>→</i><span class="btn-pill">Edit</span><i>→</i><span>Add to league</span></div>
+
+    <div class="fields">
+      <div class="field"><div class="field-label">Find them</div><div class="field-body">Stay on the <strong>Members tab</strong> and find the person you just added.</div></div>
+      <div class="field"><div class="field-label">Open Edit</div><div class="field-body">Tap <strong>Edit</strong> on their row.</div></div>
+      <div class="field"><div class="field-label">Add to league</div><div class="field-body">Scroll to the <strong>Add to league</strong> row, pick the league from the dropdown — for example, <strong>Test League Night’s</strong> — and tap <strong>Add</strong>.</div></div>
+    </div>
+
+    <div class="note"><strong>If the league is full:</strong> you’ll get a warning. Confirm it — that’s the Admin override, and it’s the intended way in when there’s no open spot. The roster can go over the cap this way.</div>
+    <div class="happens"><div>They’re now <strong>on the roster</strong> and will show in that game night’s <strong>Not Playing</strong> list until you opt them in.</div></div>
+  </article>
+
+  <!-- STEP 3 -->
+  <article class="step">
+    <div class="step-head">
+      <div class="step-num">3</div>
+      <div>
+        <h2>Opt them in for game night</h2>
+        <p>This is the step that actually gets them on a court.</p>
+      </div>
+    </div>
+    <div class="path"><span>Admin</span><i>→</i><span>Game day tools</span><i>→</i><span>Open the night — Organizer view</span><i>→</i><span>RSVPs tab</span><i>→</i><span class="btn-pill">Opt in</span></div>
+
+    <div class="fields">
+      <div class="field"><div class="field-label">Open the night</div><div class="field-body">Go to <strong>Admin → Game day tools</strong> and open the game night in <strong>Organizer view</strong>.</div></div>
+      <div class="field"><div class="field-label">Find them</div><div class="field-body">On the <strong>RSVPs tab</strong>, find their name in <strong>Not Playing</strong>.</div></div>
+      <div class="field"><div class="field-label">Opt in</div><div class="field-body">Tap the green <strong>Opt in</strong> button next to their name.</div></div>
+    </div>
+
+    <div class="happens"><div>The <strong>courts re-split on the spot</strong> to include them, and everyone’s app picks up the new courts within about <strong>30 seconds</strong>. They’re playing.</div></div>
+  </article>
+
+  <h2 class="section-title">Timing — when you do it matters a little</h2>
+  <div class="timing">
+    <div class="timing-card good">
+      <h3><span class="dot g"></span> Before the deadline</h3>
+      <p>For a <strong>6:30 PM</strong> game, opt them in <strong>before 3:30 PM</strong> and they’re just part of the normal court build — nothing special to do.</p>
+    </div>
+    <div class="timing-card">
+      <h3><span class="dot a"></span> After the deadline</h3>
+      <p>Same exact steps — it just counts as a <strong>walk-in</strong>. Opt them in from Organizer view and the courts re-split the same way.</p>
+    </div>
+  </div>
+
+  <h2 class="section-title">Good to know</h2>
+  <div class="faq">
+    <div class="faq-item">
+      <h3>Can’t the player just add themselves?</h3>
+      <p>Yes — they can use Become a Member themselves. This Admin path is for when you want to do it for them: a walk-in at the YMCA, someone without their phone, or anyone you’d rather just handle on the spot.</p>
+    </div>
+    <div class="faq-item">
+      <h3>What else can Admin do on someone’s behalf?</h3>
+      <p>Everything a player can do, plus the Admin extras: join a league, opt in or out, enter scores on any court, edit a profile, and join Round Robin or bracket nights for them. Adding a member was the last missing piece — it’s covered above.</p>
+    </div>
+    <div class="faq-item">
+      <h3>They’re in the Members list but not showing up for tonight — why?</h3>
+      <p>Almost always a skipped step. Member (Step 1) ≠ on the roster (Step 2) ≠ playing tonight (Step 3). Check they’ve been added to the league <em>and</em> opted in — they’ll sit in Not Playing until both are done.</p>
+    </div>
+    <div class="faq-item">
+      <h3>Someone opted out — does the count change?</h3>
+      <p>Yes. Opt-ins and opt-outs balance out. If one player opts out and you add a new player in, you can be right back at the same number playing — the courts and the sheet should match the final Opted In count, not the earlier one.</p>
+    </div>
+  </div>
+
+  <div class="checklist">
+    <h2>Quick checklist — tape this to the clipboard</h2>
+    <p class="sub">For any new player, in order:</p>
+    <ol>
+      <li><span><strong>Admin → Members → Add member</strong> — name + DUPR or self-rating, phone if you have it. Save.</span></li>
+      <li><span><strong>Members → Edit → Add to league</strong> — pick the league, tap Add. Confirm if it says the league is full.</span></li>
+      <li><span><strong>Game day tools → Organizer view → RSVPs → Opt in</strong> — find them in Not Playing and tap Opt in.</span></li>
+      <li><span><strong>Check the count</strong> — confirm they’re in Playing and the court sheet matches the final number.</span></li>
+    </ol>
+  </div>
+
+  <p class="footer">Moultrie Pickleball Association &nbsp;·&nbsp; YMCA, 601 26th Ave SE, Moultrie, GA 31768<br><strong>Admin can do anything a player can do — and more.</strong></p>
+
+</div>
+</body>
+</html>

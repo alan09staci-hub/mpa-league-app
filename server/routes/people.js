@@ -114,7 +114,7 @@ function cleanPhoneType(v) {
 }
 
 // Returns an error message when a supplied phone type is neither iPhone,
-// Android, nor blank — else null. Used by the four write endpoints.
+// Android, nor blank — else null. Used by the five write endpoints.
 function phoneTypeError(v) {
   if (v == null) return null;
   const s = String(v).trim();
