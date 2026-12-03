@@ -203,87 +203,108 @@ router.get('/members/by-dupr/:duprId', (req, res) =>
   }, req, res)
 );
 
+// Parse the member fields shared by Become a Member (public) and the
+// Admin add-member form: same shapes, same cleaning. Which of them are
+// required is decided per endpoint, below.
+function parseMemberFields(body) {
+  const selfRated = body.selfRated === true;
+  const selfRating = cleanRating(body.selfRating);
+  return {
+    name: cleanStr(body.name),
+    email: cleanStr(body.email),
+    phone: cleanStr(body.phone),
+    phoneType: cleanPhoneType(body.phoneType),
+    duprId: cleanDuprId(body.duprId),
+    duprRating: cleanRating(body.duprRating),
+    duprProfileUrl: cleanStr(body.duprProfileUrl, 500),
+    photoUrl: cleanStr(body.photoUrl, 500),
+    resides: cleanStr(body.resides),
+    age: asInt(body.age),
+    country: cleanStr(body.country),
+    nickname: cleanStr(body.nickname, 100),
+    gender: cleanStr(body.gender, 20),
+    height: cleanStr(body.height, 20),
+    handed: cleanStr(body.handed, 20),
+    singlesRating: cleanRating(body.singlesRating),
+    skinnyRating: cleanRating(body.skinnyRating),
+    selfRated,
+    selfRating,
+    // Effective doubles rating: the self-rating, or the DUPR rating.
+    rating: selfRated ? selfRating : cleanRating(body.duprRating),
+  };
+}
+
+// Create the member + person rows: duplicate-name guard, link-or-create
+// the person, insert the member, seed the rating-history baseline.
+// Shared by public POST /members and Admin POST /admin/members — the
+// two endpoints differ only in which fields they require, never in how
+// the record is built.
+async function createMember(client, f) {
+  const dup = await client.query('SELECT id FROM members WHERE lower(name) = lower($1)', [f.name]);
+  if (dup.rows.length) throw err(409, 'That name is already a member.');
+  // Link to an existing person record (e.g. a roster player) or create one.
+  const person = await findOrCreatePerson(client, {
+    name: f.name,
+    duprId: f.selfRated ? null : f.duprId,
+    duprRating: f.rating,
+    duprProfileUrl: f.duprProfileUrl,
+  });
+  await client.query(
+    `UPDATE people SET photo_url = COALESCE(photo_url, $2), resides = COALESCE(resides, $3),
+       age = COALESCE(age, $4), country = COALESCE(country, $5),
+       phone_type = COALESCE(phone_type, $6), updated_at = now()
+     WHERE id = $1`,
+    [person.id, f.photoUrl, f.resides, f.age, f.country, f.phoneType]
+  );
+  const { rows } = await client.query(
+    `INSERT INTO members (person_id, name, email, phone, dupr_id, dupr_rating,
+                          dupr_profile_url, photo_url, resides, age, country,
+                          nickname, gender, height, handed, singles_rating, skinny_rating, self_rated)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+    [person.id, f.name, f.email, f.phone, f.selfRated ? null : f.duprId, f.rating, f.duprProfileUrl, f.photoUrl, f.resides, f.age, f.country,
+     f.nickname, f.gender, f.height, f.handed, f.singlesRating, f.skinnyRating, f.selfRated]
+  );
+  const m = rows[0];
+  // Rating-history baseline so the new member's timeline has a start.
+  await seedRatingBaseline(client, m.person_id, { dupr: m.dupr_rating, singles: m.singles_rating, skinny: m.skinny_rating });
+  return m;
+}
+
+// Public member shape (no email/phone): the response of both create endpoints.
+function publicMember(m) {
+  return {
+    id: m.id, person_id: m.person_id, name: m.name, dupr_id: m.dupr_id,
+    dupr_rating: m.dupr_rating == null ? null : Number(m.dupr_rating), dupr_profile_url: m.dupr_profile_url,
+    self_rated: Boolean(m.self_rated),
+    photo_url: m.photo_url, resides: m.resides, age: m.age, country: m.country,
+    nickname: m.nickname, gender: m.gender, height: m.height, handed: m.handed,
+    singles_rating: m.singles_rating == null ? null : Number(m.singles_rating),
+    skinny_rating: m.skinny_rating == null ? null : Number(m.skinny_rating),
+    joined_at: m.joined_at,
+  };
+}
+
 router.post('/members', (req, res) =>
   handle(async () => {
-    const name = cleanStr(req.body.name);
-    const email = cleanStr(req.body.email);
-    const phone = cleanStr(req.body.phone);
-    const phoneType = cleanPhoneType(req.body.phoneType);
-    const duprId = cleanDuprId(req.body.duprId);
-    const duprRating = cleanRating(req.body.duprRating);
-    const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
-    const photoUrl = cleanStr(req.body.photoUrl, 500);
-    const resides = cleanStr(req.body.resides);
-    const age = asInt(req.body.age);
-    const country = cleanStr(req.body.country);
-    const nickname = cleanStr(req.body.nickname, 100);
-    const gender = cleanStr(req.body.gender, 20);
-    const height = cleanStr(req.body.height, 20);
-    const handed = cleanStr(req.body.handed, 20);
-    const singlesRating = cleanRating(req.body.singlesRating);
-    const skinnyRating = cleanRating(req.body.skinnyRating);
-    // Self-rating fallback: no DUPR account yet, so the member rates
-    // themself from the 2.5–5.0 picker. DUPR stays the standard path.
-    const selfRated = req.body.selfRated === true;
-    const selfRating = cleanRating(req.body.selfRating);
-    if (!name) throw err(400, 'Name is required.');
-    if (!email || !email.includes('@')) throw err(400, 'A valid email is required.');
-    if (!phone) throw err(400, 'A phone number is required.');
-    const idErr = duprIdError(duprId);
+    const f = parseMemberFields(req.body);
+    if (!f.name) throw err(400, 'Name is required.');
+    if (!f.email || !f.email.includes('@')) throw err(400, 'A valid email is required.');
+    if (!f.phone) throw err(400, 'A phone number is required.');
+    const idErr = duprIdError(f.duprId);
     if (idErr) throw err(400, idErr);
     const ptErr = phoneTypeError(req.body.phoneType);
     if (ptErr) throw err(400, ptErr);
-    const rating = selfRated ? selfRating : duprRating;
-    if (selfRated) {
-      if (rating == null || rating < 2.5 || rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
+    if (f.selfRated) {
+      if (f.rating == null || f.rating < 2.5 || f.rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
     } else {
-      if (!duprId) throw err(400, 'A DUPR ID is required, or rate yourself if you do not have a DUPR account yet.');
-      if (rating == null) throw err(400, 'A DUPR doubles rating is required.');
+      if (!f.duprId) throw err(400, 'A DUPR ID is required, or rate yourself if you do not have a DUPR account yet.');
+      if (f.rating == null) throw err(400, 'A DUPR doubles rating is required.');
     }
-    if (duprProfileUrl && !/^https:\/\//i.test(duprProfileUrl)) {
+    if (f.duprProfileUrl && !/^https:\/\//i.test(f.duprProfileUrl)) {
       throw err(400, 'The DUPR profile link must start with https://');
     }
-
-    const dup = await pool.query('SELECT id FROM members WHERE lower(name) = lower($1)', [name]);
-    if (dup.rows.length) throw err(409, 'That name is already a member.');
-
-    // Link to an existing person record (e.g. a roster player) or create one.
-    const person = await findOrCreatePerson(pool, {
-      name,
-      duprId: selfRated ? null : duprId,
-      duprRating: rating,
-      duprProfileUrl,
-    });
-    await pool.query(
-      `UPDATE people SET photo_url = COALESCE(photo_url, $2), resides = COALESCE(resides, $3),
-         age = COALESCE(age, $4), country = COALESCE(country, $5),
-         phone_type = COALESCE(phone_type, $6), updated_at = now()
-       WHERE id = $1`,
-      [person.id, photoUrl, resides, age, country, phoneType]
-    );
-    const { rows } = await pool.query(
-      `INSERT INTO members (person_id, name, email, phone, dupr_id, dupr_rating,
-                            dupr_profile_url, photo_url, resides, age, country,
-                            nickname, gender, height, handed, singles_rating, skinny_rating, self_rated)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
-      [person.id, name, email, phone, selfRated ? null : duprId, rating, duprProfileUrl, photoUrl, resides, age, country,
-       nickname, gender, height, handed, singlesRating, skinnyRating, selfRated]
-    );
-    const m = rows[0];
-    // Rating-history baseline so the new member's timeline has a start.
-    await seedRatingBaseline(pool, m.person_id, { dupr: m.dupr_rating, singles: m.singles_rating, skinny: m.skinny_rating });
-    res.status(201).json({
-      member: {
-        id: m.id, person_id: m.person_id, name: m.name, dupr_id: m.dupr_id,
-        dupr_rating: Number(m.dupr_rating), dupr_profile_url: m.dupr_profile_url,
-        self_rated: Boolean(m.self_rated),
-        photo_url: m.photo_url, resides: m.resides, age: m.age, country: m.country,
-        nickname: m.nickname, gender: m.gender, height: m.height, handed: m.handed,
-        singles_rating: m.singles_rating == null ? null : Number(m.singles_rating),
-        skinny_rating: m.skinny_rating == null ? null : Number(m.skinny_rating),
-        joined_at: m.joined_at,
-      },
-    });
+    const m = await createMember(pool, f);
+    res.status(201).json({ member: publicMember(m) });
   }, req, res)
 );
 
@@ -674,6 +695,36 @@ router.get('/admin/members', auth.requireAdmin, (req, res) =>
          FROM members m LEFT JOIN people p ON p.id = m.person_id ORDER BY m.name ASC`
     );
     res.json({ members: rows });
+  }, req, res)
+);
+
+// Admin: add a member by hand — the walk-in path. Same record as
+// Become a Member (same duplicate-name guard, DUPR checks, rating
+// baseline), but the admin fills it in for the person instead of the
+// person signing themself up. Email and phone are optional here: a
+// walk-in at the YMCA may only give a name and a rating. The member
+// then works exactly like any other: their Edit form (including the
+// Add-to-league override) works as normal.
+router.post('/admin/members', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const f = parseMemberFields(req.body);
+    if (!f.name) throw err(400, 'Name is required.');
+    if (f.email && !f.email.includes('@')) throw err(400, 'A valid email is required.');
+    const idErr = duprIdError(f.duprId, false);
+    if (idErr) throw err(400, idErr);
+    const ptErr = phoneTypeError(req.body.phoneType);
+    if (ptErr) throw err(400, ptErr);
+    if (f.selfRated) {
+      if (f.rating == null || f.rating < 2.5 || f.rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
+    } else {
+      if (!f.duprId) throw err(400, 'A DUPR ID is required, or rate them if they do not have a DUPR account yet.');
+      if (f.rating == null) throw err(400, 'A DUPR doubles rating is required.');
+    }
+    if (f.duprProfileUrl && !/^https:\/\//i.test(f.duprProfileUrl)) {
+      throw err(400, 'The DUPR profile link must start with https://');
+    }
+    const m = await createMember(pool, f);
+    res.status(201).json({ member: publicMember(m) });
   }, req, res)
 );
 

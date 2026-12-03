@@ -426,7 +426,7 @@ const MEMBER_FIRST = 'You need to be an MPA member first — join MPA, then sign
     'roster guard checks the live roster (player_leagues)');
   check(peopleJs.includes("router.post('/admin/registrations/:id/status'"),
     'Admin registration-status endpoint still exists');
-  check(peopleJs.includes('findOrCreatePerson(pool, {'),
+  check(peopleJs.includes('findOrCreatePerson(client, {'),
     'Admin add-to-roster still creates/links the person (no member check there)');
 
   server.close();

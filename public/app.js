@@ -2694,6 +2694,10 @@ async function renderAdminBody(leagues, league, me) {
     membersHtml = `<p class="league-full-note"><strong>⚠ ${membersWaitingN} member${membersWaitingN === 1 ? '' : 's'} waiting past a full league — open their Edit form to add them to a league.</strong></p>` + membersHtml;
   }
 
+  // Admin add-member: Alan can add a member by hand (a walk-in) instead
+  // of the person signing themself up — same record as Become a Member.
+  membersHtml = `<div class="btnrow"><button class="btn" id="mem-add-btn">Add member</button></div><div id="mem-add-slot"></div>` + membersHtml;
+
   // ---- admin passcodes (each admin signs in with their own) ----
   const { admins: passcodeAdmins } = await api('/api/admin/passcodes');
   const passcodesHtml = `
@@ -3664,6 +3668,126 @@ async function renderAdminBody(leagues, league, me) {
   });
 
   // ---- members (edit / remove) ----
+  // ---- members: add a member by hand (walk-in) ----
+  // Same record as Become a Member — name + DUPR or self-rating, phone,
+  // email, and the optional profile fields — but the admin fills it in
+  // for the person. On success the Members list re-renders in place
+  // (scroll kept); on failure the error shows in the form, never silent.
+  const memAddBtn = document.getElementById('mem-add-btn');
+  if (memAddBtn) memAddBtn.onclick = () => {
+    const slot = document.getElementById('mem-add-slot');
+    if (!slot) return;
+    if (slot.innerHTML) { slot.innerHTML = ''; return; }
+    slot.innerHTML = `<div class="card">
+      <h3>Add a member</h3>
+      <p class="fineprint">Add someone yourself — a walk-in at the YMCA, for example — instead of them signing up. Same record as Become a Member; their Edit form (including Add to league) works as normal after this.</p>
+      <label>Full name</label><input type="text" id="na-name" autocomplete="name">
+      <div class="field-row">
+        <div><label>Email</label><input type="text" id="na-email" autocomplete="email"></div>
+        <div><label>Phone</label><input type="text" id="na-phone" autocomplete="tel"></div>
+      </div>
+      ${phoneTypePickerHtml('na-phonetype', null)}
+      <label class="radio"><input type="radio" name="na-mode" value="dupr" checked> They have a DUPR account</label><br>
+      <label class="radio"><input type="radio" name="na-mode" value="self"> No DUPR account yet — I'll rate them</label>
+      <div id="na-dupr-fields">
+        <div class="field-row">
+          <div><label>DUPR ID (required)</label><input type="text" id="na-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
+          <div><label>DUPR doubles rating (required)</label><input type="number" step="0.001" id="na-rating" placeholder="e.g. 3.643"></div>
+        </div>
+      </div>
+      <div id="na-self-fields" style="display:none">
+        <label>Their level</label>
+        <div class="level-pick" id="na-levels">${[2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((lv) => `<button type="button" data-level="${lv}">${lv.toFixed(1)}</button>`).join('')}</div>
+        <p class="fineprint">Pick the level they play at. A DUPR account can be added later and we'll swap it in.</p>
+      </div>
+      <label>DUPR profile link (optional)</label><input type="text" id="na-profile" placeholder="https://…">
+      <div class="field-row">
+        <div><label>Resides (optional)</label><input type="text" id="na-resides" placeholder="e.g. Norman Park, GA"></div>
+        <div><label>Age (optional)</label><input type="number" id="na-age"></div>
+      </div>
+      <div class="field-row">
+        <div><label>Country (optional)</label><input type="text" id="na-country" placeholder="e.g. USA"></div>
+        <div><label>Profile photo URL (optional)</label><input type="text" id="na-photo" placeholder="https://…"></div>
+      </div>
+      <div class="field-row">
+        <div><label>Nickname (optional)</label><input type="text" id="na-nick" placeholder="e.g. Al"></div>
+        <div><label>Gender (optional)</label><select id="na-gender"><option value="">—</option><option>Female</option><option>Male</option></select></div>
+      </div>
+      <div class="field-row">
+        <div><label>Height (optional)</label><input type="text" id="na-height" placeholder="e.g. 5'9&quot;"></div>
+        <div><label>Handed (optional)</label><select id="na-handed"><option value="">—</option><option>Right</option><option>Left</option></select></div>
+      </div>
+      <div class="field-row">
+        <div><label>Singles rating (optional)</label><input type="number" step="0.001" id="na-singles" placeholder="e.g. 3.500"></div>
+        <div><label>Skinny Singles rating (optional)</label><input type="number" step="0.001" id="na-skinny" placeholder="e.g. 3.200"></div>
+      </div>
+      <div class="btnrow"><button class="btn" id="na-submit">Add member</button><button class="btn secondary" id="na-cancel">Cancel</button></div>
+      <p class="fineprint" id="na-err"></p>
+    </div>`;
+    let naLevel = null;
+    document.querySelectorAll('input[name="na-mode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        const self = document.querySelector('input[name="na-mode"]:checked').value === 'self';
+        document.getElementById('na-dupr-fields').style.display = self ? 'none' : '';
+        document.getElementById('na-self-fields').style.display = self ? '' : 'none';
+        document.getElementById('na-err').textContent = '';
+      });
+    });
+    document.querySelectorAll('#na-levels button').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll('#na-levels button').forEach((x) => x.classList.remove('picked'));
+        b.classList.add('picked');
+        naLevel = +b.dataset.level;
+      });
+    });
+    const naPhone = document.getElementById('na-phone');
+    if (naPhone) naPhone.addEventListener('input', () => { naPhone.value = fmtPhone(naPhone.value); });
+    document.getElementById('na-cancel').onclick = () => { slot.innerHTML = ''; };
+    document.getElementById('na-submit').onclick = async () => {
+      const err = document.getElementById('na-err');
+      try {
+        const mode = document.querySelector('input[name="na-mode"]:checked')?.value || 'dupr';
+        const duprId = normDuprId(document.getElementById('na-dupr').value);
+        const duprRating = document.getElementById('na-rating').value ? +document.getElementById('na-rating').value : null;
+        if (mode === 'self') {
+          if (naLevel == null) { err.textContent = 'Pick their level.'; return; }
+        } else if (!duprId || duprRating == null) {
+          err.textContent = 'A DUPR ID and doubles rating are required — or rate them if they do not have a DUPR account yet.';
+          return;
+        } else {
+          const idErr = duprIdError(duprId, false);
+          if (idErr) { err.textContent = idErr; return; }
+        }
+        const { member } = await api('/api/admin/members', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('na-name').value.trim(),
+            email: document.getElementById('na-email').value.trim() || null,
+            phone: document.getElementById('na-phone').value.replace(/\D/g, '') || null,
+            phoneType: document.getElementById('na-phonetype').value || null,
+            duprId: mode === 'self' ? null : duprId,
+            duprRating: mode === 'self' ? null : duprRating,
+            selfRated: mode === 'self',
+            selfRating: mode === 'self' ? naLevel : null,
+            duprProfileUrl: document.getElementById('na-profile').value.trim() || null,
+            resides: document.getElementById('na-resides').value.trim() || null,
+            age: document.getElementById('na-age').value ? +document.getElementById('na-age').value : null,
+            country: document.getElementById('na-country').value.trim() || null,
+            photoUrl: document.getElementById('na-photo').value.trim() || null,
+            nickname: document.getElementById('na-nick').value.trim() || null,
+            gender: document.getElementById('na-gender').value || null,
+            height: document.getElementById('na-height').value.trim() || null,
+            handed: document.getElementById('na-handed').value || null,
+            singlesRating: document.getElementById('na-singles').value ? +document.getElementById('na-singles').value : null,
+            skinnyRating: document.getElementById('na-skinny').value ? +document.getElementById('na-skinny').value : null,
+          }),
+        });
+        toast(`Added ${member.name} as a member.`);
+        refreshAdminBody(leagues, league, me);
+      } catch (e) { err.textContent = e.message; }
+    };
+  };
+
   body.querySelectorAll('button[data-mem-edit]').forEach((b) => {
     b.onclick = async () => {
       const slot = document.getElementById(`mem-edit-${b.dataset.memEdit}`);

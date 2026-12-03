@@ -439,11 +439,12 @@ const regBody = (over) => ({
   const pickerAndroid = phoneTypePickerHtml('me-phonetype', 'android');
   check(pickerAndroid.includes('<option value="android" selected>'), 'picker pre-selects Android when given');
 
-  // --- client: the picker is on all four forms, and each form sends it ---------
+  // --- client: the picker is on all five forms, and each form sends it ---------
   check(appJs.includes("phoneTypePickerHtml('mf-phonetype'"), 'Become a Member form has the picker');
   check(appJs.includes("phoneTypePickerHtml('j-phonetype'"), 'join Step 2 has the picker');
   check(appJs.includes("phoneTypePickerHtml('pf-phonetype'"), 'My Profile has the picker');
   check(appJs.includes("phoneTypePickerHtml('me-phonetype'"), 'Admin member edit has the picker');
+  check(appJs.includes("phoneTypePickerHtml('na-phonetype'"), 'Admin add-member has the picker');
   check((appJs.match(/getElementById\('mf-phonetype'\)/g) || []).length === 1,
     'Become a Member submit reads the picker once');
   check((appJs.match(/getElementById\('j-phonetype'\)/g) || []).length === 1,
@@ -452,8 +453,10 @@ const regBody = (over) => ({
     'profile save reads the picker once');
   check((appJs.match(/getElementById\('me-phonetype'\)/g) || []).length === 1,
     'Admin member save reads the picker once');
-  check((appJs.match(/phoneType: document\.getElementById\('[a-z]+-phonetype'\)\.value \|\| null/g) || []).length === 4,
-    'all four submits send phoneType (null when Not sure)');
+  check((appJs.match(/getElementById\('na-phonetype'\)/g) || []).length === 1,
+    'Admin add-member submit reads the picker once');
+  check((appJs.match(/phoneType: document\.getElementById\('[a-z]+-phonetype'\)\.value \|\| null/g) || []).length === 5,
+    'all five submits send phoneType (null when Not sure)');
 
   // --- client: the tag is on the two Admin-only views, NOT the RSVP lists --
   // Alan clarified (2026-12-02): players must not see anyone's phone type,
@@ -654,11 +657,13 @@ const regBody = (over) => ({
   check(css.includes('button.phone-type.pt-quick.active.iphone') && css.includes('button.phone-type.pt-quick.active.android'),
     'styles carry the active quick-tag colors');
 
-  // --- server: the four write endpoints all validate + parse -------------------
-  check((peopleJs.match(/phoneTypeError\(req\.body\.phoneType\)/g) || []).length === 4,
-    'all four write endpoints validate phoneType');
-  check((peopleJs.match(/cleanPhoneType\(req\.body\.phoneType\)/g) || []).length === 4,
-    'all four write endpoints parse phoneType');
+  // --- server: the five write endpoints all validate + parse -------------------
+  check((peopleJs.match(/phoneTypeError\(req\.body\.phoneType\)/g) || []).length === 5,
+    'all five write endpoints validate phoneType');
+  check((peopleJs.match(/cleanPhoneType\(req\.body\.phoneType\)/g) || []).length === 3,
+    'three write endpoints parse phoneType directly');
+  check(peopleJs.includes('phoneType: cleanPhoneType(body.phoneType)'),
+    'the shared create-member parser parses phoneType for both create endpoints');
 
   server.close();
   console.log(`\nAll phone-type tests passed (${count} assertions).`);
