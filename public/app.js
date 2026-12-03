@@ -453,17 +453,24 @@ function visibleSessions(sessions) {
 // The banner shows on the league page under the Next Game Day line and as
 // a card on the front page, for the next visible (not auto-filled) session
 // the server sends as nextOptIn. States: 'open' (window open, viewer not
-// opted in), 'in' (viewer opted in), 'closed' (deadline passed, night not
-// yet played). null means no banner: no upcoming night, window not open
-// yet, or the night already started. The window is the same one the
-// server computes in optInWindow (server/lib/league.js): opens 1 hour
-// after the previous session starts (or at league creation for Night 1),
-// deadline 3 hours before game time.
+// opted in), 'in' (viewer opted in, deadline still ahead), 'in-closed'
+// (viewer opted in and the deadline has passed — the card keeps the
+// "You're in" line and adds the "Opt-in closed" line, so the deadline
+// state is visible to everyone, not only to players who are not in),
+// 'closed' (deadline passed, viewer not opted in, night not yet played).
+// null means no banner: no upcoming night, window not open yet, or the
+// night already started. The window is the same one the server computes
+// in optInWindow (server/lib/league.js): opens 1 hour after the previous
+// session starts (or at league creation for Night 1), deadline 3 hours
+// before game time.
 function optInBannerState({ now, nextOptIn, optedIn }) {
   if (!nextOptIn) return null;
   const t = now instanceof Date ? now : new Date(now);
   if (t >= new Date(nextOptIn.startsAt)) return null;
-  if (optedIn) return 'in';
+  if (optedIn) {
+    if (t > new Date(nextOptIn.deadlineAt)) return 'in-closed';
+    return 'in';
+  }
   if (t < new Date(nextOptIn.opensAt)) return null;
   if (t <= new Date(nextOptIn.deadlineAt)) return 'open';
   return 'closed';
@@ -479,6 +486,12 @@ function optInBannerHtml({ leagueId, nextOptIn, state, leagueName }) {
   if (state === 'in') {
     return `<div class="optin-banner in">${nameLine}
       <div class="optin-title">✓ You're in for Night ${nextOptIn.sessionNumber} — see you ${weekday} at ${timeShort}</div>
+      <div class="btnrow"><a class="btn optin-btn" href="${url}">View game day</a></div></div>`;
+  }
+  if (state === 'in-closed') {
+    return `<div class="optin-banner in">${nameLine}
+      <div class="optin-title">✓ You're in for Night ${nextOptIn.sessionNumber} — see you ${weekday} at ${timeShort}</div>
+      <div class="optin-sub">Opt-in closed — groups are set for Night ${nextOptIn.sessionNumber}</div>
       <div class="btnrow"><a class="btn optin-btn" href="${url}">View game day</a></div></div>`;
   }
   if (state === 'closed') {
@@ -952,7 +965,8 @@ async function renderLanding(id, mine) {
     // Opt-in reminder cards, one per rostered league whose next night
     // has opt-in open (or the viewer is already in). The closed state
     // stays on the league page only — the front page stays quiet once
-    // the deadline has passed.
+    // the deadline has passed for a viewer who is not in; an opted-in
+    // viewer still sees their card, now with an "Opt-in closed" line.
     const optInCards = mineFull.map((l) => {
       const st = optInBannerState({ now: new Date(), nextOptIn: l.nextOptIn, optedIn: Boolean(l.optedIn) });
       if (!st || st === 'closed') return '';

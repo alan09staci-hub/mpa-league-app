@@ -11,9 +11,15 @@
 //               + "Opt in by 3:30 PM Thursday" + "Opt in now" button.
 //   - 'in':     viewer already opted in — "You're in for Night 1 —
 //               see you Thursday at 6:30 PM" + "View game day".
-//   - 'closed': deadline passed, night not yet played — "Opt-in closed
+//   - 'in-closed': viewer opted in and the deadline has passed — the
+//               same "You're in" card plus an "Opt-in closed — groups
+//               are set for Night 1" line, so the deadline state is
+//               visible to everyone (Alan, 2026-12-03: his card never
+//               said opt-in closed because he was already in).
+//   - 'closed': deadline passed, viewer not opted in — "Opt-in closed
 //               — groups are set for Night 1" (league page only; the
-//               front page stays quiet once the deadline has passed).
+//               front page stays quiet once the deadline has passed
+//               for a viewer who is not in).
 // The window is the server's optInWindow: opens 1 hour after the previous
 // session starts (or at league creation for Night 1), deadline 3 hours
 // before game time. Auto-filled filler weeks never count.
@@ -66,8 +72,12 @@ check(optInBannerState({ now: at('2026-11-30T15:00:00.000Z'), nextOptIn: NIGHT1,
   'opted in -> in');
 check(optInBannerState({ now: at('2026-12-03T21:00:00.000Z'), nextOptIn: NIGHT1, optedIn: false }) === 'closed',
   'after the 3:30 PM deadline, before game time -> closed');
-check(optInBannerState({ now: at('2026-12-03T21:00:00.000Z'), nextOptIn: NIGHT1, optedIn: true }) === 'in',
-  'opted in stays in even after the deadline, while the night is upcoming');
+check(optInBannerState({ now: at('2026-12-03T21:00:00.000Z'), nextOptIn: NIGHT1, optedIn: true }) === 'in-closed',
+  'opted in + past the deadline -> in-closed, while the night is upcoming');
+check(optInBannerState({ now: at('2026-12-03T20:30:00.000Z'), nextOptIn: NIGHT1, optedIn: true }) === 'in',
+  'opted in exactly at the deadline is still in, no closed line yet');
+check(optInBannerState({ now: new Date(new Date('2026-12-03T20:30:00.000Z').getTime() + 1), nextOptIn: NIGHT1, optedIn: true }) === 'in-closed',
+  'one millisecond past the deadline, opted in -> in-closed');
 check(optInBannerState({ now: at('2026-12-03T20:30:00.000Z'), nextOptIn: NIGHT1, optedIn: false }) === 'open',
   'exactly at the deadline the window is still open');
 check(optInBannerState({ now: new Date(new Date('2026-12-03T20:30:00.000Z').getTime() + 1), nextOptIn: NIGHT1, optedIn: false }) === 'closed',
@@ -96,6 +106,15 @@ check(inHtml.includes("You're in for Night 1 — see you Thursday at 6:30 PM"),
   'in banner headline, got: ' + inHtml);
 check(inHtml.includes('>View game day<'), 'in banner button reads "View game day"');
 check(inHtml.includes('class="optin-banner in"'), 'in banner uses the calm-green class');
+check(!inHtml.includes('Opt-in closed'), 'in banner (before the deadline) carries no closed line');
+
+const inClosedHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'in-closed' });
+check(inClosedHtml.includes("You're in for Night 1 — see you Thursday at 6:30 PM"),
+  'in-closed banner keeps the You\'re in headline, got: ' + inClosedHtml);
+check(inClosedHtml.includes('Opt-in closed — groups are set for Night 1'),
+  'in-closed banner adds the Opt-in closed line');
+check(inClosedHtml.includes('>View game day<'), 'in-closed banner button reads "View game day"');
+check(inClosedHtml.includes('class="optin-banner in"'), 'in-closed banner keeps the calm-green class');
 
 const closedHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'closed' });
 check(closedHtml.includes('Opt-in closed — groups are set for Night 1'),
@@ -105,6 +124,10 @@ check(closedHtml.includes('class="optin-banner closed"'), 'closed banner uses th
 const frontHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'open', leagueName: "Test League Night's" });
 check(frontHtml.includes("Test League Night's"), 'front-page card names the league');
 check(frontHtml.includes('Opt-in is OPEN for Night 1'), 'front-page card carries the same reminder');
+
+const frontInClosedHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'in-closed', leagueName: "Test League Night's" });
+check(frontInClosedHtml.includes("Test League Night's"), 'front-page in-closed card names the league');
+check(frontInClosedHtml.includes('Opt-in closed — groups are set for Night 1'), 'front-page in-closed card carries the closed line');
 
 // ---------- 2. real server helper nextOptInInfo ------------------------------
 // (db/auth stubs are installed below, before any server module loads.)
