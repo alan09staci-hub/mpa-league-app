@@ -2315,9 +2315,9 @@ async function renderAmbassadors() {
   document.getElementById('ambCopyJoin').onclick = () => copyText(joinUrl, 'How-joining link');
 }
 
-function section(key, title, desc, innerHtml, badgeHtml = '') {
+function section(key, title, desc, innerHtml, badgeHtml = '', extraClass = '') {
   const open = !!adminSections[key];
-  return `<div class="admin-section sec-${key}">
+  return `<div class="admin-section sec-${key}${extraClass ? ` ${extraClass}` : ''}">
     <button class="head" data-sec="${key}">
       <span><span class="t">${title}</span><br><span class="d">${desc}</span></span>
       ${badgeHtml}<span class="chev">${open ? '▾' : '▸'}</span>
@@ -2561,6 +2561,14 @@ async function renderAdminBody(leagues, league, me) {
   let playersHtml = '<p class="muted">Pick a league above.</p>';
   let penaltiesHtml = '<p class="muted">Pick a league above.</p>';
   let toolsHtml = '<p class="muted">Pick a league above.</p>';
+  // Hoisted so the section assembly and the add handlers below can see
+  // them: the fetches happen inside the `if (league)` block, but the
+  // Registrations full-state banner and the roster-add confirms need
+  // the roster count, the registrations, and the league detail outside
+  // that block. Defaults are the no-league state.
+  let l = null;
+  let registrations = [];
+  let roster = [];
 
   // Members are not tied to a league — the directory lists every free
   // member with Edit/Remove whether or not a league exists. (With no
@@ -2665,13 +2673,13 @@ async function renderAdminBody(leagues, league, me) {
   }
 
   if (league) {
-    const l = await api(`/api/leagues/${league.id}`);
+    l = await api(`/api/leagues/${league.id}`);
     regHtml = `
       <p>Registration for <strong>${esc(league.name)}</strong> is currently <strong>${l.registrationOpen ? 'Open' : 'Closed'}</strong>.</p>
       <p class="fineprint">Open: the home panel shows a green "Registration Open — Join the League" button. Closed: it shows a grey locked "Registration Closed" button. The Info tab wording follows this switch.</p>
       <div class="btnrow"><button class="btn" id="rg-toggle">${l.registrationOpen ? 'Close registration' : 'Open registration'}</button></div>`;
 
-    const { registrations } = await api(`/api/admin/leagues/${league.id}/registrations`);
+    ({ registrations } = await api(`/api/admin/leagues/${league.id}/registrations`));
     regsWaiting = registrations;
     regsHtml = registrations.map((r) => `
       <div class="person-row"><span class="who"><span class="nm">${esc(r.name)}</span>
@@ -2685,7 +2693,7 @@ async function renderAdminBody(leagues, league, me) {
         </span></div>`).join('') || '<p class="muted">No sign-ups for this league yet.</p>';
     regsHtml += `<p class="fineprint">Confirm moves a sign-up to confirmed; "Add to league" puts the person on the roster (carrying any fee waiver with them). Waiving a fee hides the ReClique Pay button for that person. Nothing here charges anyone — payment happens on ReClique.</p>`;
 
-    const { roster } = await api(`/api/leagues/${league.id}/roster`);
+    ({ roster } = await api(`/api/leagues/${league.id}/roster`));
     playersHtml = `
       <label>Add a player</label>
       <input type="text" id="ap-name" placeholder="Full name" autocomplete="off">
@@ -2697,7 +2705,7 @@ async function renderAdminBody(leagues, league, me) {
       <label>DUPR profile link (optional)</label><input type="text" id="ap-profile" placeholder="https://…">
       <div class="btnrow"><button class="btn" id="ap-add">Add to ${esc(league.name)}</button></div>
       <p class="fineprint" id="ap-err"></p>
-      <h3>Roster (${roster.length})</h3>
+      <h3>Roster (${roster.length} of ${league.max_players || '—'})${roster.length >= (league.max_players || Infinity) ? ' — league is full' : ''}</h3>
       ${roster.map((p) => `<div class="person-row"><span class="who"><span class="nm">${esc(p.name)}</span>
         <div class="fp">${p.dupr_id ? `DUPR ${esc(p.dupr_id)} · ${p.dupr_rating ?? ''}` : 'No DUPR on file'}${p.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}</div></span>
         <span class="rowbtns">
@@ -2886,12 +2894,23 @@ async function renderAdminBody(leagues, league, me) {
     <div class="btnrow"><button class="btn secondary small" id="dl-delete">Delete league</button></div>
     <p class="fineprint" id="dl-msg"></p>`;
 
+  // League threshold — full state: the Registrations section gets a
+  // red-and-white striped frame so a full league is unmissable, whether
+  // registration closed automatically when it filled or Alan closed it
+  // by hand. The note says which. (A reopened-while-full league still
+  // turns new sign-ups away — the join flow's full check is the
+  // backstop — so the note says so instead of claiming it closed.)
+  const leagueFull = !!league && roster.length >= (league.max_players || 36);
+  if (leagueFull) {
+    regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — ${l && l.registrationOpen ? 'registration is open, but new sign-ups are turned away while the league is full.' : 'registration closed automatically.'}</strong></p>` + regsHtml;
+  }
+
   body.innerHTML = logoHtml +
     section('create', 'Create a league', 'Make a new league, or edit an existing one: name, type, skill, format, day, time, and season dates.', createHtml) +
     section('announce', 'Announce this league', 'Writes the email and text announcement for a league, with copy buttons.', announceSectionHtml) +
     section('links', 'Links to send out', 'Links to send to players — join links by league, plus saved links. Admin-only.', linksHtml) +
     section('registration', 'Registration', 'Open or close league sign-ups.', regHtml) +
-    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting)) +
+    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), leagueFull ? 'league-full' : '') +
     section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml) +
     section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml) +
     section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, and move a game day.', toolsHtml) +
@@ -3493,9 +3512,16 @@ async function renderAdminBody(leagues, league, me) {
   });
   body.querySelectorAll('button[data-reg-add]').forEach((b) => {
     b.onclick = async () => {
+      // Every roster add asks first — a stray tap used to put someone
+      // straight on the roster (Bryan Gibson, Dec 2026). The confirm
+      // also says when the add fills the league, since that closes
+      // registration automatically.
+      const r = registrations.find((x) => x.id === +b.dataset.regAdd);
+      const fills = roster.length + 1 >= (league.max_players || 36);
+      if (!confirm(`Add ${r ? r.name : 'this player'} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close automatically.` : ''}`)) return;
       try {
-        await post(`/api/admin/registrations/${b.dataset.regAdd}/status`, { status: 'added' });
-        toast('Added to the league.');
+        const res = await post(`/api/admin/registrations/${b.dataset.regAdd}/status`, { status: 'added' });
+        toast(res.registrationClosed ? 'Added to the league. League is now full — registration closed automatically.' : 'Added to the league.');
         refreshAdminBody(leagues, league, me);
       } catch (e) { toast(e.message); }
     };
@@ -3571,6 +3597,14 @@ async function renderAdminBody(leagues, league, me) {
           <div class="field-row"><div><input type="password" id="me-amb-pc" placeholder="New passcode (at least 4 characters)" autocomplete="new-password"></div><div style="align-self:end"><button class="btn secondary small" id="me-amb-pc-reset">Reset &amp; text</button></div></div>
         </div>` : ''}
         <p class="fineprint" id="me-pc-msg"></p>` : ''}
+        <p class="fineprint" style="margin-top:12px"><strong>Add to league</strong></p>
+        <p class="fineprint">The manual way into a league — the only way in once a league is full. The public join flow and the other Admin add buttons refuse a full league; this one goes through anyway, deliberately.</p>
+        <p class="fineprint" id="me-leagues">Loading leagues…</p>
+        <div class="field-row" id="me-league-add-row" style="display:none">
+          <div><select id="me-league-add"></select></div>
+          <div style="align-self:end"><button class="btn small" id="me-league-add-btn">Add to league</button></div>
+        </div>
+        <p class="fineprint" id="me-league-msg"></p>
         <p class="fineprint" style="margin-top:12px"><strong>Rating history</strong></p>
         <div id="me-history"><p class="fineprint">Loading rating history…</p></div>
         <div class="btnrow"><button class="btn small" id="me-save">Save member</button></div>
@@ -3631,6 +3665,45 @@ async function renderAdminBody(leagues, league, me) {
       const el = document.getElementById('me-history');
       if (el) el.innerHTML = '<p class="fineprint">Rating history is not available.</p>';
     });
+    // Add this member to a league by hand — the manual override for a
+    // full league. The dropdown lists only leagues they are not already
+    // on (with the roster count, so a full one is visible); a full
+    // league says so in the confirm, and the add goes through even
+    // when full. If the add fills the league, registration closes
+    // automatically and the toast says so.
+    const meLeaguesEl = document.getElementById('me-leagues');
+    const meLeagueRow = document.getElementById('me-league-add-row');
+    const meLeagueSel = document.getElementById('me-league-add');
+    const meLeagueBtn = document.getElementById('me-league-add-btn');
+    const meLeagueMsg = document.getElementById('me-league-msg');
+    let meLeagueList = [];
+    api(`/api/people/${m.person_id}/profile`).then((prof) => {
+      const mine = new Set((prof.leagues || []).map((x) => x.id));
+      meLeagueList = (leagues || []).filter((x) => !mine.has(x.id));
+      if (meLeaguesEl) {
+        meLeaguesEl.textContent = (prof.leagues || []).length
+          ? `In: ${(prof.leagues || []).map((x) => x.name).join(', ')}`
+          : 'Not in any league yet.';
+      }
+      if (meLeagueList.length && meLeagueSel && meLeagueRow) {
+        meLeagueSel.innerHTML = meLeagueList.map((x) => `<option value="${x.id}">${esc(x.name)} (${x.player_count ?? 0}/${x.max_players || 36})</option>`).join('');
+        meLeagueRow.style.display = '';
+      }
+    }).catch(() => {
+      if (meLeaguesEl) meLeaguesEl.textContent = 'Leagues are not available.';
+    });
+    if (meLeagueBtn) meLeagueBtn.onclick = async () => {
+      const lid = +meLeagueSel.value;
+      const l = meLeagueList.find((x) => x.id === lid);
+      if (!l) return;
+      const full = (l.player_count ?? 0) >= (l.max_players || 36);
+      if (!confirm(full ? `${l.name} is full (${l.player_count}/${l.max_players}). Add ${m.name} anyway?` : `Add ${m.name} to ${l.name}?`)) return;
+      try {
+        const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid }) });
+        toast(res.registrationClosed ? `Added to ${l.name}. League is now full — registration closed automatically.` : `Added to ${l.name}.`);
+        renderAdmin();
+      } catch (e) { if (meLeagueMsg) meLeagueMsg.textContent = e.message; }
+    };
       document.getElementById('me-save').onclick = async () => {
         const err = document.getElementById('me-err');
         const duprId = normDuprId(document.getElementById('me-dupr').value);
@@ -3735,21 +3808,30 @@ async function renderAdminBody(leagues, league, me) {
   if (addBtn) {
     addBtn.onclick = async () => {
       const err = document.getElementById('ap-err');
+      const apNameVal = document.getElementById('ap-name').value.trim();
       if (!pickedPersonId) {
         const idErr = duprIdError(document.getElementById('ap-dupr').value, false);
         if (idErr) { err.textContent = idErr; return; }
       }
+      if (!apNameVal) { err.textContent = 'Enter a name.'; return; }
+      // Every roster add asks first — a stray tap used to put someone
+      // straight on the roster (Bryan Gibson, Dec 2026). The confirm
+      // also says when the add fills the league, since that closes
+      // registration automatically. A full league refuses the add on
+      // the server (409) — the Members page is the way in after that.
+      const fills = roster.length + 1 >= (league.max_players || 36);
+      if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close automatically.` : ''}`)) return;
       try {
         const payload = pickedPersonId
           ? { personId: pickedPersonId }
           : {
-              name: document.getElementById('ap-name').value.trim(),
+              name: apNameVal,
               duprId: normDuprId(document.getElementById('ap-dupr').value) || null,
               duprRating: document.getElementById('ap-rating').value ? +document.getElementById('ap-rating').value : null,
               duprProfileUrl: document.getElementById('ap-profile').value.trim() || null,
             };
-        await api(`/api/admin/leagues/${league.id}/players`, { method: 'POST', body: JSON.stringify(payload) });
-        toast('Player added.');
+        const res = await api(`/api/admin/leagues/${league.id}/players`, { method: 'POST', body: JSON.stringify(payload) });
+        toast(res.registrationClosed ? 'Player added. League is now full — registration closed automatically.' : 'Player added.');
         renderAdmin();
       } catch (e) { err.textContent = e.message; }
     };
@@ -4445,6 +4527,21 @@ function joinMemberFirstHtml() {
     <button class="btn secondary" id="j-mf-back">Back</button></div>
   </div>`;
 }
+// League threshold: once the roster hits the league's max, the league
+// is full — the sign-up form never shows. Joiners become MPA members
+// instead, and the organizer adds them by hand if a spot opens. The
+// server 409 on submit is the backstop (a spot can fill between the
+// page load and the submit); it renders this same card.
+function joinLeagueFullHtml(league) {
+  const count = league.player_count ?? 0;
+  const max = league.max_players || 36;
+  return `<div class="card">
+    <h3>This league is full (${count}/${max})</h3>
+    <p>Join MPA and the organizer can add you if a spot opens.</p>
+    <div class="btnrow"><a class="btn" href="#/members">Become a free MPA member</a>
+    <a class="btn secondary" href="#/">Back</a></div>
+  </div>`;
+}
 async function joinIsMember(body) {
   if (body.duprId) {
     try {
@@ -4486,11 +4583,15 @@ async function renderJoinPage(leagueId) {
     const selfPrefill = prefill && prefill.person && !prefill.person.dupr_id && prefill.person.dupr_rating != null;
     const selfLevel0 = (selfPrefill && [2.5, 3.0, 3.5, 4.0, 4.5, 5.0].includes(Number(prefill.person.dupr_rating)))
       ? Number(prefill.person.dupr_rating) : null;
+    // League threshold: the roster count comes from the leagues list
+    // (player_count), the cap from the league itself. A full league
+    // shows the full card instead of the sign-up form.
+    const leagueFull = (league.player_count ?? 0) >= (league.max_players || 36);
     app.innerHTML = `
       <p><a href="#/">&larr; Back</a></p>
       <h1>Join the League</h1>
       ${memberBanner}
-      ${!detail.registrationOpen ? `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
+      ${leagueFull ? joinLeagueFullHtml(league) : !detail.registrationOpen ? `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
         <span class="muted small">Sign-ups for ${esc(league.name)} are closed right now.</span></div>` : `
       <label>League</label>
       <select id="j-league">${leagues.map((l) => `<option value="${l.id}" ${l.id === league.id ? 'selected' : ''}>${esc(l.name)} — ${esc(l.day)}s ${esc(fmtClock(l.time))}</option>`).join('')}</select>
@@ -4530,7 +4631,7 @@ async function renderJoinPage(leagueId) {
       </div>
       <div id="j-done"></div>`}
       <p class="muted small">A new season reaches existing members as a join card — signing up again never repeats the DUPR and member steps.</p>`;
-    if (!detail.registrationOpen) return;
+    if (leagueFull || !detail.registrationOpen) return;
     document.getElementById('j-league').onchange = (e) => { location.hash = `#/join/${e.target.value}`; };
     // Self-rating fallback: the level picker (2.5–5.0) and the DUPR / self-rate switch.
     let selfLevel = selfLevel0;
@@ -4652,6 +4753,14 @@ async function renderJoinPage(leagueId) {
           <div class="btnrow"><a class="btn secondary" href="#/league/${lid}">View the league</a></div>`;
         document.getElementById('j-step2').style.display = 'none';
       } catch (e) {
+        // The league filled between the page load and the submit: the
+        // server's threshold check turned this away — show the full
+        // card, not an error.
+        if (String(e.message || '').includes('league is full')) {
+          document.getElementById('j-step2').style.display = 'none';
+          document.getElementById('j-done').innerHTML = joinLeagueFullHtml(leagues.find((l) => l.id === lid));
+          return;
+        }
         // Already on the roster: the sign-up guard turned this away
         // because the player is already in the league — show the
         // "already in" notice, not an error.

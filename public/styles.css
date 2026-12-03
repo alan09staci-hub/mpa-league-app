@@ -331,6 +331,15 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .admin-section.sec-registrations > button.head { background: #f7c6dd; color: var(--black); }
 /* red warning triangle on the Registrations header when sign-ups wait */
 .regs-badge { color: #d92b2b; font-weight: 800; white-space: nowrap; }
+/* League threshold — full state: a red-and-white striped frame around
+   the Registrations section, so a full league is unmissable on Admin
+   (players never see this). `outline` can't be striped, so the stripes
+   are a border-image. */
+.admin-section.sec-registrations.league-full {
+  border: 6px solid transparent;
+  border-image: repeating-linear-gradient(45deg, #d92b2b 0 12px, #ffffff 12px 24px) 6;
+}
+.league-full-note { color: #d92b2b; }
 .admin-section.sec-members > button.head { background: #5a5a5a; }
 .admin-section.sec-players > button.head { background: var(--black); }
 .admin-section.sec-penalties > button.head { background: #d92b2b; }

@@ -23,6 +23,8 @@ const {
   generateForSession,
   rebuildInPlace,
   findOrCreatePerson,
+  rosterCount,
+  maybeCloseRegistration,
   createLeagueWithSessions,
   dateOnly,
   normalizeLeague,
@@ -812,29 +814,55 @@ router.post('/admin/leagues/:id/players', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found.' });
-    let person;
-    if (req.body.personId) {
-      const { rows } = await pool.query('SELECT * FROM people WHERE id = $1', [req.body.personId]);
-      person = rows[0];
-      if (!person) return res.status(404).json({ error: 'Person not found.' });
-    } else {
-      const duprId = cleanDuprId(req.body.duprId);
-      const idErr = duprIdError(duprId);
-      if (idErr) throw err(400, idErr);
-      person = await findOrCreatePerson(pool, {
-        name: req.body.name,
-        duprId,
-        duprRating: req.body.duprRating,
-        duprProfileUrl: req.body.duprProfileUrl,
-      });
+    // The roster insert and the threshold auto-close run in one
+    // transaction: if the insert fills the league, registration closes
+    // automatically in the same commit.
+    const client = await pool.connect();
+    let closed = false;
+    try {
+      await client.query('BEGIN');
+      let person;
+      if (req.body.personId) {
+        const { rows } = await client.query('SELECT * FROM people WHERE id = $1', [req.body.personId]);
+        person = rows[0];
+        if (!person) throw err(404, 'Person not found.');
+      } else {
+        const duprId = cleanDuprId(req.body.duprId);
+        const idErr = duprIdError(duprId);
+        if (idErr) throw err(400, idErr);
+        person = await findOrCreatePerson(client, {
+          name: req.body.name,
+          duprId,
+          duprRating: req.body.duprRating,
+          duprProfileUrl: req.body.duprProfileUrl,
+        });
+      }
+      const onRoster = await client.query(
+        'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
+        [league.id, person.id]
+      );
+      if (onRoster.rows.length) throw err(409, 'That person is already in this league.');
+      // League threshold: a full league takes no more roster adds
+      // through this path — Alan adds from the Members page instead.
+      const count = await rosterCount(client, league.id);
+      if (count >= league.max_players) {
+        throw err(409, `League is full (${count}/${league.max_players}) — add them from the Members page if you want them in.`);
+      }
+      const { rows } = await client.query(
+        `INSERT INTO player_leagues (person_id, league_id, joined_at)
+         VALUES ($1,$2, COALESCE($3, now())) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *`,
+        [person.id, league.id, req.body.joinedAt || null]
+      );
+      if (!rows.length) throw err(409, 'That person is already in this league.');
+      closed = await maybeCloseRegistration(client, league.id, league.max_players);
+      await client.query('COMMIT');
+      res.status(201).json({ person, registrationClosed: closed });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
     }
-    const { rows } = await pool.query(
-      `INSERT INTO player_leagues (person_id, league_id, joined_at)
-       VALUES ($1,$2, COALESCE($3, now())) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *`,
-      [person.id, league.id, req.body.joinedAt || null]
-    );
-    if (!rows.length) return res.status(409).json({ error: 'That person is already in this league.' });
-    res.status(201).json({ person });
   }, req, res)
 );
 

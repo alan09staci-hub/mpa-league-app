@@ -53,9 +53,9 @@ const playerLeagues = [{ person_id: 5, league_id: 5 }];
 // her through on his member row. He is a member in his own right.
 const people = members.map((m) => ({ id: m.person_id, name: m.name }));
 const leagues = new Map([
-  [5, { id: 5, name: 'Test League', skill: 'Open', deleted_at: null }],
-  [6, { id: 6, name: 'Banded League', skill: '3.5-4.49', deleted_at: null }],
-  [7, { id: 7, name: 'Closed League', skill: 'Open', deleted_at: null }],
+  [5, { id: 5, name: 'Test League', skill: 'Open', max_players: 36, deleted_at: null }],
+  [6, { id: 6, name: 'Banded League', skill: '3.5-4.49', max_players: 36, deleted_at: null }],
+  [7, { id: 7, name: 'Closed League', skill: 'Open', max_players: 36, deleted_at: null }],
 ]);
 const leagueSettings = new Map([
   [5, { registration_open: true }],
@@ -115,6 +115,12 @@ const pool = {
     if (sql === 'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2') {
       const found = playerLeagues.filter((x) => x.league_id === +params[0] && x.person_id === +params[1]);
       return { rows: found, rowCount: found.length };
+    }
+    // League threshold: the roster count for the full check. Every
+    // league here is far from full, so the check always passes.
+    if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
+      const n = playerLeagues.filter((x) => x.league_id === +params[0]).length;
+      return { rows: [{ n }], rowCount: 1 };
     }
     if (sql.startsWith('INSERT INTO registrations')) {
       const row = {

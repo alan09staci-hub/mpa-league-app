@@ -11,6 +11,8 @@ const {
   getSessions,
   loadStandingsData,
   findOrCreatePerson,
+  rosterCount,
+  maybeCloseRegistration,
   normalizeLeague,
   dateOnly,
   skillRangeError,
@@ -287,6 +289,23 @@ router.post('/members', (req, res) =>
 
 // ---------------------------------------------------------------- join flow + registrations (public submit)
 
+// League threshold: once the roster hits the league's max, the league is
+// full — no new registrations. Throws the join-MPA 409 when full, so
+// joiners go to MPA members instead (the join page says so up front);
+// the only way in after that is Alan adding them by hand from the
+// Members page. Checked after the roster guard so a rostered player
+// still gets the already-in message, and after the duplicate guard so
+// a pending sign-up still gets its own message. Also used by the
+// registration-closed check below: a full league auto-closes when it
+// fills, so full-and-closed is the normal state of a full league, and
+// the joiner needs the full message (the join page renders its full
+// card off it), not the merely-closed one. No registration row is made.
+async function assertNotFull(client, league) {
+  if ((await rosterCount(client, league.id)) >= league.max_players) {
+    throw err(409, 'This league is full — join MPA and the organizer can add you if a spot opens.');
+  }
+}
+
 // Submit a league registration (DUPR step, then details). Saves a pending
 // registration for Admin. No payment verification, no payment gate.
 // Membership gate: joining a league requires an MPA member record —
@@ -301,7 +320,10 @@ router.post('/leagues/:id/registrations', (req, res) =>
       [league.id]
     );
     const open = settings[0] ? settings[0].registration_open : true;
-    if (!open) throw err(409, 'Registration for this league is closed.');
+    if (!open) {
+      await assertNotFull(pool, league);
+      throw err(409, 'Registration for this league is closed.');
+    }
 
     const name = cleanStr(req.body.name);
     const duprId = cleanDuprId(req.body.duprId);
@@ -384,6 +406,11 @@ router.post('/leagues/:id/registrations', (req, res) =>
         );
       }
     }
+
+    // League threshold (see assertNotFull above): the full check sits
+    // after the roster guard, so a rostered player still gets the
+    // already-in message.
+    await assertNotFull(pool, league);
     const { rows } = await pool.query(
       `INSERT INTO registrations (person_id, name, league_id, dupr_id, dupr_rating,
                                   membership_type, email, phone, self_rated)
@@ -770,6 +797,53 @@ router.delete('/admin/members/:id', auth.requireAdmin, (req, res) =>
   }, req, res)
 );
 
+// Add a member to a league by hand, from the Members page (Admin-only).
+// This is the manual override for a full league: the threshold closes
+// the public join flow and the other Admin add paths, but Alan can
+// still add someone here — deliberately, with a confirm on the client
+// — even when the league is already full. The cap is NOT enforced on
+// this endpoint: it is allowed to exceed it. No registration row is
+// made, and the fee is not waived. The insert and the threshold
+// auto-close run in one transaction, so an override that fills the
+// league closes registration in the same commit.
+router.post('/admin/members/:memberId/leagues', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const memberId = asInt(req.params.memberId);
+    const leagueId = asInt(req.body.leagueId);
+    if (!leagueId) throw err(400, 'leagueId is required.');
+    const { rows: mrows } = await pool.query('SELECT * FROM members WHERE id = $1', [memberId]);
+    if (!mrows.length) throw err(404, 'Member not found.');
+    const member = mrows[0];
+    const league = await getLeague(pool, leagueId);
+    if (!league) throw err(404, 'League not found.');
+    const client = await pool.connect();
+    let closed = false;
+    try {
+      await client.query('BEGIN');
+      const onRoster = await client.query(
+        'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
+        [league.id, member.person_id]
+      );
+      if (onRoster.rows.length) throw err(409, "That person is already on this league's roster.");
+      await client.query(
+        `INSERT INTO player_leagues (person_id, league_id, fee_waived)
+         VALUES ($1,$2,FALSE) ON CONFLICT (person_id, league_id) DO NOTHING`,
+        [member.person_id, league.id]
+      );
+      closed = await maybeCloseRegistration(client, league.id, league.max_players);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+    res.status(201).json({
+      ok: true, person_id: member.person_id, league_id: league.id, registrationClosed: closed,
+    });
+  }, req, res)
+);
+
 // ---------------------------------------------------------------- admin: registrations
 
 router.get('/admin/leagues/:id/registrations', auth.requireAdmin, (req, res) =>
@@ -787,7 +861,9 @@ router.get('/admin/leagues/:id/registrations', auth.requireAdmin, (req, res) =>
 );
 
 // Confirm / add a registration. "added" also puts the person on the roster,
-// carrying the fee waiver with them.
+// carrying the fee waiver with them. The roster insert and the
+// threshold auto-close run in one transaction: if the insert fills the
+// league, registration closes automatically in the same commit.
 router.post('/admin/registrations/:id/status', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const id = asInt(req.params.id);
@@ -799,21 +875,52 @@ router.post('/admin/registrations/:id/status', auth.requireAdmin, (req, res) =>
     if (!rows.length) throw err(404, 'Registration not found.');
     const reg = rows[0];
     if (status === 'added') {
-      const person = await findOrCreatePerson(pool, {
-        name: reg.name,
-        duprId: reg.dupr_id,
-        duprRating: reg.dupr_rating,
-      });
-      await pool.query(
-        `INSERT INTO player_leagues (person_id, league_id, fee_waived)
-         VALUES ($1,$2,$3) ON CONFLICT (person_id, league_id)
-         DO UPDATE SET fee_waived = EXCLUDED.fee_waived`,
-        [person.id, reg.league_id, reg.fee_waived]
-      );
-      await pool.query('UPDATE registrations SET person_id = $1 WHERE id = $2', [person.id, id]);
+      const league = await getLeague(pool, reg.league_id);
+      if (!league) throw err(404, 'League not found.');
+      const client = await pool.connect();
+      let closed = false;
+      try {
+        await client.query('BEGIN');
+        const person = await findOrCreatePerson(client, {
+          name: reg.name,
+          duprId: reg.dupr_id,
+          duprRating: reg.dupr_rating,
+        });
+        const onRoster = await client.query(
+          'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
+          [reg.league_id, person.id]
+        );
+        if (!onRoster.rows.length) {
+          // League threshold: a full league takes no more roster adds
+          // through this path — Alan adds from the Members page instead.
+          // Already-rostered players skip the check (re-adding them
+          // changes nothing, it only carries the fee waiver).
+          const count = await rosterCount(client, reg.league_id);
+          if (count >= league.max_players) {
+            throw err(409, `League is full (${count}/${league.max_players}) — add them from the Members page if you want them in.`);
+          }
+          await client.query(
+            `INSERT INTO player_leagues (person_id, league_id, fee_waived)
+             VALUES ($1,$2,$3) ON CONFLICT (person_id, league_id)
+             DO UPDATE SET fee_waived = EXCLUDED.fee_waived`,
+            [person.id, reg.league_id, reg.fee_waived]
+          );
+          closed = await maybeCloseRegistration(client, reg.league_id, league.max_players);
+        }
+        await client.query('UPDATE registrations SET person_id = $1 WHERE id = $2', [person.id, id]);
+        await client.query('UPDATE registrations SET status = $1 WHERE id = $2', [status, id]);
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+      res.json({ ok: true, registrationClosed: closed });
+      return;
     }
     await pool.query('UPDATE registrations SET status = $1 WHERE id = $2', [status, id]);
-    res.json({ ok: true });
+    res.json({ ok: true, registrationClosed: false });
   }, req, res)
 );
 

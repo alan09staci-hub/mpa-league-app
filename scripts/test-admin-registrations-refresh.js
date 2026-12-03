@@ -88,11 +88,16 @@ check(typeof refreshAdminBody === 'function', 'refreshAdminBody is a function');
   const delApiIdx = regs.indexOf("api(`/api/admin/registrations/${b.dataset.regDel}`");
   check(confirmIdx !== -1 && confirmIdx > delIdx && confirmIdx < delApiIdx,
     'Delete still asks confirm() before the DELETE');
-  for (const t of ["toast('Registration confirmed.');", "toast('Added to the league.');",
+  for (const t of ["toast('Registration confirmed.');",
     "toast(b.dataset.waived === '1' ? 'Fee waiver removed.' : 'Fee waived.');",
     "toast('Registration deleted.');"]) {
     check(regs.includes(t), `toast unchanged: ${t}`);
   }
+  // The reg-add toast changed with the league threshold (Dec 2026): it
+  // now says when the add filled the league and closed registration.
+  // The plain 'Added to the league.' text survives as the non-full branch.
+  check(regs.includes("toast(res.registrationClosed ? 'Added to the league. League is now full — registration closed automatically.' : 'Added to the league.');"),
+    'reg-add toast says when the add filled the league');
 
   // --- renderAdminBody still re-fetches the registrations (fresh status) ---
   const bodyStart = appJs.indexOf('async function renderAdminBody');

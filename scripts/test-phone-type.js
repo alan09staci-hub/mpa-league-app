@@ -39,7 +39,7 @@ const members = [
   { id: 3, person_id: 3, name: 'Amy Admin', dupr_id: 'AMY123', dupr_rating: 3.0, self_rated: false, email: 'amy@example.com', phone: '2295550102', is_admin: false, is_ambassador: false, singles_rating: null, skinny_rating: null },
 ];
 const leagues = new Map([
-  [5, { id: 5, name: 'Test League', skill: 'Open', deleted_at: null }],
+  [5, { id: 5, name: 'Test League', skill: 'Open', max_players: 36, deleted_at: null }],
 ]);
 const leagueSettings = new Map([[5, { registration_open: true }]]);
 const registrations = [];
@@ -148,6 +148,11 @@ const pool = {
     }
     if (sql === 'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2') {
       return { rows: [], rowCount: 0 };
+    }
+    // League threshold: the roster count for the full check. The stub
+    // roster is empty, so the check always passes.
+    if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
+      return { rows: [{ n: 0 }], rowCount: 1 };
     }
     // Join form: a picked phone type is recorded on the person row.
     if (sql === 'UPDATE people SET phone_type = $2, updated_at = now() WHERE id = $1') {

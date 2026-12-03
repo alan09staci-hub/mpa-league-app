@@ -270,6 +270,46 @@ async function findOrCreatePerson(client, { name, duprId, duprRating, duprProfil
   return rows[0];
 }
 
+// How many players are on a league's roster right now.
+async function rosterCount(client, leagueId) {
+  const { rows } = await client.query(
+    'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1',
+    [leagueId]
+  );
+  return rows[0] ? rows[0].n : 0;
+}
+
+// League threshold — auto-close: when a roster insert fills a league
+// (count reaches max_players), registration closes automatically, in
+// the same transaction as the insert. Returns true only when THIS call
+// flipped the flag from open to closed, so the caller can toast it;
+// an already-closed league returns false. Reopening is manual only —
+// nothing here ever sets the flag back to open, and a roster remove
+// never reopens it either. Call after every successful roster insert.
+async function maybeCloseRegistration(client, leagueId, maxPlayers) {
+  let max = maxPlayers;
+  if (max == null) {
+    const { rows } = await client.query(
+      'SELECT max_players FROM leagues WHERE id = $1',
+      [leagueId]
+    );
+    max = rows[0] ? rows[0].max_players : null;
+  }
+  if (max == null) return false;
+  if ((await rosterCount(client, leagueId)) < max) return false;
+  const { rows: srows } = await client.query(
+    'SELECT registration_open FROM league_settings WHERE league_id = $1',
+    [leagueId]
+  );
+  if (srows[0] && srows[0].registration_open === false) return false;
+  await client.query(
+    `INSERT INTO league_settings (league_id, registration_open) VALUES ($1, FALSE)
+     ON CONFLICT (league_id) DO UPDATE SET registration_open = FALSE`,
+    [leagueId]
+  );
+  return true;
+}
+
 // pg returns DATE columns as Date objects (midnight UTC), which JSON
 // serializes as full timestamps — and those shift a day in US timezones.
 // Leagues carry plain calendar dates, so normalize them to YYYY-MM-DD.
@@ -432,6 +472,8 @@ module.exports = {
   generateForSession,
   rebuildInPlace,
   findOrCreatePerson,
+  rosterCount,
+  maybeCloseRegistration,
   weeklyDates,
   weekdayName,
   createLeagueWithSessions,
