@@ -8,13 +8,13 @@
 // added to the test league by accident, making its roster 37 over the
 // 36 cap; Donna Bennett sits in Registrations waiting while it is full).
 //
-// Auto-close (same build): when a roster insert fills a league, that
-// league's registration closes automatically, server-side, in the same
-// transaction as the insert. Reopening is manual only — Alan flips the
-// Registration Open switch himself; a roster remove never reopens it.
-// On Admin the full league's Registrations section gets a red-and-white
-// striped frame, and an add that fills a league toasts that registration
-// closed automatically.
+// Registration closing is Alan's choice only (2026-12-03): the
+// auto-close that used to fire when a roster insert filled a league
+// was removed — a filling insert leaves registration open, and only
+// Alan closes it via the Registration switch. The green Registration
+// tab keeps its red-white frame while the roster is over its limit,
+// as the warning. On Admin the full league's Registrations section
+// gets a red-and-white striped frame.
 //
 // Stubs ../db + ../lib/auth before the routers load, then exercises the
 // real endpoints against an in-memory pool, and checks the real client
@@ -251,13 +251,14 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   check(registrations.length === 1, 'one registration inserted, got ' + registrations.length);
   const donnaReg = registrations[0].id;
 
-  // --- Admin Players add that FILLS a league closes registration -------------
-  // League 6 is 3/4. Adding Fill Four fills it.
+  // --- Admin Players add that FILLS a league leaves registration open --------
+  // League 6 is 3/4. Adding Fill Four fills it — registration stays open
+  // (closing is Alan's choice only, 2026-12-03).
   r = await req('POST', '/api/admin/leagues/6/players', { personId: 13 });
   check(r.status === 201, 'Players add that fills the league is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(rosterOf(6) === 4, 'league 6 roster is now 4/4, got ' + rosterOf(6));
-  check(leagueSettings.get(6).registration_open === false, 'filling the league closed registration automatically');
-  check(r.body.registrationClosed === true, 'the add reports registrationClosed=true, got ' + JSON.stringify(r.body));
+  check(leagueSettings.get(6).registration_open === true, 'filling the league leaves registration open');
+  check(r.body.registrationClosed === false, 'the add reports registrationClosed=false, got ' + JSON.stringify(r.body));
 
   // --- public join: a full league turns sign-ups away, no row made ----------
   let before = registrations.length;
@@ -295,8 +296,8 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   r = await req('POST', '/api/admin/members/15/leagues', { leagueId: 6 });
   check(r.status === 201, 'Members-page add to a full league succeeds (201), got ' + r.status + ' ' + JSON.stringify(r.body));
   check(rosterOf(6) === 5, 'override puts the roster over the cap (5/4), got ' + rosterOf(6));
-  check(r.body.registrationClosed === false, 'override on an already-closed league reports registrationClosed=false, got ' + JSON.stringify(r.body));
-  check(leagueSettings.get(6).registration_open === false, 'registration stays closed after the override');
+  check(r.body.registrationClosed === false, 'override on a full league reports registrationClosed=false, got ' + JSON.stringify(r.body));
+  check(leagueSettings.get(6).registration_open === true, 'registration stays open after the override');
 
   // --- Members-page add: already rostered / missing member / missing league ---
   r = await req('POST', '/api/admin/members/16/leagues', { leagueId: 5 });
@@ -323,7 +324,7 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   check(rosterOf(5) === 5, 'league 5 roster is now 5/36, got ' + rosterOf(5));
   check(leagueSettings.get(5).registration_open === true, 'below-max add leaves registration open');
 
-  // --- status -> added that FILLS a league closes it too -----------------------
+  // --- status -> added that FILLS a league leaves registration open too --------
   // League 7 is 1/2. Tiny Tess has a pending registration there.
   registrations.push({
     id: nextRegId++, person_id: 17, name: 'Tiny Tess', league_id: 7,
@@ -333,15 +334,15 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   const tessReg = registrations[registrations.length - 1].id;
   r = await req('POST', `/api/admin/registrations/${tessReg}/status`, { status: 'added' });
   check(r.status === 200, 'status-add that fills the league is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
-  check(r.body.registrationClosed === true, 'filling status-add reports registrationClosed=true, got ' + JSON.stringify(r.body));
+  check(r.body.registrationClosed === false, 'filling status-add reports registrationClosed=false, got ' + JSON.stringify(r.body));
   check(rosterOf(7) === 2, 'league 7 roster is now 2/2, got ' + rosterOf(7));
-  check(leagueSettings.get(7).registration_open === false, 'filling status-add closed registration automatically');
+  check(leagueSettings.get(7).registration_open === true, 'filling status-add leaves registration open');
 
-  // --- no auto-reopen: removing a player leaves registration closed ------------
+  // --- removing a player leaves registration open (it never closed) ------------
   r = await req('DELETE', '/api/admin/leagues/6/players/13');
   check(r.status === 200, 'roster remove is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(rosterOf(6) === 4, 'league 6 roster is back to 4/4, got ' + rosterOf(6));
-  check(leagueSettings.get(6).registration_open === false, 'a roster remove does NOT reopen registration');
+  check(leagueSettings.get(6).registration_open === true, 'a roster remove leaves registration open (it never closed)');
 
   // --- client: the join-page full card -----------------------------------------
   const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
@@ -367,11 +368,13 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   check(appJs.includes('Add ${apNameVal} to ${league.name}?'),
     'Players Add to league asks first');
   check(appJs.includes('This fills the league'), 'add confirms say when the add fills the league');
-  check(appJs.includes('registration will close automatically'), 'add confirms say registration closes when it fills');
-  check(appJs.includes("toast(res.registrationClosed ? 'Added to the league. League is now full — registration closed automatically.' : 'Added to the league.')"),
-    'reg-add toasts the auto-close when it fills the league');
-  check(appJs.includes("toast(res.registrationClosed ? 'Player added. League is now full — registration closed automatically.' : 'Player added.')"),
-    'players-add toasts the auto-close when it fills the league');
+  check(!appJs.includes('registration will close automatically'), 'add confirms no longer say registration closes');
+  check(!appJs.includes('closed automatically') && !appJs.includes('closes automatically'),
+    'no auto-close wording is left in the client');
+  check(appJs.includes("toast('Added to the league.')"),
+    'reg-add toasts plainly — no auto-close claim');
+  check(appJs.includes("toast('Player added.')"),
+    'players-add toasts plainly — no auto-close claim');
 
   // --- client: Players section shows the count vs the cap -------------------------
   check(appJs.includes('Roster (${roster.length} of ${league.max_players'),
@@ -385,26 +388,27 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
     'full-league override confirm says the league is full');
   check(appJs.includes('Add ${m.name} to ${l.name}?'), 'non-full override confirm asks plainly');
   check(appJs.includes('In: ${(prof.leagues || []).map((x) => x.name).join'), 'member Edit form shows the leagues they are already in');
-  check(appJs.includes("toast(res.registrationClosed ? `Added to ${l.name}. League is now full — registration closed automatically.` : `Added to ${l.name}.`)"),
-    'member add toasts the auto-close when it fills the league');
+  check(appJs.includes("toast(`Added to ${l.name}.`)"),
+    'member add toasts plainly — no auto-close claim');
   check((appJs.match(/id="me-league-add"/g) || []).length === 1,
     'the league dropdown is defined once, in the member Edit form');
   check((appJs.match(/me-league-add-btn/g) || []).length === 2,
     'the Add to league button is wired once (defined + onclick)');
 
   // --- client: Registrations stripes + full note (Admin only) -------------------------
-  // Stripe rules moved on (Dec 2026 refinement): the frames now follow
-  // adminStripeClasses() — Registration red-white when closed,
-  // Registrations red-white when open and someone waits there (yellow-
-  // white when closed), Members red-white when over-cap people wait
-  // there. The full note text is unchanged.
+  // Stripe rules moved on (Dec 2026 refinement, then Alan 2026-12-03):
+  // the frames now follow adminStripeClasses() — Registration red-white
+  // when closed OR the roster is over its limit, Registrations red-white
+  // when open and someone waits there (yellow-white when closed),
+  // Members red-white when over-cap people wait there. The full note
+  // text is unchanged.
   check(appJs.includes("section('registrations', 'Registrations'"), 'Registrations section still renders');
   check(appJs.includes('stripes.registrations'), 'Registrations section gets its stripe class from adminStripeClasses');
   check(appJs.includes('stripes.registration'), 'Registration section gets its stripe class from adminStripeClasses');
   check(appJs.includes('stripes.members'), 'Members section gets its stripe class from adminStripeClasses');
   check(appJs.includes('League is full (${roster.length}/${league.max_players})'),
     'Registrations banner names the full count');
-  check(appJs.includes('registration closed automatically.'), 'Registrations banner says registration closed');
+  check(appJs.includes('registration closed.'), 'Registrations banner says registration closed');
   check(appJs.includes('new sign-ups are turned away while the league is full'),
     'reopened-while-full banner says sign-ups are still turned away');
   const stylesCss = fs.readFileSync(require.resolve('../public/styles.css'), 'utf8');
@@ -422,8 +426,10 @@ const FULL_PUBLIC = 'This league is full — join MPA and the organizer can add 
   const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
   check(leagueJs.includes('async function rosterCount'), 'rosterCount helper exists');
   check(leagueJs.includes('async function maybeCloseRegistration'), 'maybeCloseRegistration helper exists');
-  check(leagueJs.includes('INSERT INTO league_settings (league_id, registration_open) VALUES ($1, FALSE)'),
-    'auto-close writes the registration-open flag');
+  check(leagueJs.includes("closing is Alan's choice only"),
+    'the no-op records Alan\'s decision');
+  check(!leagueJs.includes('INSERT INTO league_settings (league_id, registration_open) VALUES ($1, FALSE)'),
+    'the auto-close write is gone from league.js');
   check(!leagueJs.includes('registration_open = TRUE'), 'nothing here ever reopens registration');
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
   check(peopleJs.includes('This league is full — join MPA'), 'public full message exists server-side');

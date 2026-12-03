@@ -10,7 +10,9 @@
 // And the frames follow state now:
 //   - Members: red-white frame + "⚠ N waiting" while over-cap people wait there.
 //   - Registration (green switch): red-white frame when registration is
-//     CLOSED, plain green when open.
+//     CLOSED or the roster is OVER its limit, plain green otherwise —
+//     the frame is the over-limit warning now that closing is Alan's
+//     choice only (2026-12-03, auto-close removed).
 //   - Registrations (pink): red-white frame + "⚠ N waiting" when open and
 //     someone waits there; YELLOW-white frame when closed (badge still
 //     shows anyone waiting there); plain pink when open and nobody waits.
@@ -129,7 +131,15 @@ check(membersWaits.registration === '' && membersWaits.registrations === '',
   'open + Members waits only: Registrations is plain (its waiter moved)');
 const liveCase = adminStripeClasses({ registrationOpen: true, regsVisibleWaiting: 0, membersWaiting: 1 });
 check(JSON.stringify(liveCase) === JSON.stringify({ registration: '', registrations: '', members: 'stripe-red' }),
-  'live case (league 5 full, registration open, Donna waiting): only Members is striped');
+  'live case (league 5 full at 36/36 — full, not over — registration open, Donna waiting): only Members is striped');
+const overLimitOpen = adminStripeClasses({ registrationOpen: true, regsVisibleWaiting: 0, membersWaiting: 0, overLimit: true });
+check(overLimitOpen.registration === 'stripe-red', 'open but over the limit: the Registration switch gets the red-white frame');
+check(overLimitOpen.registrations === '' && overLimitOpen.members === '', 'open + over limit: the other two stay plain');
+const overLimitClosed = adminStripeClasses({ registrationOpen: false, regsVisibleWaiting: 0, membersWaiting: 0, overLimit: true });
+check(overLimitClosed.registration === 'stripe-red', 'closed and over the limit: Registration stays red-white');
+const overLimitClear = adminStripeClasses({ registrationOpen: true, regsVisibleWaiting: 0, membersWaiting: 0, overLimit: false });
+check(overLimitClear.registration === '' && overLimitClear.registrations === '' && overLimitClear.members === '',
+  'open and not over the limit: all three sections plain');
 const closedWaits = adminStripeClasses({ registrationOpen: false, regsVisibleWaiting: 1, membersWaiting: 1 });
 check(closedWaits.registration === 'stripe-red', 'closed: the Registration switch gets the red-white frame');
 check(closedWaits.registrations === 'stripe-yellow', 'closed + someone waits in Registrations: yellow-white there');
@@ -256,6 +266,17 @@ function makeSectionStub() {
   check(secReg.classes.has('stripe-red'), 'closed: the Registration switch gets the red-white frame');
   check(secRegs.classes.has('stripe-yellow'), 'closed: Registrations goes yellow-white');
   check(secMem.classes.has('stripe-red'), 'closed: Members keeps the red-white frame');
+  // Same state, roster over the limit (37/36) with registration open:
+  // the green tab warns with the red-white frame.
+  const overRoster = Array.from({ length: 37 }, (_, i) => ({ person_id: 100 + i }));
+  withDocument(doc, () => updateAdminAlertStates({
+    registrations: regs, roster: overRoster, waiting, members,
+    league, leagueDetail: { registrationOpen: true },
+  }));
+  check(secReg.classes.has('stripe-red'), 'over the limit + open: the Registration switch gets the red-white frame');
+  check(secMem.classes.has('stripe-red'), 'over the limit + open: Members keeps the red-white frame');
+  check(!secRegs.classes.has('stripe-red') && !secRegs.classes.has('stripe-yellow'),
+    'over the limit + open: Registrations stays plain once its waiter moved');
 }
 
 // --- Static pins: the render wires the new states ---
@@ -264,6 +285,10 @@ check(appJs.includes('Waiting for ${esc(wl.join'), 'member rows carry a "Waiting
 check(appJs.includes('membersBadgeHtml(membersWaitingN), stripes.members'), 'Members section gets the waiting badge and stripe class');
 check(appJs.includes("section('registration', 'Registration', 'Open or close league sign-ups.', regHtml, '', stripes.registration)"),
   'Registration section gets its stripe class from adminStripeClasses');
+check(appJs.includes('overLimit: league ? roster.length > (league.max_players || 36) : false'),
+  'render passes the over-limit state into adminStripeClasses');
+check(appJs.includes('overLimit: !!league && (roster || []).length > (league.max_players || 36)'),
+  'the 30-second tick passes the over-limit state into adminStripeClasses');
 check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations)"),
   'Registrations section gets its stripe class from adminStripeClasses');
 check(appJs.includes('Sign-ups for this league are waiting on the Members tab'),

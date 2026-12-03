@@ -2466,13 +2466,16 @@ function membersBadgeHtml(n) {
 }
 // Stripe classes for the three Admin sections, from one place so the
 // render and the 30-second tick agree. Registration (green): red-white
-// when registration is closed, plain when open. Registrations (pink):
-// red-white when open and someone waits there, yellow-white when
-// closed (the badge still shows anyone waiting there), plain when open
-// and nobody waits. Members: red-white when over-cap people wait there.
-function adminStripeClasses({ registrationOpen, regsVisibleWaiting, membersWaiting }) {
+// when registration is closed OR the roster is over its limit — the
+// frame is the over-limit warning now that closing is Alan's choice
+// only (registration never closes itself, Alan 2026-12-03). Plain
+// otherwise. Registrations (pink): red-white when open and someone
+// waits there, yellow-white when closed (the badge still shows anyone
+// waiting there), plain when open and nobody waits. Members: red-white
+// when over-cap people wait there.
+function adminStripeClasses({ registrationOpen, regsVisibleWaiting, membersWaiting, overLimit }) {
   return {
-    registration: registrationOpen ? '' : 'stripe-red',
+    registration: (!registrationOpen || overLimit) ? 'stripe-red' : '',
     registrations: !registrationOpen ? 'stripe-yellow' : (regsVisibleWaiting > 0 ? 'stripe-red' : ''),
     members: membersWaiting > 0 ? 'stripe-red' : '',
   };
@@ -2512,6 +2515,7 @@ function updateAdminAlertStates({ registrations, roster, waiting, members, leagu
     registrationOpen: leagueDetail ? leagueDetail.registrationOpen : true,
     regsVisibleWaiting: waitingRegistrations(visibleRegs).length,
     membersWaiting: nWaiting,
+    overLimit: !!league && (roster || []).length > (league.max_players || 36),
   });
   setSectionStripe('registration', stripes.registration);
   setSectionStripe('registrations', stripes.registrations);
@@ -3018,16 +3022,18 @@ async function renderAdminBody(leagues, league, me) {
   // while-full league still turns new sign-ups away — the join flow's
   // full check is the backstop — so the note says so instead of
   // claiming it closed). The striped frames follow adminStripeClasses():
-  // Registration goes red-white when closed, Registrations goes
-  // red-white when open and someone waits there (yellow-white when
-  // closed), Members goes red-white when over-cap people wait there.
+  // Registration goes red-white when closed OR the roster is over its
+  // limit, Registrations goes red-white when open and someone waits
+  // there (yellow-white when closed), Members goes red-white when
+  // over-cap people wait there.
   if (leagueFull) {
-    regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — ${l && l.registrationOpen ? 'registration is open, but new sign-ups are turned away while the league is full.' : 'registration closed automatically.'}</strong></p>` + regsHtml;
+    regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — ${l && l.registrationOpen ? 'registration is open, but new sign-ups are turned away while the league is full.' : 'registration closed.'}</strong></p>` + regsHtml;
   }
   const stripes = adminStripeClasses({
     registrationOpen: l ? l.registrationOpen : true,
     regsVisibleWaiting: waitingRegistrations(regsWaiting).length,
     membersWaiting: membersWaitingN,
+    overLimit: league ? roster.length > (league.max_players || 36) : false,
   });
 
   body.innerHTML = logoHtml +
@@ -3639,14 +3645,14 @@ async function renderAdminBody(leagues, league, me) {
     b.onclick = async () => {
       // Every roster add asks first — a stray tap used to put someone
       // straight on the roster (Bryan Gibson, Dec 2026). The confirm
-      // also says when the add fills the league, since that closes
-      // registration automatically.
+      // also says when the add fills the league. Registration stays
+      // open — closing it is Alan's choice, never automatic.
       const r = registrations.find((x) => x.id === +b.dataset.regAdd);
       const fills = roster.length + 1 >= (league.max_players || 36);
-      if (!confirm(`Add ${r ? r.name : 'this player'} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close automatically.` : ''}`)) return;
+      if (!confirm(`Add ${r ? r.name : 'this player'} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}).` : ''}`)) return;
       try {
         const res = await post(`/api/admin/registrations/${b.dataset.regAdd}/status`, { status: 'added' });
-        toast(res.registrationClosed ? 'Added to the league. League is now full — registration closed automatically.' : 'Added to the league.');
+        toast('Added to the league.');
         refreshAdminBody(leagues, league, me);
       } catch (e) { toast(e.message); }
     };
@@ -3914,8 +3920,8 @@ async function renderAdminBody(leagues, league, me) {
     // full league. The dropdown lists only leagues they are not already
     // on (with the roster count, so a full one is visible); a full
     // league says so in the confirm, and the add goes through even
-    // when full. If the add fills the league, registration closes
-    // automatically and the toast says so.
+    // when full. Registration stays open when the add fills the league
+    // — closing it is Alan's choice, never automatic.
     const meLeaguesEl = document.getElementById('me-leagues');
     const meLeagueRow = document.getElementById('me-league-add-row');
     const meLeagueSel = document.getElementById('me-league-add');
@@ -3945,7 +3951,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!confirm(full ? `${l.name} is full (${l.player_count}/${l.max_players}). Add ${m.name} anyway?` : `Add ${m.name} to ${l.name}?`)) return;
       try {
         const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid }) });
-        toast(res.registrationClosed ? `Added to ${l.name}. League is now full — registration closed automatically.` : `Added to ${l.name}.`);
+        toast(`Added to ${l.name}.`);
         renderAdmin();
       } catch (e) { if (meLeagueMsg) meLeagueMsg.textContent = e.message; }
     };
@@ -4061,11 +4067,12 @@ async function renderAdminBody(leagues, league, me) {
       if (!apNameVal) { err.textContent = 'Enter a name.'; return; }
       // Every roster add asks first — a stray tap used to put someone
       // straight on the roster (Bryan Gibson, Dec 2026). The confirm
-      // also says when the add fills the league, since that closes
-      // registration automatically. A full league refuses the add on
-      // the server (409) — the Members page is the way in after that.
+      // also says when the add fills the league. Registration stays
+      // open — closing it is Alan's choice, never automatic. A full
+      // league refuses the add on the server (409) — the Members page
+      // is the way in after that.
       const fills = roster.length + 1 >= (league.max_players || 36);
-      if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close automatically.` : ''}`)) return;
+      if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}).` : ''}`)) return;
       try {
         const payload = pickedPersonId
           ? { personId: pickedPersonId }
@@ -4076,7 +4083,7 @@ async function renderAdminBody(leagues, league, me) {
               duprProfileUrl: document.getElementById('ap-profile').value.trim() || null,
             };
         const res = await api(`/api/admin/leagues/${league.id}/players`, { method: 'POST', body: JSON.stringify(payload) });
-        toast(res.registrationClosed ? 'Player added. League is now full — registration closed automatically.' : 'Player added.');
+        toast('Player added.');
         renderAdmin();
       } catch (e) { err.textContent = e.message; }
     };

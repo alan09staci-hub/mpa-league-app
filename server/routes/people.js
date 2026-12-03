@@ -935,9 +935,9 @@ router.get('/admin/registrations/waiting', auth.requireAdmin, (req, res) =>
 );
 
 // Confirm / add a registration. "added" also puts the person on the roster,
-// carrying the fee waiver with them. The roster insert and the
-// threshold auto-close run in one transaction: if the insert fills the
-// league, registration closes automatically in the same commit.
+// carrying the fee waiver with them. The roster insert runs in one
+// transaction with the status update; registration never closes itself
+// (Alan's choice only, 2026-12-03).
 router.post('/admin/registrations/:id/status', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const id = asInt(req.params.id);
