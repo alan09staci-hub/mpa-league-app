@@ -23,7 +23,10 @@
   .row { display: flex; align-items: center; gap: 12px; padding: 7px 2px; border-bottom: 1px solid #ddd; font-size: 18px; }
   .row .rank { width: 28px; color: #777; font-size: 15px; text-align: right; }
   .row .name { flex: 1; font-weight: 600; }
+  .row .writeline { flex: 1; border-bottom: 1.5px solid #999; height: 26px; }
   .row .box { width: 30px; height: 30px; border: 2px solid #111; border-radius: 4px; flex: none; }
+  .writein-label { font-size: 15px; font-weight: 700; color: #555; margin: 0 0 10px; }
+  .court h2 .num-blank { display: inline-block; min-width: 64px; border-bottom: 2px solid #111; height: 20px; vertical-align: bottom; }
   .footer { font-size: 13px; color: #666; margin-top: 6px; }
   .error { font-size: 16px; color: #b00020; }
   .loading { font-size: 16px; color: #555; }
@@ -32,6 +35,7 @@
     .page { max-width: none; padding: 0; }
     .toolbar, .note.draft { display: none !important; }
     .row { font-size: 17px; padding: 6px 2px; }
+    .writein { page-break-before: always; }
   }
 </style>
 </head>
@@ -112,6 +116,24 @@ function sheetCourts(playing, groups) {
   }
   return partitionCourts(playing || []);
 }
+// blankWriteInHtml — the two blank write-in courts at the end of the
+// sheet (Alan's approved page-4 spec from the Night 1 print sheet): each
+// blank court has a "Court" header with a blank line for the number —
+// he writes it in by hand — and six empty slots, each a write-in line
+// with a check-off box. No names, no ratings, no games or scores.
+const WRITEIN_COURTS = 2;
+const WRITEIN_SLOTS = 6;
+function blankWriteInHtml() {
+  let html = '<div class="writein"><p class="writein-label">Write-in courts — write in the court number, then the player name, and check the box as they arrive.</p>';
+  for (let c = 0; c < WRITEIN_COURTS; c++) {
+    html += '<div class="court"><h2>Court <span class="num-blank"></span></h2>';
+    for (let i = 0; i < WRITEIN_SLOTS; i++) {
+      html += '<div class="row"><span class="writeline"></span><span class="box"></span></div>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
+}
 // ---------- /Sheet courts ----------
 const TARGET = { 4: 20, 5: 15, 6: 10 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -169,6 +191,7 @@ async function load() {
       });
       html += `</div>`;
     });
+    html += blankWriteInHtml();
     const np = (data.notPlaying || []).length;
     html += `<p class="footer">${playing.length} opted in · ${np} on the roster not opted in · printed ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(now)}</p>`;
     el.innerHTML = html;

@@ -31,7 +31,7 @@ const serverSchedule = require('../server/lib/schedule.js');
 // --- the Sheet courts block is extractable and gives both functions ---
 const block = sheetHtml.match(/\/\/ ---------- Sheet courts ----------[\s\S]*?\/\/ ---------- \/Sheet courts ----------/);
 assert.ok(block, 'Sheet courts block must exist in public/check-in-sheet.html');
-const fns = eval(`(function () { ${block[0]}\n; return { partitionCourts, sheetCourts }; })()`);
+const fns = eval(`(function () { ${block[0]}\n; return { partitionCourts, sheetCourts, blankWriteInHtml, WRITEIN_COURTS, WRITEIN_SLOTS }; })()`);
 
 // --- (a) the Print Court Sheet button opens the check-in sheet in a new tab ---
 check(appJs.includes('<button class="btn secondary" id="gt-sheet">Print Court Sheet</button>'), 'Game Day Tools keeps the Print Court Sheet button with that label');
@@ -115,5 +115,34 @@ check(sheetHtml.includes('?league=${esc(leagueId)}&session=${esc(s.id)}'), 'the 
 check(sheetHtml.includes('Draft — opt-in closes') && sheetHtml.includes('Final — opt-in closed'), 'the Draft / Final note is still there');
 check(sheetHtml.includes('YMCA, 601 26th Ave SE, Moultrie, GA 31768'), 'the YMCA address is still there');
 check(sheetHtml.includes('Not enough players opted in to build courts yet'), 'the not-enough-players warning is still there');
+
+// --- (e) two blank write-in courts at the end of the sheet ---
+// Alan, 2026-12-04: "needs to be a tab for extra blank sheets, or add to
+// exsisting" — added to the existing page (no tab), so the blank courts
+// print along with the sheet. Spec is the Night 1 print sheet's page 4:
+// two blank courts, six empty slots each, "Court" with a blank line for
+// the number, each slot a write-in line with a check-off box.
+{
+  check(fns.WRITEIN_COURTS === 2 && fns.WRITEIN_SLOTS === 6, 'blank: exactly two blank courts with six slots each');
+  const blank = fns.blankWriteInHtml();
+  check((blank.match(/<div class="court">/g) || []).length === 2, 'blank: two blank courts');
+  check((blank.match(/<span class="writeline"><\/span>/g) || []).length === 12, 'blank: twelve write-in lines (six per court)');
+  check((blank.match(/<span class="box"><\/span>/g) || []).length === 12, 'blank: twelve check-off boxes (one per slot)');
+  check((blank.match(/<h2>Court <span class="num-blank"><\/span><\/h2>/g) || []).length === 2, 'blank: each court header is "Court" with a blank number line and no printed number');
+  check(!blank.includes('class="name"') && !blank.includes('class="rank"'), 'blank: no names or ranks in the blank section');
+  check(!blank.includes('dupr') && !blank.includes('self-rated'), 'blank: no ratings in the blank section');
+  check(!blank.includes('Matches') && !blank.includes('Round '), 'blank: no games or scores in the blank section');
+  check(blank.includes('Write-in courts'), 'blank: a Write-in courts label introduces the section');
+  const rows = blank.match(/<div class="row">[\s\S]*?<\/div>/g) || [];
+  check(rows.length === 12 && rows.every((r) => r.includes('class="writeline"') && r.includes('class="box"')), 'blank: every slot is a write-in line with a check box');
+  const courtsAt = sheetHtml.indexOf('courts.forEach');
+  const blankAt = sheetHtml.indexOf('blankWriteInHtml();');
+  const footerAt = sheetHtml.indexOf('class="footer"');
+  check(courtsAt > -1 && blankAt > courtsAt && footerAt > blankAt, 'blank: the write-in section is inserted after the courts loop and before the footer');
+  check(sheetHtml.includes('.writein { page-break-before: always; }'), 'blank: the write-in section starts on a fresh printed page');
+  check(sheetHtml.includes('.row .writeline { flex: 1; border-bottom: 1.5px solid #999; height: 26px; }'), 'blank: the write-in line renders as a horizontal line');
+  check(sheetHtml.includes('.court h2 .num-blank { display: inline-block; min-width: 64px; border-bottom: 2px solid #111; height: 20px; vertical-align: bottom; }'), 'blank: the court-number blank renders as a horizontal line');
+  check(sheetHtml.includes('<span class="rank">${esc(p.rank)}</span><span class="name">${esc(p.name)}</span><span class="box"></span>'), 'real courts: each row is still rank + name + check-off box');
+}
 
 console.log(`test-check-in-sheet: ${count} checks passed`);
