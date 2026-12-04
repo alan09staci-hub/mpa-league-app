@@ -2960,9 +2960,10 @@ async function renderAdminBody(leagues, league, me) {
   membersHtml = members.map((m) => {
     const wl = waitingLeagueNamesForMember(m, movedRegs);
     const waitingTag = wl.length ? ` <span class="waiting-tag">Waiting for ${esc(wl.join(', '))}</span>` : '';
-    const newTag = isNewMemberRow(m, alerts.membersSeenAt) ? newTagHtml() : '';
+    const isNew = isNewMemberRow(m, alerts.membersSeenAt);
+    const newTag = isNew ? newTagHtml() : '';
     return `
-    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${newTag}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
+    <div class="person-row${isNew ? ' is-new' : ''}" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${newTag}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
       <div class="fp">${m.self_rated ? `Self-rated ${m.dupr_rating ?? ''}` : `DUPR ${esc(m.dupr_id || '—')} · ${m.dupr_rating ?? ''}`}${m.leagues && m.leagues.length ? ` · Leagues: ${m.leagues.map(esc).join(', ')}` : ''}</div>
       <div class="fp">${esc(m.email || '')}${m.email && m.phone ? ' · ' : ''}${esc(fmtPhone(m.phone))} · joined ${fmtDateShort(m.joined_at)}${m.updated_at ? ` · updated ${fmtDateShort(m.updated_at)}` : ''}${m.rating_changes ? ` · ${m.rating_changes} rating change${m.rating_changes === 1 ? '' : 's'}` : ''}</div></span>
       <span class="rowbtns">

@@ -167,6 +167,23 @@ function makeSeenPool() {
     check(mig027.includes("VALUES ('members', now()), ('rr', now())"), 'migration 027 seeds both markers to now() — only joins after the deploy count');
     check(mig027.includes('ON CONFLICT (kind) DO NOTHING'), 'migration 027 never rewinds a marker on re-run');
   }
+  // --- migration 028: rewind ONLY the members marker to the start of
+  // today (2026-12-04), so Juan cacho — who joined today at 10:42 ET,
+  // before the badges went live — shows as new. Idempotent: the UPDATE
+  // only fires while the marker is after midnight today, so a re-run is
+  // a no-op and the marker can never rewind twice.
+  {
+    const mig028 = fs.readFileSync(require.resolve('../server/migrations/028_members_marker_rewind.sql'), 'utf8');
+    check(mig028.includes("UPDATE admin_seen SET seen_at = '2026-12-04T00:00:00-05:00'"), 'migration 028 rewinds the members marker to midnight today');
+    check(mig028.includes("WHERE kind = 'members'"), 'migration 028 touches only the members marker');
+    check(mig028.includes("AND seen_at > '2026-12-04T00:00:00-05:00'"), 'migration 028 only fires while the marker is after midnight today (idempotent)');
+    const updateLine = mig028.split('\n').find((l) => l.trim().startsWith('UPDATE'));
+    check(updateLine && !updateLine.includes("'rr'"), 'migration 028 leaves the rr marker alone');
+    const midnightToday = '2026-12-04T05:00:00.000Z'; // 2026-12-04T00:00:00-05:00
+    check(isNewMember({ joined_at: '2026-12-04T15:42:57.655Z' }, midnightToday), 'Juan cacho (joined today 10:42 ET) is new after the midnight rewind');
+    check(!isNewMember({ joined_at: '2026-12-03T21:59:54.153Z' }, midnightToday), 'Michael Schwarz (joined Dec 3) stays not new after the rewind');
+    check(!isNewMember({ joined_at: '2026-12-03T16:37:32.173Z' }, midnightToday), 'Karl Benzio (joined Dec 3) stays not new after the rewind');
+  }
   // --- ensureSeenAt: a missing marker is created at now() on first read ---
   {
     const pool = makeSeenPool();
@@ -309,6 +326,14 @@ function makeSeenPool() {
     check(!fns.isNewRrRow({ person1_id: null, created_at: '2026-12-04T11:00:00.000Z' }, seen), 'rr hand-added team row: never new');
     check(fns.isNewRrRow({ person_id: 5, created_at: '2026-12-04T11:00:00.000Z' }, seen), 'rr solo / rotating row after the marker: new');
     check(!fns.isNewRrRow({ person_id: 5, created_at: '2026-12-04T09:00:00.000Z' }, seen), 'rr row before the marker: not new');
+  }
+  // --- the is-new row highlight reads the same rule: a row joined after
+  // the midnight-today marker gets the green row + green name, one joined
+  // before it does not.
+  {
+    const midnightToday = '2026-12-04T05:00:00.000Z';
+    check(fns.isNewMemberRow({ joined_at: '2026-12-04T15:42:57.655Z' }, midnightToday), 'is-new: Juan (joined today) gets the highlighted row');
+    check(!fns.isNewMemberRow({ joined_at: '2026-12-03T21:59:54.153Z' }, midnightToday), 'is-new: a Dec 3 join does not get the highlighted row');
   }
   check(fns.newTagHtml().includes('NEW') && fns.newTagHtml().includes('class="new-tag"'), 'new tag reads NEW with the new-tag class');
 
@@ -458,6 +483,7 @@ function makeSeenPool() {
   check(appJs.includes('playersTotalBadgeHtml(roster.length)'), 'Players header shows the total roster count');
   check(appJs.includes('regsTotalBadgeHtml(registrations.length)'), 'Registrations header shows the total sign-up count');
   check(appJs.includes('isNewMemberRow(m, alerts.membersSeenAt)'), 'member rows are tagged from the seen marker');
+  check(appJs.includes("person-row${isNew ? ' is-new' : ''}"), 'new member rows carry the is-new class on the row');
   check(appJs.includes('isNewRrRow(t, rrSeenAt)'), 'RR team rows are tagged from the seen marker');
   check(appJs.includes('isNewRrRow(s, rrSeenAt)'), 'RR solo rows are tagged from the seen marker');
   check(appJs.includes('isNewRrRow(p, rrSeenAt)'), 'rotating player rows are tagged from the seen marker');
@@ -467,6 +493,9 @@ function makeSeenPool() {
   check(css.includes('.total-badge'), 'CSS has .total-badge');
   check(css.includes('.admin-dot'), 'CSS has .admin-dot');
   check(css.includes('.new-tag'), 'CSS has .new-tag');
+  check(css.includes('.person-row.is-new'), 'CSS has .person-row.is-new');
+  check(/\.person-row\.is-new \{[^}]*background: #e6f7ea/.test(css), 'new member row gets the light green wash');
+  check(/\.person-row\.is-new \.nm \{[^}]*color: #1c7a33/.test(css), 'new member name goes green');
   check(css.includes('#adminLink'), 'CSS positions #adminLink for the dot');
 
   // --- Route paths: the router mounts at /api, so the routes are

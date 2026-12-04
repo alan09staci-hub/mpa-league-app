@@ -279,6 +279,12 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .person-row .who .fp { font-size: 11px; color: var(--grey); }
 .person-row.tappable { cursor: pointer; }
 .person-row.tappable:hover { background: #fff8e1; }
+/* A member row that just joined (joined after the Members seen marker):
+   the whole row gets a light green wash and the name goes green, so Alan
+   spots the new name the moment he opens the Members tab. The NEW tag
+   stays next to the name. */
+.person-row.is-new { background: #e6f7ea; }
+.person-row.is-new .nm { color: #1c7a33; }
 .searchrow { display: flex; gap: 8px; margin: 10px 0; }
 .searchrow input { flex: 1; }
 .searchrow select { width: auto; }
