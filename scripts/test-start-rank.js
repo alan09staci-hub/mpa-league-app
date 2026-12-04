@@ -3,11 +3,13 @@
 // sets where each newcomer starts instead of the bottom, so a strong
 // new player does not play their first night with beginners.
 //
-//   start_rank on player_leagues, threaded into Previous (snapshot >
-//   frozen seed > start_rank > null), so the placed newcomer's cap
-//   window anchors there and court assignment puts them with peers on
-//   night one. Once they play a night, their rank snapshot takes over
-//   and start_rank is ignored.
+//   start_rank on player_leagues, threaded into Previous (start_rank >
+//   snapshot > frozen seed > null), so a set placement moves ANY
+//   rostered player — not just a newcomer — and their cap window
+//   anchors there and court assignment follows it for the next night.
+//   The finish endpoint clears start_rank once the player has a
+//   snapshot in the finished session, so the earned rank takes over;
+//   a player who joins the roster after the night keeps their placement.
 //
 // Stubs ../db + ../lib/auth before the routers load, then exercises the
 // real endpoints against an in-memory pool, and pins the client
@@ -25,6 +27,7 @@ const people = [
   { id: 21, name: 'Strong Sam', dupr_id: 'SS1234', dupr_rating: 4.5, dupr_profile_url: null, phone_type: null },
   { id: 22, name: 'Third Tess', dupr_id: 'TT1234', dupr_rating: 3.2, dupr_profile_url: null, phone_type: null },
   { id: 23, name: 'Fourth Fran', dupr_id: 'FF1234', dupr_rating: 2.8, dupr_profile_url: null, phone_type: null },
+  { id: 24, name: 'Fifth Finn', dupr_id: 'FF5678', dupr_rating: 3.0, dupr_profile_url: null, phone_type: null },
 ];
 const members = [
   { id: 1, person_id: 1, name: 'Alan Cortez', dupr_id: '7D6WR0', dupr_rating: 3.608 },
@@ -41,6 +44,13 @@ const playerLeagues = [
   { person_id: 1, league_id: 5, fee_waived: false, start_rank: null },
   { person_id: 2, league_id: 5, fee_waived: false, start_rank: null },
 ];
+// One game day (Session 9) and the snapshot tables the finish endpoint
+// writes, for the clear-on-finish coverage below.
+const sessions = [
+  { id: 9, league_id: 5, session_number: 1, date: '2026-12-03', starts_at: '2026-12-03T23:30:00Z', status: 'upcoming', auto_filled: false },
+];
+const rankSnapshots = [];
+const seedSnapshots = [];
 
 // ---- stubbed db + auth -----------------------------------------------------
 function norm(text) {
@@ -96,6 +106,72 @@ const pool = {
       const row = playerLeagues.find((x) => x.league_id === +params[1] && x.person_id === +params[2]);
       if (row) row.start_rank = params[0];
       return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql === 'SELECT * FROM sessions WHERE id = $1 AND league_id = $2') {
+      const found = sessions.find((s) => s.id === +params[0] && s.league_id === +params[1]);
+      return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+    }
+    if (sql === 'SELECT * FROM sessions WHERE league_id = $1 ORDER BY date ASC, session_number ASC') {
+      const rows = sessions.filter((s) => s.league_id === +params[0]);
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'SELECT * FROM matches WHERE session_id = $1 ORDER BY court ASC, round ASC, id ASC') {
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql === "UPDATE sessions SET status = 'completed' WHERE id = $1") {
+      const found = sessions.find((s) => s.id === +params[0]);
+      if (found) found.status = 'completed';
+      return { rows: [], rowCount: found ? 1 : 0 };
+    }
+    if (sql === 'SELECT sp.person_id, sp.opted_in_at, p.name, p.dupr_id, p.dupr_rating FROM session_players sp JOIN people p ON p.id = sp.person_id WHERE sp.session_id = $1 AND sp.opted_in = TRUE ORDER BY p.name ASC') {
+      const rows = playerLeagues
+        .filter((x) => x.league_id === 5)
+        .map((x) => {
+          const p = people.find((pp) => pp.id === x.person_id) || {};
+          return { person_id: x.person_id, opted_in_at: new Date('2026-12-03T20:00:00Z'), name: p.name, dupr_id: p.dupr_id, dupr_rating: p.dupr_rating };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type FROM player_leagues pl JOIN people p ON p.id = pl.person_id WHERE pl.league_id = $1 ORDER BY p.name ASC') {
+      const rows = playerLeagues
+        .filter((x) => x.league_id === +params[0])
+        .map((x) => {
+          const p = people.find((pp) => pp.id === x.person_id) || {};
+          return { person_id: x.person_id, joined_at: new Date('2026-11-01'), admin_penalty: 0, fee_waived: x.fee_waived, start_rank: x.start_rank, name: p.name, dupr_id: p.dupr_id, dupr_rating: p.dupr_rating, dupr_profile_url: p.dupr_profile_url || null, phone_type: p.phone_type || null };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'SELECT person_id, rank FROM rank_snapshots WHERE session_id = $1') {
+      const rows = rankSnapshots.filter((s) => s.session_id === +params[0]);
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'SELECT person_id, seed_rank FROM seed_snapshots WHERE league_id = $1 AND session_id = $2') {
+      const rows = seedSnapshots.filter((s) => s.league_id === +params[0] && s.session_id === +params[1]);
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'INSERT INTO rank_snapshots (league_id, session_id, person_id, rank, ep_diff) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (league_id, session_id, person_id) DO UPDATE SET rank = EXCLUDED.rank, ep_diff = EXCLUDED.ep_diff') {
+      const found = rankSnapshots.find((s) => s.league_id === +params[0] && s.session_id === +params[1] && s.person_id === +params[2]);
+      if (found) { found.rank = params[3]; found.ep_diff = params[4]; }
+      else rankSnapshots.push({ league_id: +params[0], session_id: +params[1], person_id: +params[2], rank: params[3], ep_diff: params[4] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql === 'INSERT INTO seed_snapshots (league_id, session_id, person_id, seed_rank) VALUES ($1,$2,$3,$4) ON CONFLICT (league_id, session_id, person_id) DO NOTHING') {
+      const found = seedSnapshots.find((s) => s.league_id === +params[0] && s.session_id === +params[1] && s.person_id === +params[2]);
+      if (!found) seedSnapshots.push({ league_id: +params[0], session_id: +params[1], person_id: +params[2], seed_rank: params[3] });
+      return { rows: [], rowCount: found ? 0 : 1 };
+    }
+    if (sql === 'UPDATE player_leagues SET start_rank = NULL WHERE league_id = $1 AND start_rank IS NOT NULL AND person_id IN (SELECT person_id FROM rank_snapshots WHERE league_id = $1 AND session_id = $2)') {
+      const snapIds = new Set(rankSnapshots.filter((s) => s.league_id === +params[0] && s.session_id === +params[1]).map((s) => s.person_id));
+      let n = 0;
+      for (const row of playerLeagues) {
+        if (row.league_id === +params[0] && row.start_rank != null && snapIds.has(row.person_id)) {
+          row.start_rank = null;
+          n++;
+        }
+      }
+      return { rows: [], rowCount: n };
     }
     throw new Error('unhandled SQL in stub pool: ' + sql);
   },
@@ -210,6 +286,31 @@ function throws400(fn, label) {
   check(plRow(23).start_rank === null, 'override without startRank stores null, got ' + JSON.stringify(plRow(23)));
   r = await req('POST', '/api/admin/members/23/leagues', { leagueId: 5, startRank: 0 });
   check(r.status === 409, 'override add for an already-rostered person is 409 (duplicate guard runs first), got ' + r.status);
+
+  // --- Finish consumes a placement; a later join keeps theirs --------------
+  // Tess's placement is cleared first so her seed rank applies (her
+  // start_rank 2 would collide with Kari's seed rank 2), and Nell is
+  // placed at 4 — her seed rank, so no window collides. The roster is
+  // six, all opted in, so maxMove is 1 and the table has an identity
+  // matching; the finish must still write every snapshot row.
+  r = await req('PATCH', '/api/admin/leagues/5/players/22', { startRank: null });
+  check(r.status === 200, 'PATCH clears Tess startRank before finish, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(22).start_rank === null, 'Tess start_rank cleared before finish');
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: 4 });
+  check(r.status === 200, 'PATCH sets Nell startRank 4 before finish, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).start_rank === 4, 'Nell start_rank 4 stored before finish, got ' + JSON.stringify(plRow(20)));
+  r = await req('POST', '/api/admin/leagues/5/sessions/9/finish', {});
+  check(r.status === 200, 'finish is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(rankSnapshots.filter((s) => s.league_id === 5 && s.session_id === 9).length === 6,
+    'finish writes a snapshot row per roster player, got ' + JSON.stringify(rankSnapshots));
+  check(plRow(20).start_rank === null,
+    'finish clears start_rank for a player with a snapshot in the finished session, got ' + JSON.stringify(plRow(20)));
+  // A player who joins the roster AFTER the night keeps their placement:
+  // Fifth Finn joins with start_rank 2 and has no snapshot in session 9.
+  r = await req('POST', '/api/admin/leagues/5/players', { personId: 24, startRank: 2 });
+  check(r.status === 201, 'post-night Players add with startRank 2 is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(24).start_rank === 2,
+    'a post-night join keeps start_rank (no snapshot in the finished session), got ' + JSON.stringify(plRow(24)));
   server.close();
 
   // --- server: non-admin is 401 ----------------------------------------------
@@ -262,8 +363,10 @@ function throws400(fn, label) {
   check(leagueJs.includes('start_rank: r.start_rank == null ? null : Number(r.start_rank)'),
     'loadStandingsData threads start_rank into the standings roster');
   const standingsJs = fs.readFileSync(require.resolve('../server/lib/standings.js'), 'utf8');
-  check(standingsJs.includes('return p.start_rank ?? null;'),
-    'previousOf falls through to start_rank after snapshot and seed');
+  check(standingsJs.includes('if (p.start_rank != null) return p.start_rank;'),
+    'previousOf checks start_rank first — a set placement moves any rostered player');
+  check(apiJs.includes('UPDATE player_leagues SET start_rank = NULL WHERE league_id = $1'),
+    'finish clears start_rank for players with a snapshot in the finished session');
   check(fs.existsSync(require.resolve('../server/migrations/026_start_rank.sql')),
     'migration 026 exists');
   check(fs.readFileSync(require.resolve('../server/migrations/026_start_rank.sql'), 'utf8')

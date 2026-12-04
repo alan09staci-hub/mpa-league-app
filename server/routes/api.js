@@ -1046,6 +1046,16 @@ router.post('/admin/leagues/:id/sessions/:sid/finish', auth.requireAdmin, (req, 
         [league.id, session.id, r.person_id, r.rank, r.epDiff]
       );
     }
+    // Consume manual placements: a starting rank is a one-night placement.
+    // Once a player has a snapshot in the finished session, their earned
+    // rank takes over and the start_rank is cleared. Only players in this
+    // session's snapshot are cleared — a player who joined the roster
+    // after the night keeps their placement for the next night.
+    await pool.query(
+      `UPDATE player_leagues SET start_rank = NULL WHERE league_id = $1 AND start_rank IS NOT NULL
+         AND person_id IN (SELECT person_id FROM rank_snapshots WHERE league_id = $1 AND session_id = $2)`,
+      [league.id, session.id]
+    );
     // Freeze the seed baseline for this night: the "Previous" order the
     // standings were just computed against. First finish wins — the
     // ON CONFLICT DO NOTHING means a later reopen + re-finish never

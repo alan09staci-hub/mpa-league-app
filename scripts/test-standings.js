@@ -810,26 +810,41 @@ function night1Rows(opts) {
       check(Math.abs(r.rank - r.previous) <= 2, `${r.name} moved ${r.rank - r.previous}`);
     }
   }
-  // Snapshot beats start_rank: Pam in the snapshot at 9 with start_rank
-  // 4 still reads Previous 9.
+  // start_rank beats a snapshot: Pam in the snapshot at 9 with
+  // start_rank 4 still reads Previous 4 — a set placement moves any
+  // rostered player, it is not ignored.
   const withSnap = computeStandings({
     ...base,
     prevSnapshot: new Map([...prev, [13, 9]]),
   });
-  check(byName(withSnap)['Placed Pam'].previous === 9,
-    'snapshot rank beats start_rank for Previous');
-  // Frozen seed beats start_rank: first completed night, empty snapshot,
-  // stored seed has Pam at 7 with start_rank 4 — Previous is 7. Bob is
-  // in neither the seed nor a snapshot, so he stays null.
+  check(byName(withSnap)['Placed Pam'].previous === 4,
+    'start_rank beats snapshot rank for Previous');
+  // start_rank beats the frozen seed: first completed night, empty
+  // snapshot, stored seed has Pam at 7 with start_rank 4 — Previous is
+  // 4. Bob is in neither the seed nor a snapshot, so he stays null.
   const seed = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6],
     [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 7]]);
   const withSeed = computeStandings({
     ...base, prevSnapshot: new Map(), seedSnapshot: seed,
   });
-  check(byName(withSeed)['Placed Pam'].previous === 7,
-    'frozen seed rank beats start_rank for Previous');
+  check(byName(withSeed)['Placed Pam'].previous === 4,
+    'start_rank beats frozen seed rank for Previous');
   check(byName(withSeed)['Bottom Bob'].previous == null,
     'newcomer in neither seed nor snapshot has no previous rank');
+  // Laura-style move: Pam's frozen seed rank is 36 and Alan set her
+  // starting rank to 14 — Previous is 14, so the placement moves her
+  // up instead of leaving her at the seed rank.
+  const lauraRoster = roster.map((p) => (p.person_id === 13 ? { ...p, start_rank: 14 } : p));
+  const lauraSeed = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6],
+    [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 36]]);
+  const laura = computeStandings({
+    ...base, roster: lauraRoster, prevSnapshot: new Map(), seedSnapshot: lauraSeed,
+  });
+  const lauraPam = byName(laura)['Placed Pam'];
+  check(lauraPam.previous === 14,
+    `seed-36 player with start_rank 14 reads Previous 14, got ${lauraPam.previous}`);
+  check(lauraPam.rank >= 14 && lauraPam.rank <= 16,
+    `seed-36 player placed at 14 ranks inside sitter window [14,16], got ${lauraPam.rank}`);
 }
 
 console.log(`\n${count} STANDINGS CHECKS PASSED`);

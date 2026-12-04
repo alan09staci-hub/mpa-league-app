@@ -95,18 +95,21 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // session is completed (the first night). Later weeks read the snapshot.
   const useSeedBaseline =
     (!prevSnapshot || prevSnapshot.size === 0) && completedCount === 1;
-  // "Previous" precedence: the rank snapshot from the last completed
-  // week, then the frozen seed (first completed night only, when the
-  // seed has them), then a manually set starting rank, then null.
-  // A start_rank on a player who already has a snapshot or seed rank
-  // is ignored here — it only places a newcomer who has neither, so
-  // their cap window anchors there and court assignment puts them
-  // with peers on night one. Once they play a night, their snapshot
-  // takes over and start_rank stops mattering.
+  // "Previous" precedence: a manually set starting rank first, then the
+  // rank snapshot from the last completed week, then the frozen seed
+  // (first completed night only, when the seed has them), then null.
+  // A set start_rank MOVES any rostered player — it overrides their Night
+  // 1 rank or seed, so Alan can move a player who already has a rank
+  // (Laura Bryson: seed 36, start_rank 14 → Previous 14). It places them
+  // for the next night: their cap window anchors there and court
+  // assignment follows it. The finish endpoint clears start_rank once the
+  // player has a snapshot in the finished session, so the earned rank
+  // takes over after; until then the placement holds.
   const previousOf = (p) => {
+    if (p.start_rank != null) return p.start_rank;
     if (prevSnapshot && prevSnapshot.has(p.person_id)) return prevSnapshot.get(p.person_id);
     if (useSeedBaseline && seedRank.has(p.person_id)) return seedRank.get(p.person_id);
-    return p.start_rank ?? null;
+    return null;
   };
 
   // Date of the latest completed session, for the joined-date guard on
