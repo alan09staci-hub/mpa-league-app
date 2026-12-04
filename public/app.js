@@ -2875,20 +2875,39 @@ async function refreshAdminBody(leagues, league, me) {
   window.scrollTo(0, y);
 }
 
-// ---------- Member Edit form — one open at a time ----------
-// Only one member Edit form is open at a time. The form uses fixed IDs
-// (me-leagues, me-history, me-name, ...), so two open forms would share
-// those IDs and the second form's fetches (document.getElementById) would
-// update the first form's elements, leaving the second stuck on
-// "Loading…" forever (Alan, 2026-12-04: Patti's form was already open
-// when he opened Juan's and John's, and both stayed on loading).
+// ---------- Admin panels — one open at a time ----------
+// Only one Admin panel is open at a time: a member Edit form, the Add
+// member form, or a player Starting rank card. The member Edit form and
+// the rank card use fixed IDs (me-leagues, me-history, me-name, ... and
+// ps-rank), so two open panels would share those IDs and the second
+// panel's fetches (document.getElementById) would update the first
+// panel's elements, leaving the second stuck on "Loading…" forever
+// (Alan, 2026-12-04: Patti's form was already open when he opened
+// Juan's and John's, and both stayed on loading). Opening any panel
+// closes the other two, and clicking the same button again closes its
+// own panel (Alan, 2026-12-04). The Admin section headers toggle
+// separately via adminSections and are untouched by this.
 // Extracted by scripts/test-member-edit-form.js — keep the markers.
-function closeOtherMemberEdits(exceptSlot) {
+function closeOtherAdminPanels(exceptSlot) {
   document.querySelectorAll('.edit-slot[id^="mem-edit-"]').forEach((el) => {
-    if (el !== exceptSlot) el.innerHTML = '';
+    if (el !== exceptSlot) { el.innerHTML = ''; if (el.dataset) delete el.dataset.opening; }
   });
+  document.querySelectorAll('.edit-slot[id^="p-edit-"]').forEach((el) => {
+    if (el !== exceptSlot) { el.innerHTML = ''; if (el.dataset) delete el.dataset.opening; }
+  });
+  const addSlot = document.getElementById('mem-add-slot');
+  if (addSlot && addSlot !== exceptSlot) addSlot.innerHTML = '';
 }
-// ---------- /Member Edit form — one open at a time ----------
+// A click on a panel button toggles: when the panel is already open
+// (content in the slot) or an open is still loading (opening marker),
+// the click closes it instead — no fetch, no re-render. Returns true
+// when the click closed something, false when the panel should open.
+function panelToggleClose(slot) {
+  if (slot.innerHTML) { slot.innerHTML = ''; return true; }
+  if (slot.dataset && slot.dataset.opening) { delete slot.dataset.opening; return true; }
+  return false;
+}
+// ---------- /Admin panels — one open at a time ----------
 
 async function renderAdminBody(leagues, league, me) {
   const body = document.getElementById('adminBody');
@@ -4051,7 +4070,8 @@ async function renderAdminBody(leagues, league, me) {
   if (memAddBtn) memAddBtn.onclick = () => {
     const slot = document.getElementById('mem-add-slot');
     if (!slot) return;
-    if (slot.innerHTML) { slot.innerHTML = ''; return; }
+    if (panelToggleClose(slot)) return;
+    closeOtherAdminPanels(slot);
     slot.innerHTML = `<div class="card">
       <h3>Add a member</h3>
       <p class="fineprint">Add someone yourself — a walk-in at the YMCA, for example — instead of them signing up. Same record as Become a Member; their Edit form (including Add to league) works as normal after this.</p>
@@ -4165,10 +4185,19 @@ async function renderAdminBody(leagues, league, me) {
   body.querySelectorAll('button[data-mem-edit]').forEach((b) => {
     b.onclick = async () => {
       const slot = document.getElementById(`mem-edit-${b.dataset.memEdit}`);
+      if (!slot) return;
+      // Toggle: a second click closes the form — checked before the
+      // fetch, so closing is instant and costs no request. A click
+      // while the first open is still loading cancels it instead of
+      // opening a second copy (the opening marker).
+      if (panelToggleClose(slot)) return;
+      closeOtherAdminPanels(slot);
+      slot.dataset.opening = '1';
       const { members } = await api('/api/admin/members');
+      if (!slot.dataset.opening) return;
+      delete slot.dataset.opening;
       const m = members.find((x) => x.id === +b.dataset.memEdit);
       if (!m) return;
-      closeOtherMemberEdits(slot);
       const v = (x) => (x == null ? '' : esc(x));
       slot.innerHTML = `<div class="card">
         <p class="fineprint">Member since ${fmtDateShort(m.joined_at)} · Last updated ${m.updated_at ? fmtDateShort(m.updated_at) : '—'}</p>
@@ -4537,7 +4566,17 @@ async function renderAdminBody(leagues, league, me) {
   body.querySelectorAll('button[data-p-startrank]').forEach((b) => {
     b.onclick = async () => {
       const slot = document.getElementById(`p-edit-${b.dataset.pStartrank}`);
+      if (!slot) return;
+      // Toggle: a second click closes the card — checked before the
+      // fetch, so closing is instant and costs no request. A click
+      // while the first open is still loading cancels it instead of
+      // opening a second copy (the opening marker).
+      if (panelToggleClose(slot)) return;
+      closeOtherAdminPanels(slot);
+      slot.dataset.opening = '1';
       const { roster } = await api(`/api/leagues/${league.id}/roster`);
+      if (!slot.dataset.opening) return;
+      delete slot.dataset.opening;
       const p = roster.find((x) => x.person_id === +b.dataset.pStartrank);
       if (!p) return;
       slot.innerHTML = `<div class="card">
