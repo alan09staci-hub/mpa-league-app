@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check-in sheet — MPA</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #f2f2f2; color: #111; }
+  .page { max-width: 820px; margin: 0 auto; background: #fff; padding: 28px 32px 24px; }
+  h1 { font-size: 26px; margin: 0 0 2px; }
+  .sub { font-size: 16px; color: #444; margin: 0 0 4px; }
+  .addr { font-size: 14px; color: #555; margin: 0 0 14px; }
+  .note { font-size: 15px; background: #fff8e1; border: 1px solid #f0b429; border-radius: 8px; padding: 10px 12px; margin: 0 0 16px; }
+  .note.final { background: #eaf7ea; border-color: #22a04a; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 16px; }
+  .toolbar button { font-size: 16px; font-weight: 700; padding: 10px 18px; border: 0; border-radius: 8px; background: #f0b429; color: #111; cursor: pointer; }
+  .toolbar .nights { font-size: 14px; }
+  .toolbar .nights a { color: #0e7c7b; margin-right: 10px; }
+  .court { margin: 0 0 22px; page-break-inside: avoid; }
+  .court h2 { font-size: 19px; margin: 0 0 6px; padding-bottom: 4px; border-bottom: 2px solid #111; }
+  .court h2 span { font-weight: 400; color: #555; font-size: 15px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 2px; border-bottom: 1px solid #ddd; font-size: 18px; }
+  .row .rank { width: 28px; color: #777; font-size: 15px; text-align: right; }
+  .row .name { flex: 1; font-weight: 600; }
+  .row .box { width: 30px; height: 30px; border: 2px solid #111; border-radius: 4px; flex: none; }
+  .footer { font-size: 13px; color: #666; margin-top: 6px; }
+  .error { font-size: 16px; color: #b00020; }
+  .loading { font-size: 16px; color: #555; }
+  @media print {
+    body { background: #fff; }
+    .page { max-width: none; padding: 0; }
+    .toolbar, .note.draft { display: none !important; }
+    .row { font-size: 17px; padding: 6px 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div id="sheet"><p class="loading">Loading the check-in sheet…</p></div>
+</div>
+<script>
+'use strict';
+// ---------- Sheet courts ----------
+// Extracted by scripts/test-check-in-sheet.js — keep the markers.
+// partitionCourts — copied verbatim from server/lib/schedule.js (the live
+// app's court split). Court 1 is exactly the top 5, and the rest split
+// evenly with extras on the LAST courts; it falls back to the even split
+// (extras on the first courts) when the rest cannot form courts of 4–6.
+// Courts are assigned by standings order, top players on Court 1, same
+// court all session. 4 on a court = 4 games to 15 (Game 4 repeats Game 1),
+// 5 = games to 15, 6 = games to 10.
+function partitionCourts(playersInOrder) {
+  const n = playersInOrder.length;
+  if (n < 4) return { courts: [], warnings: [`Only ${n} player(s) opted in — at least 4 are needed for a court.`] };
+  const courtCount = Math.ceil(n / 6);
+  // Court 1 rule: Court 1 is exactly the top 5, and the rest split evenly
+  // with extras on the LAST courts. It applies only when the rest can form
+  // courts of 4-6; otherwise fall back to the even split (extras on the
+  // first courts), which is what n = 4, 6, 7, 8, 12, 36 (and 18, 24, 30)
+  // need. A single court (n = 4, 5, 6) is the fallback too.
+  let sizes = [];
+  if (courtCount > 1) {
+    const rest = n - 5;
+    const restCourts = courtCount - 1;
+    if (rest >= 4 * restCourts && rest <= 6 * restCourts) {
+      sizes.push(5);
+      const base = Math.floor(rest / restCourts);
+      const rem = rest % restCourts;
+      for (let c = 0; c < restCourts; c++) {
+        sizes.push(base + (c >= restCourts - rem ? 1 : 0));
+      }
+    }
+  }
+  if (!sizes.length) {
+    const base = Math.floor(n / courtCount);
+    const rem = n % courtCount;
+    for (let c = 0; c < courtCount; c++) {
+      sizes.push(base + (c < rem ? 1 : 0));
+    }
+  }
+  const courts = [];
+  const warnings = [];
+  let i = 0;
+  for (let c = 0; c < courtCount; c++) {
+    const size = sizes[c];
+    const members = playersInOrder.slice(i, i + size);
+    i += size;
+    if (size < 4) {
+      warnings.push(
+        `Court ${c + 1} would have only ${size} player(s) — courts need 4–6. Those players have no matches; add a walk-in or remove a player.`
+      );
+    }
+    courts.push(members);
+  }
+  return { courts, warnings };
+}
+// sheetCourts — which courts the sheet prints. Prefer the server's stored
+// schedule (data.groups) whenever it exists: the stored schedule is the
+// source of truth and reflects rebuilds and walk-ins, and the group players
+// carry no rank, so the rank is looked up from the opted-in list. Only
+// when groups is empty (schedule not built yet — a draft before the
+// deadline) fall back to the local split on the opted-in list.
+function sheetCourts(playing, groups) {
+  if (groups && groups.length) {
+    const rankByPerson = new Map((playing || []).map((p) => [p.person_id, p.rank]));
+    return {
+      courts: groups.slice().sort((a, b) => a.court - b.court).map((g) =>
+        (g.players || []).map((p) => ({ person_id: p.person_id, name: p.name, rank: rankByPerson.get(p.person_id) ?? p.rank ?? null }))),
+      warnings: [],
+    };
+  }
+  return partitionCourts(playing || []);
+}
+// ---------- /Sheet courts ----------
+const TARGET = { 4: 20, 5: 15, 6: 10 };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const params = new URLSearchParams(location.search);
+const leagueId = params.get('league') || '5';
+
+function fmtDate(dateStr) {
+  const d = new Date(dateStr + 'T12:00:00-05:00');
+  return new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(d);
+}
+function fmtTime(startsAt) {
+  return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(startsAt));
+}
+
+async function load() {
+  const el = document.getElementById('sheet');
+  try {
+    const leagueRes = await fetch('/api/leagues/' + encodeURIComponent(leagueId));
+    if (!leagueRes.ok) throw new Error('league ' + leagueRes.status);
+    const league = await leagueRes.json();
+    const sessionId = params.get('session') || league.currentSessionId;
+    const res = await fetch('/api/leagues/' + encodeURIComponent(leagueId) + '/sessions/' + encodeURIComponent(sessionId));
+    if (!res.ok) throw new Error('session ' + res.status);
+    const data = await res.json();
+    const playing = (data.playing || []).slice().sort((a, b) => (a.rank || 0) - (b.rank || 0));
+    const session = data.session || {};
+    const leagueName = (data.league && data.league.name) || league.name || 'League';
+    const nightNo = session.session_number || '';
+    const deadline = data.window && data.window.deadlineAt ? new Date(data.window.deadlineAt) : null;
+    const now = new Date();
+    const final = deadline ? now >= deadline : true;
+    const { courts, warnings } = sheetCourts(playing, data.groups);
+    const visible = (league.sessions || []).filter((s) => !s.auto_filled);
+    const nightLinks = visible.map((s) =>
+      `<a href="?league=${esc(leagueId)}&session=${esc(s.id)}">Night ${esc(s.session_number)}</a>`).join('');
+    let html = '';
+    html += `<h1>${esc(leagueName)} — Check-in</h1>`;
+    html += `<p class="sub">Night ${esc(nightNo)} · ${esc(fmtDate(session.date))} · ${esc(fmtTime(session.starts_at))}</p>`;
+    html += `<p class="addr">YMCA, 601 26th Ave SE, Moultrie, GA 31768</p>`;
+    html += `<div class="toolbar"><button onclick="window.print()">Print this sheet</button><span class="nights">${nightLinks}</span></div>`;
+    if (!final && deadline) {
+      html += `<p class="note draft">Draft — opt-in closes ${esc(fmtTime(deadline))} and courts are set then. Print after ${esc(fmtTime(deadline))} for the final sheet.</p>`;
+    } else {
+      html += `<p class="note final">Final — opt-in closed, courts are set. Check each player off as they arrive.</p>`;
+    }
+    if (warnings.length) html += `<p class="note">${warnings.map(esc).join('<br>')}</p>`;
+    if (!courts.length) {
+      html += `<p class="error">Not enough players opted in to build courts yet — at least 4 needed.</p>`;
+    }
+    courts.forEach((members, ci) => {
+      const target = TARGET[members.length] || '';
+      html += `<div class="court"><h2>Court ${ci + 1} <span>· ${members.length} players${target ? ' · games to ' + target : ''}</span></h2>`;
+      members.forEach((p) => {
+        html += `<div class="row"><span class="rank">${esc(p.rank)}</span><span class="name">${esc(p.name)}</span><span class="box"></span></div>`;
+      });
+      html += `</div>`;
+    });
+    const np = (data.notPlaying || []).length;
+    html += `<p class="footer">${playing.length} opted in · ${np} on the roster not opted in · printed ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(now)}</p>`;
+    el.innerHTML = html;
+    document.title = `${leagueName} — Night ${nightNo} check-in`;
+  } catch (e) {
+    el.innerHTML = `<p class="error">Could not load the sheet (${esc(e.message)}). The app can take about 30 seconds to wake up — wait a moment and refresh.</p>`;
+  }
+}
+load();
+</script>
+</body>
+</html>

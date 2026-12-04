@@ -781,7 +781,6 @@ function route() {
   if (parts[0] === 'myleagues') return renderMyLeagues();
   if (parts[0] === 'dashboard') return renderDashboard();
   if (parts[0] === 'profile') return renderProfile();
-  if (parts[0] === 'league' && parts[2] === 'game' && parts[3] && parts[4] === 'sheet') return renderCourtSheet(+parts[1], +parts[3]);
   if (parts[0] === 'league' && parts[2] === 'game' && parts[3]) return renderGameDay(+parts[1], +parts[3]);
   if (parts[0] === 'league' && parts[1]) return renderLeague(+parts[1]);
   return renderRoot();
@@ -3243,7 +3242,7 @@ async function renderAdminBody(leagues, league, me) {
         <button class="btn secondary" id="gt-alldays">All Game Days</button>
       </div>
       <p class="fineprint" id="gt-msg"></p>
-      <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Rebuilding keeps scores where the same four players stay together. Reopen removes the rank snapshot so a finished night can be corrected and finished again. The Court Sheet lists each court with its players and a check-off box by every name — print it before the night.</p>
+      <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Rebuilding keeps scores where the same four players stay together. Reopen removes the rank snapshot so a finished night can be corrected and finished again. The Court Sheet prints the check-in sheet — each court with its players and a check-off box by every name, no games or scores — print it before the night.</p>
       <h3>Move a game day</h3>
       ${moveHtml}
       <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week.</p>`;
@@ -4665,7 +4664,7 @@ async function renderAdminBody(leagues, league, me) {
       location.hash = `#/league/${league.id}/game/${sid()}?view=organizer`;
     };
     document.getElementById('gt-sheet').onclick = () => {
-      location.hash = `#/league/${league.id}/game/${sid()}/sheet`;
+      window.open(`/check-in-sheet.html?league=${league.id}&session=${sid()}`, '_blank');
     };
     document.getElementById('gt-alldays').onclick = async () => {
       const l = await api(`/api/leagues/${league.id}`);
@@ -5729,52 +5728,6 @@ async function renderProfile() {
         renderProfile();
       } catch (e) { err.textContent = e.message; }
     };
-  } catch (e) {
-    app.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
-  }
-}
-
-// ---------- printable Court Sheet ----------
-async function renderCourtSheet(leagueId, sessionId) {
-  app.innerHTML = `<p class="muted">Loading court sheet…</p>`;
-  try {
-    const id = getIdentity();
-    const viewer = id ? `?viewer=${id.personId}` : '';
-    const data = await api(`/api/leagues/${leagueId}/sessions/${sessionId}${viewer}`);
-    if (!data.isAdmin) {
-      app.innerHTML = `<div class="card"><h2>Court Sheet</h2>
-        <p class="muted">Court sheets are printed from Admin (Admin → Game day tools → Court Sheet) or from the Organizer view.</p>
-        <p><a href="#/league/${leagueId}/game/${sessionId}">← Back to game day</a></p></div>`;
-      return;
-    }
-    const { league, session, groups, matches } = data;
-    const names = new Map();
-    [...data.playing, ...data.notPlaying].forEach((p) => names.set(p.person_id, p.name));
-    const gamesByCourt = {};
-    for (const m of matches || []) {
-      if (m.kind !== 'match') continue;
-      (gamesByCourt[m.court] = gamesByCourt[m.court] || []).push(m);
-    }
-    app.innerHTML = `
-      <div class="sheet">
-        <div class="btnrow"><button class="btn" id="printBtn">🖨 Print</button>
-        <a class="btn secondary" href="#/admin">Back to Admin</a></div>
-        <h1>${esc(league.name)} — Court Sheet</h1>
-        <p><strong>Session ${session.session_number}</strong> · ${fmtDateTime(session.starts_at)}<br>
-        ${esc(league.location)} · Games to 15 (60 points per player per session)</p>
-        ${(groups || []).map((g) => `
-          <div class="court-sheet">
-            <h2>Court ${g.court}</h2>
-            ${g.players.map((p) => `<div class="check-row"><span class="box">☐</span> ${esc(p.name)}</div>`).join('')}
-            <h3>Matches</h3>
-            ${(gamesByCourt[g.court] || []).map((m) => {
-              const t1 = `${esc(names.get(m.team1_p1) || '—')} & ${esc(names.get(m.team1_p2) || '—')}`;
-              const t2 = `${esc(names.get(m.team2_p1) || '—')} & ${esc(names.get(m.team2_p2) || '—')}`;
-              return `<div class="sheet-match">Round ${m.round}: ${t1} vs ${t2} &nbsp; ____ – ____</div>`;
-            }).join('') || '<p class="muted">No matches yet.</p>'}
-          </div>`).join('') || '<p class="muted">No schedule yet — build it from Admin → Game day tools.</p>'}
-      </div>`;
-    document.getElementById('printBtn').onclick = () => window.print();
   } catch (e) {
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
   }
