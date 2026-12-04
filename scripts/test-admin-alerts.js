@@ -316,24 +316,32 @@ function makeSeenPool() {
   check(fns.alertTotal({}) === 0, 'empty alerts: total zero');
   check(fns.alertTotal({ newMembers: 1, regsWaiting: 2, membersWaiting: 1, rrNew: 3 }) === 7, 'total sums the four counts');
 
-  // --- row-tag rules mirror the server ---
+  // --- row-tag rules: RR rows mirror the server (marker-based); member
+  // rows use a rolling 24-hour window, so opening the Members section —
+  // which clears the seen marker — does not erase the highlight from the
+  // very row Alan opened it to find (Patti Merdian, 2026-12-04).
   {
     const seen = '2026-12-04T10:00:00.000Z';
-    check(fns.isNewMemberRow({ joined_at: '2026-12-04T10:42:57.000Z' }, seen), 'member row joined after the marker: new');
-    check(!fns.isNewMemberRow({ joined_at: '2026-12-04T09:00:00.000Z' }, seen), 'member row joined before: not new');
-    check(!fns.isNewMemberRow({ joined_at: '2026-12-04T10:42:57.000Z' }, null), 'member row, null marker: not new');
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    check(fns.isNewMemberRow({ joined_at: oneHourAgo }), 'member row joined 1 hour ago: new');
+    check(!fns.isNewMemberRow({ joined_at: twentyFiveHoursAgo }), 'member row joined 25 hours ago: not new');
+    check(!fns.isNewMemberRow({}), 'member row with no joined_at: not new');
+    check(!fns.isNewMemberRow(null), 'null member row: not new');
     check(fns.isNewRrRow({ person1_id: 5, created_at: '2026-12-04T11:00:00.000Z' }, seen), 'rr team row after the marker: new');
     check(!fns.isNewRrRow({ person1_id: null, created_at: '2026-12-04T11:00:00.000Z' }, seen), 'rr hand-added team row: never new');
     check(fns.isNewRrRow({ person_id: 5, created_at: '2026-12-04T11:00:00.000Z' }, seen), 'rr solo / rotating row after the marker: new');
     check(!fns.isNewRrRow({ person_id: 5, created_at: '2026-12-04T09:00:00.000Z' }, seen), 'rr row before the marker: not new');
   }
-  // --- the is-new row highlight reads the same rule: a row joined after
-  // the midnight-today marker gets the green row + green name, one joined
-  // before it does not.
+  // --- the is-new row highlight reads the 24-hour rule: a row joined in
+  // the last day gets the green row + green name, one joined earlier does
+  // not — and the highlight does not depend on the seen marker, so it
+  // survives opening the section (the Patti Merdian case).
   {
-    const midnightToday = '2026-12-04T05:00:00.000Z';
-    check(fns.isNewMemberRow({ joined_at: '2026-12-04T15:42:57.655Z' }, midnightToday), 'is-new: Juan (joined today) gets the highlighted row');
-    check(!fns.isNewMemberRow({ joined_at: '2026-12-03T21:59:54.153Z' }, midnightToday), 'is-new: a Dec 3 join does not get the highlighted row');
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    check(fns.isNewMemberRow({ joined_at: oneHourAgo }), 'is-new: a join 1 hour ago gets the highlighted row');
+    check(!fns.isNewMemberRow({ joined_at: twentyFiveHoursAgo }), 'is-new: a join 25 hours ago does not get the highlighted row');
   }
   check(fns.newTagHtml().includes('NEW') && fns.newTagHtml().includes('class="new-tag"'), 'new tag reads NEW with the new-tag class');
 
@@ -482,7 +490,8 @@ function makeSeenPool() {
   check(appJs.includes('membersTotalBadgeHtml(members.length)'), 'Members header shows the total member count');
   check(appJs.includes('playersTotalBadgeHtml(roster.length)'), 'Players header shows the total roster count');
   check(appJs.includes('regsTotalBadgeHtml(registrations.length)'), 'Registrations header shows the total sign-up count');
-  check(appJs.includes('isNewMemberRow(m, alerts.membersSeenAt)'), 'member rows are tagged from the seen marker');
+  check(appJs.includes('isNewMemberRow(m)'), 'member rows are tagged from the 24-hour rule, not the seen marker');
+  check(!appJs.includes('isNewMemberRow(m, alerts.membersSeenAt)'), 'member rows no longer read the seen marker (it clears on open)');
   check(appJs.includes("person-row${isNew ? ' is-new' : ''}"), 'new member rows carry the is-new class on the row');
   check(appJs.includes('isNewRrRow(t, rrSeenAt)'), 'RR team rows are tagged from the seen marker');
   check(appJs.includes('isNewRrRow(s, rrSeenAt)'), 'RR solo rows are tagged from the seen marker');

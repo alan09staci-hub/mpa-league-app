@@ -2754,12 +2754,18 @@ function alertTotal(a) {
   if (!a) return 0;
   return (a.newMembers || 0) + (a.regsWaiting || 0) + (a.membersWaiting || 0) + (a.rrNew || 0);
 }
-// Row-tag rules — the same "unseen" set the badge counts come from.
-// A row is new when it was created after the section's seen marker;
-// a null marker means nothing is new.
-function isNewMemberRow(member, membersSeenAt) {
-  if (!member || !membersSeenAt || !member.joined_at) return false;
-  return new Date(member.joined_at).getTime() > new Date(membersSeenAt).getTime();
+// Row-tag rules. The Round Robin rows use the same "unseen" set the badge
+// counts come from (created after the section's seen marker). The MEMBER
+// rows do NOT — they use a rolling 24-hour window instead. The seen
+// marker is cleared the moment Alan opens the Members section, which used
+// to erase the highlight from the very row he opened the section to find
+// (Patti Merdian, joined 2026-12-04 14:21, showed "nothing" — Alan,
+// 2026-12-04). A member who joined in the last 24 hours stays highlighted
+// (green row + NEW tag) no matter how often the section is opened; the
+// badge count still comes from the marker and still clears on open.
+function isNewMemberRow(member) {
+  if (!member || !member.joined_at) return false;
+  return Date.now() - new Date(member.joined_at).getTime() < 24 * 60 * 60 * 1000;
 }
 function isNewRrRow(row, rrSeenAt) {
   if (!row || !rrSeenAt || !row.created_at) return false;
@@ -3012,7 +3018,7 @@ async function renderAdminBody(leagues, league, me) {
   membersHtml = members.map((m) => {
     const wl = waitingLeagueNamesForMember(m, movedRegs);
     const waitingTag = wl.length ? ` <span class="waiting-tag">Waiting for ${esc(wl.join(', '))}</span>` : '';
-    const isNew = isNewMemberRow(m, alerts.membersSeenAt);
+    const isNew = isNewMemberRow(m);
     const newTag = isNew ? newTagHtml() : '';
     return `
     <div class="person-row${isNew ? ' is-new' : ''}" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${newTag}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
