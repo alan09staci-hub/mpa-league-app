@@ -31,6 +31,7 @@ const {
   isNewMember,
   isNewRrSignup,
   getSeenAt,
+  ensureSeenAt,
   markSeen,
   computeAlertCounts,
 } = alertsLib;
@@ -150,19 +151,79 @@ function makeSeenPool() {
     try { await markSeen(pool, 'nope'); } catch (e) { threw = e; }
     check(threw && /kind must be/.test(threw.message), 'bad kind is rejected');
   }
-  // --- computeAlertCounts with a fake pool: new member counts until seen, then stops ---
-  function makeAlertsPool({ membersSeenAt, rrSeenAt, newMemberCount, teamCount, soloCount, rotCount }) {
-    return {
+  // --- The initial-marker rule (Alan, 2026-12-04): a marker is first
+  // created at the CURRENT time, never null and never the beginning of
+  // time — only joins after the badges go live count as new. Marvin
+  // Powell joined Nov 22 and was only discovered Dec 4: he sits before
+  // the marker and must NOT light the badge.
+  {
+    const marker = '2026-12-04T12:00:00.000Z';
+    check(!isNewMember({ joined_at: '2026-11-22T10:00:00.000Z' }, marker), 'Marvin Powell (joined Nov 22) is before the marker: not new');
+    check(!isNewMember({ joined_at: '2026-12-04T10:42:57.000Z' }, marker), 'Juan cacho (joined 10:42, before the badges went live) is not new either');
+    check(isNewMember({ joined_at: '2026-12-04T12:30:00.000Z' }, marker), 'a join after the marker counts as new');
+  }
+  {
+    const mig027 = fs.readFileSync(require.resolve('../server/migrations/027_admin_seen.sql'), 'utf8');
+    check(mig027.includes("VALUES ('members', now()), ('rr', now())"), 'migration 027 seeds both markers to now() — only joins after the deploy count');
+    check(mig027.includes('ON CONFLICT (kind) DO NOTHING'), 'migration 027 never rewinds a marker on re-run');
+  }
+  // --- ensureSeenAt: a missing marker is created at now() on first read ---
+  {
+    const pool = makeSeenPool();
+    let inserts = 0;
+    const counting = { async query(sql, params) { if (sql.startsWith('INSERT INTO admin_seen')) inserts++; return pool.query(sql, params); } };
+    check((await ensureSeenAt(counting, 'members')) === '2026-12-04T12:00:00.000Z', 'missing marker: first read creates it at now()');
+    check(inserts === 1, 'missing marker: exactly one insert');
+    check((await ensureSeenAt(counting, 'members')) === '2026-12-04T12:00:00.000Z', 'marker reads back the same value');
+    check(inserts === 1, 'existing marker: no second insert');
+  }
+  {
+    // Lost the race: the INSERT returns no rows (another writer won),
+    // so the re-read picks up the winner's marker instead of failing.
+    let calls = 0;
+    const racy = {
       async query(sql, params) {
         if (sql.startsWith('SELECT seen_at FROM admin_seen')) {
-          const kind = params[0];
-          const v = kind === 'members' ? membersSeenAt : rrSeenAt;
+          calls++;
+          return { rows: calls >= 2 ? [{ seen_at: '2026-12-04T12:00:00.000Z' }] : [] };
+        }
+        if (sql.startsWith('INSERT INTO admin_seen')) return { rows: [] };
+        throw new Error(`unexpected SQL: ${sql}`);
+      },
+    };
+    check((await ensureSeenAt(racy, 'rr')) === '2026-12-04T12:00:00.000Z', 'lost INSERT race: re-read returns the winner’s marker');
+  }
+  // --- computeAlertCounts with a fake pool: new member counts until seen, then stops ---
+  // Date-aware: the count queries count joins with a timestamp after the
+  // marker ($1), so a "missing marker" case genuinely tests the flood —
+  // the pool holds the whole history and the marker decides what counts.
+  function makeAlertsPool({ membersSeenAt, rrSeenAt, memberJoins = [], rrJoins = {} }) {
+    const seen = { members: membersSeenAt || null, rr: rrSeenAt || null };
+    const NOW = '2026-12-04T12:00:00.000Z'; // the simulated "now()" for a first-read init
+    return {
+      seen,
+      async query(sql, params = []) {
+        if (sql.startsWith('SELECT seen_at FROM admin_seen')) {
+          const v = seen[params[0]];
           return { rows: v ? [{ seen_at: v }] : [] };
         }
-        if (sql.includes('FROM members WHERE joined_at')) return { rows: [{ n: newMemberCount }] };
-        if (sql.includes('FROM rr_teams')) return { rows: [{ n: teamCount }] };
-        if (sql.includes('FROM rr_solos')) return { rows: [{ n: soloCount }] };
-        if (sql.includes('FROM rr_rot_players')) return { rows: [{ n: rotCount }] };
+        if (sql.startsWith('INSERT INTO admin_seen')) {
+          const kind = params[0];
+          if (!seen[kind]) seen[kind] = NOW;
+          return { rows: [{ seen_at: seen[kind] }] };
+        }
+        if (sql.includes('FROM members WHERE joined_at')) {
+          return { rows: [{ n: memberJoins.filter((j) => j > params[0]).length }] };
+        }
+        if (sql.includes('FROM rr_teams')) {
+          return { rows: [{ n: (rrJoins.teams || []).filter((j) => j > params[0]).length }] };
+        }
+        if (sql.includes('FROM rr_solos')) {
+          return { rows: [{ n: (rrJoins.solos || []).filter((j) => j > params[0]).length }] };
+        }
+        if (sql.includes('FROM rr_rot_players')) {
+          return { rows: [{ n: (rrJoins.rot || []).filter((j) => j > params[0]).length }] };
+        }
         if (sql.includes('FROM registrations r JOIN leagues')) return { rows: [
           { person_id: 7, name: 'Mia', status: 'pending', roster_count: 36, max_players: 36 },
           { person_id: 8, name: 'Ned', status: 'confirmed', roster_count: 3, max_players: 36 },
@@ -177,24 +238,31 @@ function makeSeenPool() {
   {
     const pool = makeAlertsPool({
       membersSeenAt: '2026-12-04T10:00:00.000Z', rrSeenAt: '2026-12-04T10:00:00.000Z',
-      newMemberCount: 1, teamCount: 2, soloCount: 1, rotCount: 0,
+      memberJoins: ['2026-12-04T10:42:57.000Z', '2026-12-04T09:00:00.000Z'],
+      rrJoins: { teams: ['2026-12-04T11:00:00.000Z', '2026-12-04T11:30:00.000Z'], solos: ['2026-12-04T11:15:00.000Z'], rot: [] },
     });
     const a = await computeAlertCounts(pool);
-    check(a.newMembers === 1, 'one member joined after the marker: newMembers 1');
+    check(a.newMembers === 1, 'one member joined after the marker: newMembers 1 (the 09:00 join does not count)');
     check(a.rrNew === 3, 'rrNew sums teams + solos + rotating players (2 + 1 + 0)');
     check(a.regsWaiting === 1 && a.membersWaiting === 1, 'waiting counts from the shared query');
     check(a.total === 6, 'total sums everything (1 + 1 + 1 + 3)');
     check(a.membersSeenAt === '2026-12-04T10:00:00.000Z', 'membersSeenAt rides along for row tagging');
   }
   {
-    // No markers at all: nothing counts as new (no false alarm for old joins).
-    const pool = makeAlertsPool({
-      membersSeenAt: null, rrSeenAt: null,
-      newMemberCount: 99, teamCount: 99, soloCount: 99, rotCount: 99,
-    });
+    // No markers at all: the first read creates both at now() — the whole
+    // history (Marvin Nov 22, a Dec 3 join, a Dec 4 11:00 join) stays
+    // uncounted, and only joins after that moment count from then on.
+    const memberJoins = ['2026-11-22T10:00:00.000Z', '2026-12-03T09:00:00.000Z', '2026-12-04T11:00:00.000Z'];
+    const pool = makeAlertsPool({ membersSeenAt: null, rrSeenAt: null, memberJoins, rrJoins: { teams: ['2026-12-03T09:00:00.000Z'] } });
     const a = await computeAlertCounts(pool);
-    check(a.newMembers === 0 && a.rrNew === 0, 'missing markers: new counts are zero, not the whole history');
+    check(a.newMembers === 0 && a.rrNew === 0, 'missing markers: first read initializes them at now(), so the whole history counts as zero — no flood');
     check(a.total === 2, 'only the waiting counts remain in the total');
+    check(pool.seen.members === '2026-12-04T12:00:00.000Z' && pool.seen.rr === '2026-12-04T12:00:00.000Z', 'missing markers: both rows now exist at now()');
+    check(a.membersSeenAt === '2026-12-04T12:00:00.000Z', 'the created marker rides along for row tagging');
+    memberJoins.push('2026-12-04T12:30:00.000Z');
+    const b = await computeAlertCounts(pool);
+    check(b.newMembers === 1, 'a join after the initialized marker counts on the next read');
+    check(pool.seen.members === '2026-12-04T12:00:00.000Z', 'the initialized marker is not re-created on later reads');
   }
 
   // ---------------------------------------------------------------- client

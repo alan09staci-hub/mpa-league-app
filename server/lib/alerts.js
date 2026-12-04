@@ -96,10 +96,30 @@ function isNewRrSignup(row, rrSeenAt) {
 // ---- Seen markers (admin_seen table, migration 027) ----
 // One shared marker per kind — Alan is the only admin. A missing marker
 // means "nothing is new": the migration seeds both to now(), so joins
-// from before this feature went live never light the badge.
+// from before this feature went live never light the badge. A marker is
+// NEVER initialized to the beginning of time — if the row is missing
+// for any reason, the first read creates it at now(), so only joins
+// after that moment count. (Marvin Powell, who joined Nov 22 and was
+// only discovered Dec 4, sits before the marker and is not "new".)
 async function getSeenAt(pool, kind) {
   const { rows } = await pool.query('SELECT seen_at FROM admin_seen WHERE kind = $1', [kind]);
   return rows.length ? rows[0].seen_at : null;
+}
+
+// First read for a kind with no row yet: create the marker at now().
+// Race-safe — ON CONFLICT DO NOTHING, and the loser's re-read picks up
+// the winner's row. Returns the marker in effect.
+async function ensureSeenAt(pool, kind) {
+  const existing = await getSeenAt(pool, kind);
+  if (existing) return existing;
+  const { rows } = await pool.query(
+    `INSERT INTO admin_seen (kind, seen_at) VALUES ($1, now())
+     ON CONFLICT (kind) DO NOTHING
+     RETURNING seen_at`,
+    [kind]
+  );
+  if (rows.length) return rows[0].seen_at;
+  return getSeenAt(pool, kind);
 }
 
 async function markSeen(pool, kind) {
@@ -114,8 +134,11 @@ async function markSeen(pool, kind) {
 }
 
 // ---- Full alerts payload (DB) ----
+// ensureSeenAt on both kinds: a missing marker is created at now() on
+// first read, so the counts below can never see a null marker — and
+// never count the whole history as new.
 async function computeAlertCounts(pool) {
-  const membersSeenAt = await getSeenAt(pool, 'members');
+  const membersSeenAt = await ensureSeenAt(pool, 'members');
   let newMembers = 0;
   if (membersSeenAt) {
     const { rows } = await pool.query(
@@ -124,7 +147,7 @@ async function computeAlertCounts(pool) {
     );
     newMembers = rows[0].n;
   }
-  const rrSeenAt = await getSeenAt(pool, 'rr');
+  const rrSeenAt = await ensureSeenAt(pool, 'rr');
   let rrNew = 0;
   if (rrSeenAt) {
     const [{ rows: teamRows }, { rows: soloRows }, { rows: rotRows }] = await Promise.all([
@@ -154,6 +177,7 @@ module.exports = {
   isNewMember,
   isNewRrSignup,
   getSeenAt,
+  ensureSeenAt,
   markSeen,
   computeAlertCounts,
 };
