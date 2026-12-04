@@ -1674,9 +1674,9 @@ async function renderStandingsTab(league, sessions, currentSessionId, id) {
         </table>
       </div>
     </div>
-    <div class="rule-box"><strong>This league has a 20% Max Movement Rule.</strong>
-      Max Movement per player this week is ${mm}.
-      Y marks a player who moved ${mm} or more spots up or down this week. Otherwise N.<br>
+    <div class="rule-box">This league has a <strong>20%</strong> Max Movement Rule.<br>
+      Max Movement per player this week is <strong>${mm}</strong>.<br>
+      * This player would have hit their Max Movement although other players, because of their Max Movement, prevented them from moving anymore <strong>OR</strong> they did not play the current week. Absent players <strong>CANNOT</strong> move up.<br>
       <span class="muted">Miss penalty: 1st miss free, 2nd miss 2.5 points off E/P Diff%, 3rd 5.0, each further miss +2.5.
       Only sessions after joining the roster count.</span></div>
     <div class="footer-box">

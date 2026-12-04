@@ -446,11 +446,12 @@ function unitStandings() {
   });
   const pRow = rows2.find((r) => r.person_id === 3);
   check('absent P (raw 2nd) is held at rank 3', pRow.rank === 3, JSON.stringify(pRow));
-  // maxMove here is floor(0.2 * 2 attendees) = 0, so the >= comparison for
-  // Y holds trivially (0 >= 0) — P is Y, and every ranked player is Y on
-  // a night this small. Do not "fix" this to N: the rule-box text (Y marks
-  // a player who moved maxMove or more spots) gives Y when maxMove is 0.
-  check('absent P is flagged Y', pRow.maxMvmt === 'Y', JSON.stringify(pRow));
+  // Absent players are flagged '*' — the rule box says "Absent players
+  // CANNOT move up" and '*' marks a player who did not play the current
+  // week (or was blocked short of the max by other players' caps).
+  // maxMove here is floor(0.2 * 2 attendees) = 0, so the cap holds P
+  // at rank 3 exactly.
+  check('absent P is flagged *', pRow.maxMvmt === '*', JSON.stringify(pRow));
   check('ranks stay 1..3', rows2.map((r) => r.rank).sort().join(',') === '1,2,3',
     rows2.map((r) => `${r.name}:${r.rank}`).join(', '));
   const bestRow = rows2.find((r) => r.person_id === 2);

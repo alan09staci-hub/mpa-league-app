@@ -6,16 +6,17 @@
 //   further +2.5. Only sessions on/after the day the player joined the
 //   roster count. Admin can add a manual adjustment on top.
 //   Max Movement Rule: 20% of the players opted in for the latest night,
-//   floored (5 for a 27-player night). No player who played that night
-//   moves more than that many spots from their previous rank in one
-//   week — the rank is capped, by a uniform matching over all players:
-//   each player takes a rank inside [previous - maxMove, previous +
-//   maxMove], nearest their raw rank (played) or their previous rank
-//   (sat out). The Y flag marks a player who moved the maximum (exactly
-//   maxMove spots) in either direction; otherwise N. A player who sat
-//   out is matched in the same windows, so their own movement stays
-//   within the cap too. With fewer than 5 opted in, maxMove is 0 and
-//   the standings are exactly the previous ranking.
+//   floored (5 for a 27-player night). No player moves more than that
+//   many spots from their previous rank in one week — the rank is
+//   capped, by a uniform matching over all players. A player who played
+//   takes a rank inside [previous - maxMove, previous + maxMove],
+//   nearest their raw rank. A player who sat out takes a rank inside
+//   [previous, previous + maxMove] — absent players CANNOT move up —
+//   nearest their previous rank. The Max Mvmt flag is Y for a player
+//   who moved exactly maxMove spots, '*' for a player who did not play
+//   that week or whose raw rank was blocked short of the max by other
+//   players' caps, otherwise N. With fewer than 5 opted in, maxMove
+//   is 0 and the standings are exactly the previous ranking.
 //   First game night seeding: by DUPR rating, highest to lowest, until
 //   the first session is completed; then E/P governs. The seed order is
 //   also the "Previous" rank for the first completed night (there is no
@@ -162,9 +163,11 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
 
   // Assign final ranks with the cap, by uniform bipartite matching over
   // all players. Each player's preference list is the ranks inside their
-  // window [previous - maxMove, previous + maxMove], nearest first —
-  // nearest their raw rank if they played the latest night, nearest
-  // their previous rank if they sat out (ties go to the lower rank).
+  // window, nearest first — nearest their raw rank if they played the
+  // latest night, nearest their previous rank if they sat out (ties go
+  // to the lower rank). Played players window [previous - maxMove,
+  // previous + maxMove]; sat-out players window [previous,
+  // previous + maxMove] — absent players CANNOT move up.
   // Players with no previous rank (mid-season joiners) have no window:
   // every rank, nearest their raw rank. Played players match first, in
   // raw order, then joiners, then sitters, in raw order. A rank taken
@@ -179,7 +182,10 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     let cands;
     if (r.previous != null) {
-      const lo = Math.max(1, r.previous - maxMove);
+      // Played: [previous - maxMove, previous + maxMove], nearest raw
+      // rank. Sat out: [previous, previous + maxMove] — absent players
+      // CANNOT move up — nearest their previous rank.
+      const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
       const hi = Math.min(n, r.previous + maxMove);
       cands = [];
       for (let x = lo; x <= hi; x++) cands.push(x);
@@ -220,14 +226,40 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     }
   }
   for (const [rank, row] of matchRank) row.rank = rank;
+  // Max Mvmt flag, in precedence order: absent (did not play the latest
+  // night) -> '*'; moved exactly maxMove spots -> 'Y'; blocked — their
+  // raw rank lay further than their final rank in the same direction
+  // they would have moved (raw and final moves in the same direction,
+  // or no final move at all), their raw movement was >= maxMove and
+  // their final movement < maxMove -> '*'; otherwise 'N'.
+  // No previous rank (mid-season joiner) -> null, shown as '—'.
   for (const r of rows) {
     if (r.previous == null) {
       r.maxMvmt = null;
-    } else if (Math.abs(r.rank - r.previous) >= maxMove) {
-      r.maxMvmt = 'Y';
-    } else {
-      r.maxMvmt = 'N';
+      continue;
     }
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    if (!played) {
+      r.maxMvmt = '*';
+      continue;
+    }
+    const finalMove = r.rank - r.previous;
+    if (Math.abs(finalMove) === maxMove) {
+      r.maxMvmt = 'Y';
+      continue;
+    }
+    const rawMove = rawPos.get(r.person_id) - r.previous;
+    // Blocked: the raw rank lay further than the final rank in the
+    // direction the player would have moved — raw and final moves in
+    // the same direction, or no final move at all (the caps kept them
+    // from moving) — with raw movement >= maxMove and final < maxMove.
+    const blocked =
+      rawMove !== 0 &&
+      (finalMove === 0 || Math.sign(rawMove) === Math.sign(finalMove)) &&
+      Math.abs(rawMove) > Math.abs(finalMove) &&
+      Math.abs(rawMove) >= maxMove &&
+      Math.abs(finalMove) < maxMove;
+    r.maxMvmt = blocked ? '*' : 'N';
   }
 
   rows.sort((a, b) => a.rank - b.rank);
