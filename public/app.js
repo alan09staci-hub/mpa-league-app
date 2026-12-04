@@ -5224,6 +5224,19 @@ async function joinIsMember(body) {
   } catch { return false; }
 }
 
+// ---------- Join page redirect (already rostered) ----------
+// A player who already belongs to this league never needs the join form:
+// a home-screen shortcut or an old join link landing on #/join/{id}
+// sends them straight to their league page instead, where the opt-in
+// banner and the Current Game Day button live. Returns the hash to go
+// to, or null to show the join form as usual. Extracted by
+// scripts/test-join-redirect.js — keep the markers.
+function joinRedirectTarget(identity, leagueId, myLeaguesList) {
+  if (!identity || !identity.personId || !leagueId) return null;
+  return (myLeaguesList || []).some((l) => l && l.id === leagueId) ? `#/league/${leagueId}` : null;
+}
+// ---------- /Join page redirect ----------
+
 async function renderJoinPage(leagueId) {
   app.innerHTML = `<p><a href="#/">&larr; Back</a></p><h1>Join the League</h1><p class="muted">Loading…</p>`;
   try {
@@ -5236,6 +5249,14 @@ async function renderJoinPage(leagueId) {
     if (!league) league = leagues[0];
     const detail = await api(`/api/leagues/${league.id}`);
     const id = getIdentity();
+    // Already on this league's roster? Skip the join form entirely and
+    // send them to their league page — this is the "open it once and it
+    // always shows my page" path for players whose shortcut or link
+    // points at #/join. Before the prefill fetch, so no wasted call.
+    if (id) {
+      const target = joinRedirectTarget(id, league.id, await myLeagues(id.personId).catch(() => []));
+      if (target) { location.hash = target; return; }
+    }
     let prefill = null;
     if (id) {
       try { prefill = await api(`/api/people/${id.personId}/profile`); } catch { /* no prefill */ }
