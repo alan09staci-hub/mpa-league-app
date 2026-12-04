@@ -12,6 +12,7 @@ const {
   loadStandingsData,
   findOrCreatePerson,
   rosterCount,
+  parseStartRank,
   maybeCloseRegistration,
   normalizeLeague,
   dateOnly,
@@ -876,10 +877,14 @@ router.post('/admin/members/:memberId/leagues', auth.requireAdmin, (req, res) =>
         [league.id, member.person_id]
       );
       if (onRoster.rows.length) throw err(409, "That person is already on this league's roster.");
+      // A starting rank places a newcomer instead of the bottom: the
+      // rank must fit the table once they are on it (count + 1).
+      const count = await rosterCount(client, league.id);
+      const startRank = parseStartRank(req.body.startRank, count + 1);
       await client.query(
-        `INSERT INTO player_leagues (person_id, league_id, fee_waived)
-         VALUES ($1,$2,FALSE) ON CONFLICT (person_id, league_id) DO NOTHING`,
-        [member.person_id, league.id]
+        `INSERT INTO player_leagues (person_id, league_id, fee_waived, start_rank)
+         VALUES ($1,$2,FALSE,$3) ON CONFLICT (person_id, league_id) DO NOTHING`,
+        [member.person_id, league.id, startRank.value]
       );
       closed = await maybeCloseRegistration(client, league.id, league.max_players);
       await client.query('COMMIT');

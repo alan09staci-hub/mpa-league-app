@@ -1,0 +1,301 @@
+'use strict';
+// Starting rank — manual newcomer placement (Alan, 2026-12-04): Alan
+// sets where each newcomer starts instead of the bottom, so a strong
+// new player does not play their first night with beginners.
+//
+//   start_rank on player_leagues, threaded into Previous (snapshot >
+//   frozen seed > start_rank > null), so the placed newcomer's cap
+//   window anchors there and court assignment puts them with peers on
+//   night one. Once they play a night, their rank snapshot takes over
+//   and start_rank is ignored.
+//
+// Stubs ../db + ../lib/auth before the routers load, then exercises the
+// real endpoints against an in-memory pool, and pins the client
+// controls in app.js.
+// Run: node scripts/test-start-rank.js
+const assert = require('assert');
+const express = require('express');
+const fs = require('fs');
+
+// ---- in-memory state -------------------------------------------------------
+const people = [
+  { id: 1, name: 'Alan Cortez', dupr_id: '7D6WR0', dupr_rating: 3.608, dupr_profile_url: null, phone_type: null },
+  { id: 2, name: 'Kari Neal', dupr_id: 'MEDK5G', dupr_rating: 3.9, dupr_profile_url: null, phone_type: null },
+  { id: 20, name: 'New Nell', dupr_id: 'NN1234', dupr_rating: 3.6, dupr_profile_url: null, phone_type: null },
+  { id: 21, name: 'Strong Sam', dupr_id: 'SS1234', dupr_rating: 4.5, dupr_profile_url: null, phone_type: null },
+  { id: 22, name: 'Third Tess', dupr_id: 'TT1234', dupr_rating: 3.2, dupr_profile_url: null, phone_type: null },
+  { id: 23, name: 'Fourth Fran', dupr_id: 'FF1234', dupr_rating: 2.8, dupr_profile_url: null, phone_type: null },
+];
+const members = [
+  { id: 1, person_id: 1, name: 'Alan Cortez', dupr_id: '7D6WR0', dupr_rating: 3.608 },
+  { id: 20, person_id: 20, name: 'New Nell', dupr_id: 'NN1234', dupr_rating: 3.6 },
+  { id: 21, person_id: 21, name: 'Strong Sam', dupr_id: 'SS1234', dupr_rating: 4.5 },
+  { id: 22, person_id: 22, name: 'Third Tess', dupr_id: 'TT1234', dupr_rating: 3.2 },
+  { id: 23, person_id: 23, name: 'Fourth Fran', dupr_id: 'FF1234', dupr_rating: 2.8 },
+];
+const leagues = new Map([
+  [5, { id: 5, name: 'Test League', skill: 'Open', max_players: 36, deleted_at: null }],
+]);
+// League 5 starts 2/36.
+const playerLeagues = [
+  { person_id: 1, league_id: 5, fee_waived: false, start_rank: null },
+  { person_id: 2, league_id: 5, fee_waived: false, start_rank: null },
+];
+
+// ---- stubbed db + auth -----------------------------------------------------
+function norm(text) {
+  return String(text).replace(/\s+/g, ' ').trim();
+}
+function checkPlaceholders(sql, params) {
+  const max = Math.max(0, ...(sql.match(/\$\d+/g) || []).map((m) => +m.slice(1)));
+  assert.strictEqual(
+    params.length, max,
+    `placeholder mismatch (${params.length} params, SQL uses $${max}): ${sql}`
+  );
+}
+const pool = {
+  async query(text, params = []) {
+    const sql = norm(text);
+    checkPlaceholders(sql, params);
+
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+    if (sql === 'SELECT * FROM leagues WHERE id = $1 AND deleted_at IS NULL') {
+      const l = leagues.get(+params[0]);
+      return { rows: l ? [l] : [], rowCount: l ? 1 : 0 };
+    }
+    if (sql === 'SELECT * FROM people WHERE id = $1') {
+      const found = people.find((p) => p.id === +params[0]);
+      return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+    }
+    if (sql === 'SELECT * FROM members WHERE id = $1') {
+      const found = members.find((m) => m.id === +params[0]);
+      return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+    }
+    if (sql === 'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2') {
+      const found = playerLeagues.filter((x) => x.league_id === +params[0] && x.person_id === +params[1]);
+      return { rows: found, rowCount: found.length };
+    }
+    if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
+      const n = playerLeagues.filter((x) => x.league_id === +params[0]).length;
+      return { rows: [{ n }], rowCount: 1 };
+    }
+    if (sql === 'INSERT INTO player_leagues (person_id, league_id, joined_at, start_rank) VALUES ($1,$2, COALESCE($3, now()), $4) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *') {
+      const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
+      if (found) return { rows: [], rowCount: 0 };
+      const row = { person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[3] };
+      playerLeagues.push(row);
+      return { rows: [row], rowCount: 1 };
+    }
+    if (sql === 'INSERT INTO player_leagues (person_id, league_id, fee_waived, start_rank) VALUES ($1,$2,FALSE,$3) ON CONFLICT (person_id, league_id) DO NOTHING') {
+      const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
+      if (found) return { rows: [], rowCount: 0 };
+      playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[2] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql === 'UPDATE player_leagues SET start_rank = $1 WHERE league_id = $2 AND person_id = $3') {
+      const row = playerLeagues.find((x) => x.league_id === +params[1] && x.person_id === +params[2]);
+      if (row) row.start_rank = params[0];
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    throw new Error('unhandled SQL in stub pool: ' + sql);
+  },
+  async connect() {
+    return { query: (t, p) => pool.query(t, p), release: () => {} };
+  },
+};
+const dbPath = require.resolve('../server/db');
+require.cache[dbPath] = { exports: { pool } };
+const authPath = require.resolve('../server/lib/auth');
+const realAuth = require(authPath);
+require.cache[authPath] = {
+  exports: {
+    ...realAuth,
+    requireAdmin: (req, res, next) => next(),
+    isAdmin: async () => true,
+  },
+};
+
+// ---- app -------------------------------------------------------------------
+const app = express();
+app.use(express.json());
+app.use('/api', require('../server/routes/api'));
+app.use('/api', require('../server/routes/people'));
+const { parseStartRank } = require('../server/lib/league');
+
+let server;
+let count = 0;
+function check(cond, label) {
+  count++;
+  assert.ok(cond, label);
+}
+async function req(method, path, body) {
+  const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, body: data };
+}
+const plRow = (personId, leagueId = 5) =>
+  playerLeagues.find((x) => x.person_id === personId && x.league_id === leagueId);
+const rosterOf = (leagueId) => playerLeagues.filter((x) => x.league_id === leagueId).length;
+function throws400(fn, label) {
+  count++;
+  try {
+    fn();
+  } catch (e) {
+    assert.strictEqual(e.status, 400, `${label}: want status 400, got ${e.status} (${e.message})`);
+    return;
+  }
+  assert.fail(`${label}: want a 400 throw, got none`);
+}
+
+(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+
+  // --- parseStartRank: pure validation --------------------------------------
+  check(parseStartRank(undefined, 10).provided === false, 'absent startRank is not provided');
+  check(parseStartRank(null, 10).value === null, 'null startRank clears to null');
+  check(parseStartRank('', 10).value === null, 'blank startRank clears to null');
+  check(parseStartRank(3, 10).value === 3, 'integer startRank passes through');
+  check(parseStartRank('3', 10).value === 3, 'string "3" coerces to 3');
+  check(parseStartRank(10, 10).value === 10, 'startRank equal to the roster size is allowed');
+  throws400(() => parseStartRank(0, 10), 'startRank 0 is rejected');
+  throws400(() => parseStartRank(-1, 10), 'negative startRank is rejected');
+  throws400(() => parseStartRank(2.5, 10), 'fractional startRank is rejected');
+  throws400(() => parseStartRank('abc', 10), 'non-numeric startRank is rejected');
+  throws400(() => parseStartRank(11, 10), 'startRank past the roster size is rejected');
+  throws400(() => parseStartRank(NaN, 10), 'NaN startRank is rejected');
+
+  // --- Admin Players add with a starting rank --------------------------------
+  let r = await req('POST', '/api/admin/leagues/5/players', { personId: 20, startRank: 2 });
+  check(r.status === 201, 'Players add with startRank 2 is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).start_rank === 2, 'roster row stores start_rank 2, got ' + JSON.stringify(plRow(20)));
+
+  // --- Admin Players add: bad starting ranks are rejected, nothing added -----
+  for (const bad of [0, -1, 2.5, 'abc', 99]) {
+    const before = rosterOf(5);
+    r = await req('POST', '/api/admin/leagues/5/players', { personId: 21, startRank: bad });
+    check(r.status === 400, `Players add with startRank ${JSON.stringify(bad)} is 400, got ` + r.status + ' ' + JSON.stringify(r.body));
+    check(rosterOf(5) === before, `rejected startRank ${JSON.stringify(bad)} adds nobody`);
+    check(!plRow(21), `rejected startRank ${JSON.stringify(bad)} leaves no row for Strong Sam`);
+  }
+
+  // --- Admin Players add without a starting rank: bottom (null) --------------
+  r = await req('POST', '/api/admin/leagues/5/players', { personId: 21 });
+  check(r.status === 201, 'Players add without startRank is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(21).start_rank === null, 'no startRank stores null, got ' + JSON.stringify(plRow(21)));
+
+  // --- PATCH: set, clear, reject ----------------------------------------------
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: 3 });
+  check(r.status === 200, 'PATCH startRank 3 is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).start_rank === 3, 'PATCH stores start_rank 3, got ' + JSON.stringify(plRow(20)));
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: null });
+  check(r.status === 200, 'PATCH startRank null is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).start_rank === null, 'PATCH null clears start_rank, got ' + JSON.stringify(plRow(20)));
+  for (const bad of [0, -2, 1.5, 99]) {
+    r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: bad });
+    check(r.status === 400, `PATCH startRank ${JSON.stringify(bad)} is 400, got ` + r.status + ' ' + JSON.stringify(r.body));
+    check(plRow(20).start_rank === null, `rejected PATCH startRank ${JSON.stringify(bad)} leaves the row alone`);
+  }
+
+  // --- Members-page override add with a starting rank --------------------------
+  r = await req('POST', '/api/admin/members/22/leagues', { leagueId: 5, startRank: 2 });
+  check(r.status === 201, 'Members override add with startRank 2 is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(22).start_rank === 2, 'override row stores start_rank 2, got ' + JSON.stringify(plRow(22)));
+  r = await req('POST', '/api/admin/members/23/leagues', { leagueId: 5 });
+  check(r.status === 201, 'Members override add without startRank is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(23).start_rank === null, 'override without startRank stores null, got ' + JSON.stringify(plRow(23)));
+  r = await req('POST', '/api/admin/members/23/leagues', { leagueId: 5, startRank: 0 });
+  check(r.status === 409, 'override add for an already-rostered person is 409 (duplicate guard runs first), got ' + r.status);
+  server.close();
+
+  // --- server: non-admin is 401 ----------------------------------------------
+  require.cache[authPath] = {
+    exports: {
+      ...realAuth,
+      requireAdmin: (req, res, next) => res.status(401).json({ error: 'Admin sign-in required.' }),
+      isAdmin: async () => false,
+    },
+  };
+  delete require.cache[require.resolve('../server/routes/api')];
+  delete require.cache[require.resolve('../server/routes/people')];
+  const app2 = express();
+  app2.use(express.json());
+  app2.use('/api', require('../server/routes/api'));
+  app2.use('/api', require('../server/routes/people'));
+  const server2 = app2.listen(0, '127.0.0.1');
+  await new Promise((r2) => server2.on('listening', r2));
+  server = server2;
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: 1 });
+  check(r.status === 401, 'non-admin PATCH startRank is 401, got ' + r.status);
+  check(plRow(20).start_rank === null, 'rejected non-admin PATCH changes nothing');
+  r = await req('POST', '/api/admin/leagues/5/players', { personId: 21, startRank: 1 });
+  check(r.status === 401, 'non-admin Players add is 401, got ' + r.status);
+  r = await req('POST', '/api/admin/members/22/leagues', { leagueId: 5, startRank: 1 });
+  check(r.status === 401, 'non-admin Members override add is 401, got ' + r.status);
+  server2.close();
+
+  // --- server: the routes and migration pin the feature -------------------------
+  const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
+  check(apiJs.includes("router.post('/admin/leagues/:id/players', auth.requireAdmin"),
+    'POST /admin/leagues/:id/players is Admin-only');
+  check(apiJs.includes("router.patch('/admin/leagues/:id/players/:personId', auth.requireAdmin"),
+    'PATCH /admin/leagues/:id/players/:personId is Admin-only');
+  check(apiJs.includes('parseStartRank(req.body.startRank, count + 1)'),
+    'Players add validates startRank against the roster size after the add');
+  check(apiJs.includes('parseStartRank(req.body.startRank, count)'),
+    'PATCH validates startRank against the current roster size');
+  check(apiJs.includes('UPDATE player_leagues SET start_rank = $1 WHERE league_id = $2 AND person_id = $3'),
+    'PATCH writes start_rank');
+  const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
+  check(peopleJs.includes("router.post('/admin/members/:memberId/leagues', auth.requireAdmin"),
+    'POST /admin/members/:memberId/leagues is Admin-only');
+  check(peopleJs.includes('parseStartRank(req.body.startRank, count + 1)'),
+    'Members override add validates startRank');
+  check((peopleJs.match(/INSERT INTO player_leagues \(person_id, league_id, fee_waived\)/g) || []).length === 1,
+    'only the Registrations status-add insert is left without start_rank (no form there)');
+  const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
+  check(leagueJs.includes('pl.start_rank'), 'getRoster selects start_rank');
+  check(leagueJs.includes('start_rank: r.start_rank == null ? null : Number(r.start_rank)'),
+    'loadStandingsData threads start_rank into the standings roster');
+  const standingsJs = fs.readFileSync(require.resolve('../server/lib/standings.js'), 'utf8');
+  check(standingsJs.includes('return p.start_rank ?? null;'),
+    'previousOf falls through to start_rank after snapshot and seed');
+  check(fs.existsSync(require.resolve('../server/migrations/026_start_rank.sql')),
+    'migration 026 exists');
+  check(fs.readFileSync(require.resolve('../server/migrations/026_start_rank.sql'), 'utf8')
+    .includes('ADD COLUMN IF NOT EXISTS start_rank INTEGER'),
+    'migration 026 adds the start_rank column');
+
+  // --- client: the Starting-rank controls on Admin ------------------------------
+  const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
+  check((appJs.match(/id="ap-startrank"/g) || []).length === 1,
+    'exactly one ap-startrank input in app.js');
+  check((appJs.match(/id="me-start-rank"/g) || []).length === 1,
+    'exactly one me-start-rank input in app.js');
+  check(appJs.includes('data-p-startrank='),
+    'Players list has a Starting rank button per row');
+  check(appJs.includes('Starting rank ${p.start_rank}'),
+    'Players list shows a set starting rank on the row');
+  check(appJs.includes('id="ps-rank"') && appJs.includes('id="ps-save"') && appJs.includes('id="ps-clear"'),
+    'Starting-rank edit card has rank input, Save, and Clear');
+  check(appJs.includes("method: 'PATCH', body: JSON.stringify({ startRank: value })"),
+    'Starting-rank save PATCHes startRank');
+  check(appJs.includes('JSON.stringify({ leagueId: lid, startRank })'),
+    'Member Edit Add-to-league posts startRank');
+  const apStart = appJs.indexOf("document.getElementById('ap-add')");
+  assert.ok(apStart > -1, 'ap-add wiring must exist');
+  const apSrc = appJs.slice(apStart, appJs.indexOf("body.querySelectorAll('button[data-p-waive]')", apStart));
+  check(apSrc.includes('startRank'), 'Players add payload carries startRank');
+  check(apSrc.includes('Starting rank must be a whole number of 1 or more.'),
+    'Players add validates the starting rank on the client');
+
+  console.log(`\n${count} START-RANK CHECKS PASSED`);
+  process.exit(0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

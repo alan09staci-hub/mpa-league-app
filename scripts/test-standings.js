@@ -759,5 +759,78 @@ function night1Rows(opts) {
     'JJ below Wilson is forced (JJ window starts at 24)');
 }
 
+// ---- (j) Starting rank: a placed newcomer starts where Alan put them -
+// 12 players with a snapshot (prev 1..12), one completed night, 12 opted
+// in -> maxMove is 2. Two newcomers joined after the night and have not
+// played: Placed Pam (start_rank 4) and Bottom Bob (no start_rank).
+// Pam's Previous is her start rank, her window anchors there, and she
+// sorts ahead of Bob in raw order despite both scoring 0 — start_rank
+// beats a null previous (Infinity) as the raw tie-break.
+{
+  const mk = (id, name, dupr, startRank) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: startRank ?? null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const roster = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) => mk(i, `P${i}`, 5 - i * 0.1));
+  roster.push(mk(13, 'Placed Pam', 3.6, 4));
+  roster.push(mk(14, 'Bottom Bob', 3.6, null));
+  roster[12].joined_at = new Date('2026-12-05');
+  roster[13].joined_at = new Date('2026-12-05');
+  const week2 = {
+    id: 2, date: '2026-12-10', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    matches: [
+      match(12, 10, 15, 0), match(11, 9, 15, 1), match(1, 8, 14, 2),
+      match(2, 7, 13, 3), match(3, 6, 12, 4), match(4, 5, 11, 5),
+    ],
+  };
+  const prev = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6],
+    [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12]]);
+  const base = {
+    league: { id: 1, max_players: 36 }, roster, sessions: [week2],
+    prevSnapshot: prev, latestCompleted: week2, latestCompletedAttendees: null,
+  };
+  const rows = computeStandings(base);
+  const by = byName(rows);
+  const pam = by['Placed Pam'], bob = by['Bottom Bob'];
+  check(pam.previous === 4, `placed newcomer Previous is start_rank 4, got ${pam.previous}`);
+  check(bob.previous == null, 'unplaced newcomer has no previous rank');
+  check(pam.maxMvmt === '*', 'placed newcomer sat out the latest night, flagged *');
+  check(bob.maxMvmt == null, 'unplaced newcomer has no maxMvmt flag');
+  check(pam.rank >= 4 && pam.rank <= 6,
+    `placed newcomer ranks inside sitter window [4,6], got ${pam.rank}`);
+  check(pam.rank < bob.rank,
+    `placed newcomer (${pam.rank}) ranks ahead of unplaced newcomer (${bob.rank})`);
+  for (const r of rows) {
+    if (r.previous != null && r.name !== 'Placed Pam') {
+      check(Math.abs(r.rank - r.previous) <= 2, `${r.name} moved ${r.rank - r.previous}`);
+    }
+  }
+  // Snapshot beats start_rank: Pam in the snapshot at 9 with start_rank
+  // 4 still reads Previous 9.
+  const withSnap = computeStandings({
+    ...base,
+    prevSnapshot: new Map([...prev, [13, 9]]),
+  });
+  check(byName(withSnap)['Placed Pam'].previous === 9,
+    'snapshot rank beats start_rank for Previous');
+  // Frozen seed beats start_rank: first completed night, empty snapshot,
+  // stored seed has Pam at 7 with start_rank 4 — Previous is 7. Bob is
+  // in neither the seed nor a snapshot, so he stays null.
+  const seed = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6],
+    [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12], [13, 7]]);
+  const withSeed = computeStandings({
+    ...base, prevSnapshot: new Map(), seedSnapshot: seed,
+  });
+  check(byName(withSeed)['Placed Pam'].previous === 7,
+    'frozen seed rank beats start_rank for Previous');
+  check(byName(withSeed)['Bottom Bob'].previous == null,
+    'newcomer in neither seed nor snapshot has no previous rank');
+}
+
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
 process.exit(0);

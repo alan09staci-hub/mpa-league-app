@@ -24,6 +24,7 @@ const {
   rebuildInPlace,
   findOrCreatePerson,
   rosterCount,
+  parseStartRank,
   maybeCloseRegistration,
   createLeagueWithSessions,
   dateOnly,
@@ -848,10 +849,13 @@ router.post('/admin/leagues/:id/players', auth.requireAdmin, (req, res) =>
       if (count >= league.max_players) {
         throw err(409, `League is full (${count}/${league.max_players}) — add them from the Members page if you want them in.`);
       }
+      // A starting rank places a newcomer instead of the bottom: the
+      // rank must fit the table once they are on it (count + 1).
+      const startRank = parseStartRank(req.body.startRank, count + 1);
       const { rows } = await client.query(
-        `INSERT INTO player_leagues (person_id, league_id, joined_at)
-         VALUES ($1,$2, COALESCE($3, now())) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *`,
-        [person.id, league.id, req.body.joinedAt || null]
+        `INSERT INTO player_leagues (person_id, league_id, joined_at, start_rank)
+         VALUES ($1,$2, COALESCE($3, now()), $4) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *`,
+        [person.id, league.id, req.body.joinedAt || null, startRank.value]
       );
       if (!rows.length) throw err(409, 'That person is already in this league.');
       closed = await maybeCloseRegistration(client, league.id, league.max_players);
@@ -895,6 +899,19 @@ router.patch('/admin/leagues/:id/players/:personId', auth.requireAdmin, (req, re
       await pool.query(
         'UPDATE player_leagues SET fee_waived = $1 WHERE league_id = $2 AND person_id = $3',
         [Boolean(req.body.feeWaived), league.id, personId]
+      );
+    }
+    // Starting rank: set where a newcomer starts, or clear it (null)
+    // back to the bottom. The rank must fit the current table. It only
+    // applies until the player plays a night — their rank snapshot
+    // takes over after that, and a start_rank on a player who already
+    // has one is ignored by the standings.
+    if (req.body.startRank !== undefined) {
+      const count = await rosterCount(pool, league.id);
+      const startRank = parseStartRank(req.body.startRank, count);
+      await pool.query(
+        'UPDATE player_leagues SET start_rank = $1 WHERE league_id = $2 AND person_id = $3',
+        [startRank.value, league.id, personId]
       );
     }
     res.json({ ok: true });

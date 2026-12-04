@@ -30,7 +30,8 @@
 // Inputs:
 //   league: { id, max_players }
 //   roster: [{ person_id, name, dupr_id, dupr_rating, joined_at (Date),
-//              admin_penalty }]
+//              admin_penalty, start_rank (null unless Alan placed the
+//              newcomer by hand) }]
 //   sessions: [{ id, date (YYYY-MM-DD), status ('completed'|'in_progress'),
 //                attendees: Set<person_id>,
 //                matches: [{ kind, team1_p1, team1_p2, team2_p1, team2_p2,
@@ -94,10 +95,18 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // session is completed (the first night). Later weeks read the snapshot.
   const useSeedBaseline =
     (!prevSnapshot || prevSnapshot.size === 0) && completedCount === 1;
+  // "Previous" precedence: the rank snapshot from the last completed
+  // week, then the frozen seed (first completed night only, when the
+  // seed has them), then a manually set starting rank, then null.
+  // A start_rank on a player who already has a snapshot or seed rank
+  // is ignored here — it only places a newcomer who has neither, so
+  // their cap window anchors there and court assignment puts them
+  // with peers on night one. Once they play a night, their snapshot
+  // takes over and start_rank stops mattering.
   const previousOf = (p) => {
     if (prevSnapshot && prevSnapshot.has(p.person_id)) return prevSnapshot.get(p.person_id);
-    if (useSeedBaseline) return seedRank.has(p.person_id) ? seedRank.get(p.person_id) : null;
-    return null;
+    if (useSeedBaseline && seedRank.has(p.person_id)) return seedRank.get(p.person_id);
+    return p.start_rank ?? null;
   };
 
   // Date of the latest completed session, for the joined-date guard on
@@ -212,7 +221,9 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // windows). Played players window [previous - maxMove, previous +
   // maxMove]; sat-out players window [previous, previous + maxMove] —
   // absent players CANNOT move up. Players with no previous rank
-  // (mid-season joiners) have no window: every rank. Because each
+  // (mid-season joiners with no starting rank) have no window: every
+  // rank. A joiner placed by hand has a previous rank (their start
+  // rank), so their window anchors there instead. Because each
   // choice is kept only when the rest can still be matched, the result
   // is always a complete matching — and an inversion of raw order
   // happens only when the windows force it. If no matching exists for

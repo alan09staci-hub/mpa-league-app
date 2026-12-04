@@ -164,17 +164,17 @@ const pool = {
       else playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: params[2] });
       return { rows: [], rowCount: 1 };
     }
-    if (sql === 'INSERT INTO player_leagues (person_id, league_id, joined_at) VALUES ($1,$2, COALESCE($3, now())) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *') {
+    if (sql === 'INSERT INTO player_leagues (person_id, league_id, joined_at, start_rank) VALUES ($1,$2, COALESCE($3, now()), $4) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *') {
       const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
       if (found) return { rows: [], rowCount: 0 };
-      const row = { person_id: +params[0], league_id: +params[1], fee_waived: false };
+      const row = { person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[3] };
       playerLeagues.push(row);
       return { rows: [row], rowCount: 1 };
     }
-    if (sql === 'INSERT INTO player_leagues (person_id, league_id, fee_waived) VALUES ($1,$2,FALSE) ON CONFLICT (person_id, league_id) DO NOTHING') {
+    if (sql === 'INSERT INTO player_leagues (person_id, league_id, fee_waived, start_rank) VALUES ($1,$2,FALSE,$3) ON CONFLICT (person_id, league_id) DO NOTHING') {
       const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
       if (found) return { rows: [], rowCount: 0 };
-      playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: false });
+      playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[2] });
       return { rows: [], rowCount: 1 };
     }
     if (sql === 'UPDATE registrations SET person_id = $1 WHERE id = $2') {

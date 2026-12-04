@@ -2956,15 +2956,18 @@ async function renderAdminBody(leagues, league, me) {
         <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="ap-rating" placeholder="e.g. 3.643"></div>
       </div>
       <label>DUPR profile link (optional)</label><input type="text" id="ap-profile" placeholder="https://…">
+      <label>Starting rank (optional)</label><input type="number" min="1" id="ap-startrank" placeholder="e.g. 12">
+      <p class="fineprint">Where a brand-new player starts instead of the bottom — their first night they play with players around this rank. Leave blank for the bottom. Only applies until they play their first night.</p>
       <div class="btnrow"><button class="btn" id="ap-add">Add to ${esc(league.name)}</button></div>
       <p class="fineprint" id="ap-err"></p>
       <h3>Roster (${roster.length} of ${league.max_players || '—'})${roster.length >= (league.max_players || Infinity) ? ' — league is full' : ''}</h3>
       ${roster.map((p) => `<div class="person-row"><span class="who"><span class="nm">${esc(p.name)}</span>
-        <div class="fp">${p.dupr_id ? `DUPR ${esc(p.dupr_id)} · ${p.dupr_rating ?? ''}` : 'No DUPR on file'}${p.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}</div></span>
+        <div class="fp">${p.dupr_id ? `DUPR ${esc(p.dupr_id)} · ${p.dupr_rating ?? ''}` : 'No DUPR on file'}${p.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}${p.start_rank != null ? ` · Starting rank ${p.start_rank}` : ''}</div></span>
         <span class="rowbtns">
           <button class="btn secondary small" data-p-waive="${p.person_id}" data-waived="${p.fee_waived ? 1 : 0}">${p.fee_waived ? 'Undo fee waiver' : 'Waive fee'}</button>
           <button class="btn secondary small" data-p-edit="${p.person_id}">Edit DUPR</button>
           <button class="btn secondary small" data-p-name="${p.person_id}">Edit name</button>
+          <button class="btn secondary small" data-p-startrank="${p.person_id}">Starting rank</button>
           <button class="btn secondary small" data-remove="${p.person_id}">Remove</button>
         </span></div>
       <div class="edit-slot" id="p-edit-${p.person_id}"></div>`).join('') || '<p class="muted">No players yet.</p>'}`;
@@ -3979,10 +3982,11 @@ async function renderAdminBody(leagues, league, me) {
         </div>` : ''}
         <p class="fineprint" id="me-pc-msg"></p>` : ''}
         <p class="fineprint" style="margin-top:12px"><strong>Add to league</strong></p>
-        <p class="fineprint">The manual way into a league — the only way in once a league is full. The public join flow and the other Admin add buttons refuse a full league; this one goes through anyway, deliberately.</p>
+        <p class="fineprint">The manual way into a league — the only way in once a league is full. The public join flow and the other Admin add buttons refuse a full league; this one goes through anyway, deliberately. Starting rank is where a brand-new player starts instead of the bottom — leave it blank for the bottom; it only applies until they play their first night.</p>
         <p class="fineprint" id="me-leagues">Loading leagues…</p>
         <div class="field-row" id="me-league-add-row" style="display:none">
           <div><select id="me-league-add"></select></div>
+          <div><label>Starting rank (optional)</label><input type="number" min="1" id="me-start-rank" placeholder="e.g. 12"></div>
           <div style="align-self:end"><button class="btn small" id="me-league-add-btn">Add to league</button></div>
         </div>
         <p class="fineprint" id="me-league-msg"></p>
@@ -4077,10 +4081,13 @@ async function renderAdminBody(leagues, league, me) {
       const lid = +meLeagueSel.value;
       const l = meLeagueList.find((x) => x.id === lid);
       if (!l) return;
+      const startRankRaw = (document.getElementById('me-start-rank').value || '').trim();
+      const startRank = startRankRaw === '' ? null : Number(startRankRaw);
+      if (startRank !== null && (!Number.isInteger(startRank) || startRank < 1)) { if (meLeagueMsg) meLeagueMsg.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
       const full = (l.player_count ?? 0) >= (l.max_players || 36);
       if (!confirm(full ? `${l.name} is full (${l.player_count}/${l.max_players}). Add ${m.name} anyway?` : `Add ${m.name} to ${l.name}?`)) return;
       try {
-        const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid }) });
+        const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid, startRank }) });
         toast(`Added to ${l.name}.`);
         renderAdmin();
       } catch (e) { if (meLeagueMsg) meLeagueMsg.textContent = e.message; }
@@ -4195,6 +4202,9 @@ async function renderAdminBody(leagues, league, me) {
         if (idErr) { err.textContent = idErr; return; }
       }
       if (!apNameVal) { err.textContent = 'Enter a name.'; return; }
+      const startRankRaw = document.getElementById('ap-startrank').value.trim();
+      const startRank = startRankRaw === '' ? null : Number(startRankRaw);
+      if (startRank !== null && (!Number.isInteger(startRank) || startRank < 1)) { err.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
       // Every roster add asks first — a stray tap used to put someone
       // straight on the roster (Bryan Gibson, Dec 2026). The confirm
       // also says when the add fills the league. Registration stays
@@ -4205,12 +4215,13 @@ async function renderAdminBody(leagues, league, me) {
       if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}).` : ''}`)) return;
       try {
         const payload = pickedPersonId
-          ? { personId: pickedPersonId }
+          ? { personId: pickedPersonId, startRank }
           : {
               name: apNameVal,
               duprId: normDuprId(document.getElementById('ap-dupr').value) || null,
               duprRating: document.getElementById('ap-rating').value ? +document.getElementById('ap-rating').value : null,
               duprProfileUrl: document.getElementById('ap-profile').value.trim() || null,
+              startRank,
             };
         const res = await api(`/api/admin/leagues/${league.id}/players`, { method: 'POST', body: JSON.stringify(payload) });
         toast('Player added.');
@@ -4285,6 +4296,35 @@ async function renderAdminBody(leagues, league, me) {
           renderAdmin();
         } catch (e) { err.textContent = e.message; }
       };
+    };
+  });
+  body.querySelectorAll('button[data-p-startrank]').forEach((b) => {
+    b.onclick = async () => {
+      const slot = document.getElementById(`p-edit-${b.dataset.pStartrank}`);
+      const { roster } = await api(`/api/leagues/${league.id}/roster`);
+      const p = roster.find((x) => x.person_id === +b.dataset.pStartrank);
+      if (!p) return;
+      slot.innerHTML = `<div class="card">
+        <label>Starting rank</label><input type="number" min="1" id="ps-rank" value="${p.start_rank ?? ''}" placeholder="Blank = bottom">
+        <p class="fineprint">Where this player starts instead of the bottom — their first night they play with players around this rank. Only applies until they play their first night; after that, their results take over. Blank clears it back to the bottom.</p>
+        <div class="btnrow"><button class="btn small" id="ps-save">Save starting rank</button><button class="btn secondary small" id="ps-clear">Clear</button></div>
+        <p class="fineprint" id="ps-err"></p></div>`;
+      const save = async (value) => {
+        const err = document.getElementById('ps-err');
+        if (value !== null && (!Number.isInteger(value) || value < 1)) { err.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
+        try {
+          await api(`/api/admin/leagues/${league.id}/players/${p.person_id}`, {
+            method: 'PATCH', body: JSON.stringify({ startRank: value }),
+          });
+          toast(value == null ? 'Starting rank cleared.' : 'Starting rank saved.');
+          renderAdmin();
+        } catch (e) { err.textContent = e.message; }
+      };
+      document.getElementById('ps-save').onclick = () => {
+        const raw = document.getElementById('ps-rank').value.trim();
+        save(raw === '' ? null : Number(raw));
+      };
+      document.getElementById('ps-clear').onclick = () => save(null);
     };
   });
   body.querySelectorAll('button[data-remove]').forEach((b) => {

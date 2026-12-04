@@ -89,7 +89,7 @@ async function getMatches(client, sessionId) {
 
 async function getRoster(client, leagueId) {
   const { rows } = await client.query(
-    `SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived,
+    `SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank,
             p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type
        FROM player_leagues pl JOIN people p ON p.id = pl.person_id
       WHERE pl.league_id = $1 ORDER BY p.name ASC`,
@@ -197,6 +197,7 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
       dupr_rating: r.dupr_rating,
       joined_at: r.joined_at,
       admin_penalty: r.admin_penalty,
+      start_rank: r.start_rank == null ? null : Number(r.start_rank),
     })),
     sessions: included,
     prevSnapshot,
@@ -315,6 +316,32 @@ async function rosterCount(client, leagueId) {
     [leagueId]
   );
   return rows[0] ? rows[0].n : 0;
+}
+
+// Starting rank for a manually placed newcomer (2026-12-04): Alan sets
+// where a new player starts instead of the bottom. Valid values: an
+// integer >= 1, or null to clear it / leave the player unplaced.
+// Returns { provided, value } — provided is false when the field was
+// absent from the request (leave it alone); value is null when cleared.
+// Anything else throws a 400 (the route wrapper sends e.status).
+// maxRank caps the rank at the roster size after the add: a rank past
+// the end of the table would leave the player with no rank inside
+// their cap window and break the standings computation.
+function parseStartRank(value, maxRank) {
+  if (value === undefined) return { provided: false, value: null };
+  if (value === null || value === '') return { provided: true, value: null };
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) {
+    const e = new Error('Starting rank must be a whole number of 1 or more.');
+    e.status = 400;
+    throw e;
+  }
+  if (maxRank != null && n > maxRank) {
+    const e = new Error(`Starting rank must be between 1 and ${maxRank} for this league.`);
+    e.status = 400;
+    throw e;
+  }
+  return { provided: true, value: n };
 }
 
 // League threshold — auto-close REMOVED (Alan, 2026-12-03): registration
@@ -490,6 +517,7 @@ module.exports = {
   rebuildInPlace,
   findOrCreatePerson,
   rosterCount,
+  parseStartRank,
   maybeCloseRegistration,
   weeklyDates,
   weekdayName,
