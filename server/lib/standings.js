@@ -5,12 +5,21 @@
 //   Miss penalty (automatic): 1st miss free, 2nd 2.5, 3rd 5.0, each
 //   further +2.5. Only sessions on/after the day the player joined the
 //   roster count. Admin can add a manual adjustment on top.
-//   Max Movement Rule: 20% of league size, floored (7 for a 36-player
-//   league). The Y flag marks a player who moved the maximum in either
-//   direction; otherwise N. A player who sat out keeps their frozen E/P
-//   and ranks wherever that number lands, so they can move up.
+//   Max Movement Rule: 20% of the players opted in for the latest night,
+//   floored (5 for a 27-player night). No player who played that night
+//   moves more than that many spots from their previous rank in one
+//   week — the rank is capped, by a uniform matching over all players:
+//   each player takes a rank inside [previous - maxMove, previous +
+//   maxMove], nearest their raw rank (played) or their previous rank
+//   (sat out). The Y flag marks a player who moved the maximum (exactly
+//   maxMove spots) in either direction; otherwise N. A player who sat
+//   out is matched in the same windows, so their own movement stays
+//   within the cap too. With fewer than 5 opted in, maxMove is 0 and
+//   the standings are exactly the previous ranking.
 //   First game night seeding: by DUPR rating, highest to lowest, until
-//   the first session is completed; then E/P governs.
+//   the first session is completed; then E/P governs. The seed order is
+//   also the "Previous" rank for the first completed night (there is no
+//   earlier snapshot), so the cap measures against it from week one.
 //
 // Inputs:
 //   league: { id, max_players }
@@ -35,8 +44,34 @@ function maxMovement(maxPlayers) {
 }
 
 function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, currentAttendees }) {
-  const maxMove = maxMovement(league.max_players || 36);
   const hasCompleted = sessions.some((s) => s.status === 'completed');
+  const completedCount = sessions.filter((s) => s.status === 'completed').length;
+  // maxMove is 20% of the players opted in for the latest night. Before
+  // any night completes it is 20% of the league cap, as displayed.
+  const maxMove =
+    hasCompleted && latestCompleted && latestCompleted.attendees
+      ? Math.floor(latestCompleted.attendees.size * 0.2)
+      : maxMovement(league.max_players || 36);
+
+  // Seed positions (DUPR desc, name asc) — the first-night order, and the
+  // "Previous" rank for the first completed night, when no snapshot exists.
+  const seedRank = new Map();
+  [...roster]
+    .sort((a, b) => {
+      const ra = a.dupr_rating == null ? -1 : a.dupr_rating;
+      const rb = b.dupr_rating == null ? -1 : b.dupr_rating;
+      return rb - ra || a.name.localeCompare(b.name);
+    })
+    .forEach((p, i) => seedRank.set(p.person_id, i + 1));
+  // Seed baseline applies only when the snapshot is empty and exactly one
+  // session is completed (the first night). Later weeks read the snapshot.
+  const useSeedBaseline =
+    (!prevSnapshot || prevSnapshot.size === 0) && completedCount === 1;
+  const previousOf = (p) => {
+    if (prevSnapshot && prevSnapshot.has(p.person_id)) return prevSnapshot.get(p.person_id);
+    if (useSeedBaseline) return seedRank.get(p.person_id);
+    return null;
+  };
 
   const rows = roster.map((p) => {
     let earned = 0;
@@ -91,7 +126,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       penalty,
       epDiff,
       score: epDiff - penalty,
-      previous: prevSnapshot && prevSnapshot.has(p.person_id) ? prevSnapshot.get(p.person_id) : null,
+      previous: previousOf(p),
       missCurGameDay: currentAttendees ? !currentAttendees.has(p.person_id) : false,
       rank: null,
       maxMvmt: null,
@@ -125,10 +160,66 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     return a.name.localeCompare(b.name);
   });
 
-  // Assign final ranks in raw order. A player who sat out keeps their
-  // frozen E/P and ranks wherever that number lands — they can move up
-  // if the players who played did not score enough to stay ahead of them.
-  rows.forEach((r, i) => { r.rank = i + 1; });
+  // Assign final ranks with the cap, by uniform bipartite matching over
+  // all players. Each player's preference list is the ranks inside their
+  // window [previous - maxMove, previous + maxMove], nearest first —
+  // nearest their raw rank if they played the latest night, nearest
+  // their previous rank if they sat out (ties go to the lower rank).
+  // Players with no previous rank (mid-season joiners) have no window:
+  // every rank, nearest their raw rank. Played players match first, in
+  // raw order, then joiners, then sitters, in raw order. A rank taken
+  // by another player is freed by reassigning its holder to their next
+  // preference (augmenting path). If no matching exists for a player,
+  // that is reported, never silently placed outside the window.
+  const n = rows.length;
+  const playedLatest = latestCompleted ? latestCompleted.attendees : null;
+  const rawPos = new Map(rows.map((r, i) => [r.person_id, i + 1]));
+  const prefsOf = (r) => {
+    const k = rawPos.get(r.person_id);
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    let cands;
+    if (r.previous != null) {
+      const lo = Math.max(1, r.previous - maxMove);
+      const hi = Math.min(n, r.previous + maxMove);
+      cands = [];
+      for (let x = lo; x <= hi; x++) cands.push(x);
+      const anchor = played ? k : r.previous;
+      cands.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b);
+    } else {
+      cands = [];
+      for (let x = 1; x <= n; x++) cands.push(x);
+      cands.sort((a, b) => Math.abs(a - k) - Math.abs(b - k) || a - b);
+    }
+    return cands;
+  };
+  const matchRank = new Map(); // rank -> row
+  const tryMatch = (r, seen) => {
+    for (const rank of prefsOf(r)) {
+      if (seen.has(rank)) continue;
+      seen.add(rank);
+      const holder = matchRank.get(rank);
+      if (!holder || tryMatch(holder, seen)) {
+        matchRank.set(rank, r);
+        return true;
+      }
+    }
+    return false;
+  };
+  const groups = [
+    rows.filter((r) => playedLatest && playedLatest.has(r.person_id) && r.previous != null),
+    rows.filter((r) => playedLatest && playedLatest.has(r.person_id) && r.previous == null),
+    rows.filter((r) => !playedLatest || !playedLatest.has(r.person_id)),
+  ];
+  for (const group of groups) {
+    for (const r of group) {
+      if (!tryMatch(r, new Set())) {
+        throw new Error(
+          `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+        );
+      }
+    }
+  }
+  for (const [rank, row] of matchRank) row.rank = rank;
   for (const r of rows) {
     if (r.previous == null) {
       r.maxMvmt = null;

@@ -1636,7 +1636,10 @@ async function renderLeague(leagueId) {
 
 async function renderStandingsTab(league, sessions, currentSessionId, id) {
   const body = document.getElementById('tabBody');
-  const { standings } = await api(`/api/leagues/${league.id}/standings`);
+  const { standings, maxMove } = await api(`/api/leagues/${league.id}/standings`);
+  // maxMove comes from the server (20% of the players who played the
+  // latest night); fall back to 20% of the league cap if it is missing.
+  const mm = maxMove ?? Math.floor((league.max_players || 36) * 0.2);
   const cols = [
     ['Rank', 'rank'], ['Previous', 'previous'], ['Max Mvmt', 'maxMvmt'], ['E/P Diff %', 'epDiff'],
     ['Penalty', 'penalty'], ['E/P Diff % - Penalty', 'score'], ['Earned', 'earned'],
@@ -1671,9 +1674,9 @@ async function renderStandingsTab(league, sessions, currentSessionId, id) {
         </table>
       </div>
     </div>
-    <div class="rule-box"><strong>Max Movement Rule — 20% of league size.</strong>
-      Max movement per player this week is ${Math.floor((league.max_players || 36) * 0.2)}.
-      Y marks a player who moved ${Math.floor((league.max_players || 36) * 0.2)} or more spots up or down this week. Otherwise N.<br>
+    <div class="rule-box"><strong>This league has a 20% Max Movement Rule.</strong>
+      Max Movement per player this week is ${mm}.
+      Y marks a player who moved ${mm} or more spots up or down this week. Otherwise N.<br>
       <span class="muted">Miss penalty: 1st miss free, 2nd miss 2.5 points off E/P Diff%, 3rd 5.0, each further miss +2.5.
       Only sessions after joining the roster count.</span></div>
     <div class="footer-box">
@@ -2878,12 +2881,13 @@ async function renderAdminBody(leagues, league, me) {
       <div class="btnrow">
         <button class="btn" id="gt-build">Build / Rebuild schedule</button>
         <button class="btn green" id="gt-finish">Finish game day</button>
+        <button class="btn secondary" id="gt-reopen">Reopen game day</button>
         <button class="btn secondary" id="gt-view">View as Organizer</button>
         <button class="btn secondary" id="gt-sheet">Print Court Sheet</button>
         <button class="btn secondary" id="gt-alldays">All Game Days</button>
       </div>
       <p class="fineprint" id="gt-msg"></p>
-      <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Rebuilding keeps scores where the same four players stay together. The Court Sheet lists each court with its players and a check-off box by every name — print it before the night.</p>
+      <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Rebuilding keeps scores where the same four players stay together. Reopen removes the rank snapshot so a finished night can be corrected and finished again. The Court Sheet lists each court with its players and a check-off box by every name — print it before the night.</p>
       <h3>Move a game day</h3>
       ${moveHtml}
       <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week.</p>`;
@@ -4220,6 +4224,15 @@ async function renderAdminBody(leagues, league, me) {
           }
         } else { msg.textContent = e.message; }
       }
+    };
+    document.getElementById('gt-reopen').onclick = async () => {
+      const msg = document.getElementById('gt-msg');
+      if (!confirm('Reopen this game day? Its rank snapshot will be removed and scores can be changed. Finish it again to re-snapshot the ranks.')) return;
+      try {
+        await post(`/api/admin/leagues/${league.id}/sessions/${sid()}/reopen`, {});
+        msg.textContent = 'Game day reopened — finish it again to re-snapshot the ranks.';
+        renderAdmin();
+      } catch (e) { msg.textContent = e.message; }
     };
     document.getElementById('gt-view').onclick = () => {
       location.hash = `#/league/${league.id}/game/${sid()}?view=organizer`;

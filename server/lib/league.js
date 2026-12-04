@@ -151,6 +151,15 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     );
   }
 
+  // maxMove: 20% of the players opted in for the latest night; before
+  // any night completes, 20% of the league cap. Same rule computeStandings
+  // uses, so the number the Standings page shows matches the cap applied.
+  const hasCompleted = included.some((s) => s.status === 'completed');
+  const maxMove =
+    hasCompleted && latestIncluded
+      ? Math.floor(latestIncluded.attendees.size * 0.2)
+      : Math.floor((league.max_players || 36) * 0.2);
+
   const rows = computeStandings({
     league,
     roster: roster.map((r) => ({
@@ -167,7 +176,7 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     currentAttendees,
   });
 
-  return { league, roster, sessions, rows, currentSession, included };
+  return { league, roster, sessions, rows, currentSession, included, maxMove };
 }
 
 // Order players for court assignment / RSVP rank: current standings order
