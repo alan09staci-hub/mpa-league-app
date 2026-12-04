@@ -544,5 +544,94 @@ function night1Rows(opts) {
   }
 }
 
+// ---- (h) Frozen seed: a finished night's table must not drift --------
+// Night 1's "Previous" is the seed order. It was recomputed live from
+// the current roster/ratings on every read, so after Night 1 Angela
+// Kiminas's DUPR changed 2.8 -> 3.0 (seed 39 -> 33) and Jeff Dowell
+// joined the roster (44 -> 45 players), and the finished table moved:
+// JJ Collins dropped 24th -> 33rd, flag counts 25/14/5 -> 24/13/8 —
+// for winning 60 points. The fix freezes the seed at finish time
+// (seed_snapshots) and reads the stored seed back: with the frozen seed
+// the table is identical even after the rating change and the joiner.
+{
+  const frozenSeed = new Map(Object.entries(NIGHT1_SEED).map(([k, v]) => [+k, v]));
+  // The roster as it stands now: Angela's rating changed to 3.0 and
+  // Jeff Dowell joined the roster after Night 1 (2026-12-04).
+  const mutated = NIGHT1_ROSTER.map((p) =>
+    p.person_id === 20 ? { ...p, dupr_rating: 3.0 } : { ...p });
+  mutated.push({
+    person_id: 11, name: 'Jeff Dowell', dupr_id: 'L7KXYJ', dupr_rating: 2.5,
+    joined_at: new Date('2026-12-04'), admin_penalty: 0,
+  });
+  const session = night1Session();
+  // Without the frozen seed the mutated roster drifts: JJ drops to 33rd
+  // and Angela's previous moves to 33 — the bug, reproduced.
+  const drifted = computeStandings({
+    league: { id: 5, max_players: 36 }, roster: mutated, sessions: [session],
+    prevSnapshot: new Map(), latestCompleted: session,
+    latestCompletedAttendees: new Set(NIGHT1_ATTENDEES),
+  });
+  const driftedBy = byName(drifted);
+  check(driftedBy['JJ Collins'].rank === 33,
+    `unfrozen JJ rank ${driftedBy['JJ Collins'].rank}, want 33 (the drift)`);
+  check(driftedBy['Angela Kiminas'].previous === 33,
+    `unfrozen Angela previous ${driftedBy['Angela Kiminas'].previous}, want 33`);
+  // With the frozen seed the 22:07 table comes back exactly, on the
+  // mutated roster: same rank, previous, flag, missCurGameDay and missed
+  // for all 44 — and Jeff takes the lowest rank, with no previous.
+  const frozen = computeStandings({
+    league: { id: 5, max_players: 36 }, roster: mutated, sessions: [session],
+    prevSnapshot: new Map(), latestCompleted: session,
+    latestCompletedAttendees: new Set(NIGHT1_ATTENDEES),
+    seedSnapshot: frozenSeed,
+  });
+  const base = byName(night1Rows());
+  const frozenBy = byName(frozen);
+  for (const p of NIGHT1_ROSTER) {
+    for (const f of ['rank', 'previous', 'maxMvmt', 'missCurGameDay', 'missed']) {
+      check(frozenBy[p.name][f] === base[p.name][f],
+        `frozen ${p.name}.${f} ${frozenBy[p.name][f]}, want ${base[p.name][f]}`);
+    }
+  }
+  check(frozenBy['JJ Collins'].rank === 24 && frozenBy['JJ Collins'].maxMvmt === 'Y',
+    'frozen JJ is 24th, flagged Y');
+  check(frozenBy['Griffin Dunn'].rank === 37 && frozenBy['Griffin Dunn'].maxMvmt === 'Y',
+    'frozen Griffin is 37th, flagged Y');
+  check(frozenBy['Stew Merdian'].rank === 16 && frozenBy['Stew Merdian'].maxMvmt === 'N',
+    'frozen Stew is 16th, flagged N');
+  check(frozenBy['Alan Cortez'].rank === 12 && frozenBy['Alan Cortez'].maxMvmt === 'Y',
+    'frozen Alan is 12th, flagged Y');
+  const frozenCounts = { '*': 0, N: 0, Y: 0 };
+  for (const r of frozen) if (r.maxMvmt) frozenCounts[r.maxMvmt]++;
+  check(frozenCounts['*'] === 25 && frozenCounts.N === 14 && frozenCounts.Y === 5,
+    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":25,"N":14,"Y":5}`);
+  // Jeff Dowell: joined after the night, not in the frozen seed — no
+  // previous, no flag, lowest rank, did not miss the night, 0 misses —
+  // and he shifts nobody else's rank.
+  const jeff = frozenBy['Jeff Dowell'];
+  check(jeff.rank === 45, `Jeff rank ${jeff.rank}, want 45`);
+  check(jeff.previous == null, 'Jeff has no previous rank');
+  check(jeff.maxMvmt == null, 'Jeff has no maxMvmt flag');
+  check(jeff.missCurGameDay === false, 'Jeff did not miss Night 1');
+  check(jeff.missed === 0, 'Jeff has 0 misses');
+  check(
+    frozen.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+      Array.from({ length: 45 }, (_, i) => i + 1).join(','),
+    'frozen ranks are 1..45'
+  );
+  // Backfill: the explicit frozen seed on the original roster reproduces
+  // the Night 1 table exactly — the same path the stored seed_snapshots
+  // rows feed. And the seed order helper derives the same map from the
+  // fixture roster, so the migration's VALUES are the true Night-1 seed.
+  const { seedOrder } = require('../server/lib/standings');
+  const derived = seedOrder(NIGHT1_ROSTER);
+  check(JSON.stringify([...derived.entries()].sort()) ===
+    JSON.stringify([...frozenSeed.entries()].sort()),
+    'seedOrder(fixture roster) == NIGHT1_SEED (the backfilled seed)');
+  const explicit = night1Rows({ seedSnapshot: frozenSeed });
+  check(JSON.stringify(explicit) === JSON.stringify(night1Rows()),
+    'explicit frozen seed == live seed fallback on the Night 1 roster');
+}
+
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
 process.exit(0);

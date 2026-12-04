@@ -33,6 +33,17 @@
 //     Only sessions that have started (completed or in_progress) are passed.
 //   prevSnapshot: Map<person_id, rank> from the completed session BEFORE
 //     the latest completed one (that is what "Previous" reads).
+//   seedSnapshot: Map<person_id, seedRank> — the FROZEN seed order for
+//     the first completed night, read from seed_snapshots when one was
+//     stored at finish time. A finished night's "Previous" must come
+//     from that stored seed, never from a live recomputation over the
+//     current roster/ratings: a rating change or a new roster player
+//     after the night would otherwise shift every cap window and move
+//     a finished table (JJ Collins dropped 24th -> 33rd on 2026-12-03
+//     when Angela Kiminas's DUPR changed 2.8 -> 3.0 and Jeff Dowell
+//     joined the roster). When no stored seed is passed, the seed is
+//     computed live from the roster — the fallback for a night that
+//     finished before seed snapshots existed.
 //   latestCompleted: the most recent completed session { attendees } or null.
 //   latestCompletedAttendees: Set<person_id> who played the latest
 //     completed game day, or null when no session has completed.
@@ -44,7 +55,22 @@ function maxMovement(maxPlayers) {
   return Math.floor(maxPlayers * 0.2);
 }
 
-function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, latestCompletedAttendees }) {
+// Seed order for a league's first night: DUPR rating highest to lowest,
+// name ascending for ties; unrated below. Extracted so the finish path
+// (server/lib/league.js) and the standings math share the one order.
+function seedOrder(roster) {
+  const seedRank = new Map();
+  [...roster]
+    .sort((a, b) => {
+      const ra = a.dupr_rating == null ? -1 : a.dupr_rating;
+      const rb = b.dupr_rating == null ? -1 : b.dupr_rating;
+      return rb - ra || a.name.localeCompare(b.name);
+    })
+    .forEach((p, i) => seedRank.set(p.person_id, i + 1));
+  return seedRank;
+}
+
+function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, latestCompletedAttendees, seedSnapshot }) {
   const hasCompleted = sessions.some((s) => s.status === 'completed');
   const completedCount = sessions.filter((s) => s.status === 'completed').length;
   // maxMove is 20% of the players opted in for the latest night. Before
@@ -54,23 +80,18 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       ? Math.floor(latestCompleted.attendees.size * 0.2)
       : maxMovement(league.max_players || 36);
 
-  // Seed positions (DUPR desc, name asc) — the first-night order, and the
-  // "Previous" rank for the first completed night, when no snapshot exists.
-  const seedRank = new Map();
-  [...roster]
-    .sort((a, b) => {
-      const ra = a.dupr_rating == null ? -1 : a.dupr_rating;
-      const rb = b.dupr_rating == null ? -1 : b.dupr_rating;
-      return rb - ra || a.name.localeCompare(b.name);
-    })
-    .forEach((p, i) => seedRank.set(p.person_id, i + 1));
+  // Seed positions — the first-night order, and the "Previous" rank for
+  // the first completed night, when no snapshot exists. A stored seed
+  // (seedSnapshot, frozen at finish time) wins over a live recomputation
+  // so a finished night's table cannot drift.
+  const seedRank = seedSnapshot || seedOrder(roster);
   // Seed baseline applies only when the snapshot is empty and exactly one
   // session is completed (the first night). Later weeks read the snapshot.
   const useSeedBaseline =
     (!prevSnapshot || prevSnapshot.size === 0) && completedCount === 1;
   const previousOf = (p) => {
     if (prevSnapshot && prevSnapshot.has(p.person_id)) return prevSnapshot.get(p.person_id);
-    if (useSeedBaseline) return seedRank.get(p.person_id);
+    if (useSeedBaseline) return seedRank.has(p.person_id) ? seedRank.get(p.person_id) : null;
     return null;
   };
 
@@ -284,4 +305,4 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   return rows;
 }
 
-module.exports = { computeStandings, maxMovement };
+module.exports = { computeStandings, maxMovement, seedOrder };

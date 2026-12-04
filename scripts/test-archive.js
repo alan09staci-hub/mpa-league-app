@@ -271,6 +271,11 @@ const pool = {
     if (sql === 'SELECT registration_open FROM league_settings WHERE league_id = $1') {
       return { rows: [{ registration_open: true }] };
     }
+    // Frozen seed snapshots (migration 025): the stub world stores no
+    // seed, so the standings fall back to the live seed order.
+    if (sql === 'SELECT person_id, seed_rank FROM seed_snapshots WHERE league_id = $1 AND session_id = $2') {
+      return { rows: [] };
+    }
     // League delete counts what it is about to soft-delete (people.js).
     if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
       return { rows: [{ n: playerLeagues.filter((pl) => pl.league_id === +params[0]).length }] };

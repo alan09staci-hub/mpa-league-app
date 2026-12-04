@@ -3,7 +3,7 @@
 const { pool } = require('../db');
 const { TZ, addHours, zonedToUtc } = require('./time');
 const { generateSchedule, matchKey } = require('./schedule');
-const { computeStandings } = require('./standings');
+const { computeStandings, seedOrder } = require('./standings');
 
 function effectiveStatus(session, now = new Date()) {
   if (session.status === 'completed') return 'completed';
@@ -138,6 +138,30 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     }
   }
 
+  // The seed baseline applies only when the snapshot is empty and exactly
+  // one session has completed (the first night) — the same condition
+  // computeStandings uses. When it applies, "Previous" must come from
+  // the seed FROZEN at that night's finish (seed_snapshots), never from
+  // a live recomputation over the current roster/ratings: a rating
+  // change or a new roster player after the night would otherwise shift
+  // every cap window and move a finished table. A night that finished
+  // before seed snapshots existed has no stored seed and falls back to
+  // the live order (its table can still drift — that is the pre-existing
+  // behaviour for un-backfilled nights).
+  const completedCount = included.filter((s) => s.status === 'completed').length;
+  const seedBaselineApplies = prevSnapshot.size === 0 && completedCount === 1;
+  let seedRank = null;
+  if (seedBaselineApplies && latestIncluded) {
+    const { rows: seedRows } = await client.query(
+      'SELECT person_id, seed_rank FROM seed_snapshots WHERE league_id = $1 AND session_id = $2',
+      [leagueId, latestIncluded.id]
+    );
+    const storedSeed = new Map(seedRows.map((r) => [r.person_id, r.seed_rank]));
+    seedRank = storedSeed.size > 0 ? storedSeed : seedOrder(roster);
+  } else {
+    seedRank = seedOrder(roster);
+  }
+
   // The "current" game day is the first real (not auto-filled) session
   // that has not completed — auto-filled weeks are never played, so they
   // must never become current.
@@ -178,9 +202,10 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     prevSnapshot,
     latestCompleted: latestIncluded,
     latestCompletedAttendees,
+    seedSnapshot: seedRank,
   });
 
-  return { league, roster, sessions, rows, currentSession, included, maxMove };
+  return { league, roster, sessions, rows, currentSession, included, maxMove, seedRank, seedBaselineUsed: seedBaselineApplies };
 }
 
 // Order players for court assignment / RSVP rank: current standings order

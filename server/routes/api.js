@@ -1000,12 +1000,31 @@ router.post('/admin/leagues/:id/sessions/:sid/finish', auth.requireAdmin, (req, 
         [league.id, session.id, r.person_id, r.rank, r.epDiff]
       );
     }
+    // Freeze the seed baseline for this night: the "Previous" order the
+    // standings were just computed against. First finish wins — the
+    // ON CONFLICT DO NOTHING means a later reopen + re-finish never
+    // overwrites it, so a finished night's table cannot drift when a
+    // rating changes or the roster grows after the night.
+    if (data.seedBaselineUsed && data.seedRank) {
+      for (const [personId, seed] of data.seedRank) {
+        await pool.query(
+          `INSERT INTO seed_snapshots (league_id, session_id, person_id, seed_rank)
+           VALUES ($1,$2,$3,$4)
+           ON CONFLICT (league_id, session_id, person_id) DO NOTHING`,
+          [league.id, session.id, personId, seed]
+        );
+      }
+    }
     res.json({ ok: true, standings: data.rows });
   }, req, res)
 );
 
 // Reopen a finished game day. Removes its rank snapshot; matches stay so a
-// score can be corrected and the night finished again.
+// score can be corrected and the night finished again. The frozen seed
+// snapshot (seed_snapshots) is deliberately NOT deleted: the seed is
+// captured at first finish and must keep applying on a re-finish, so a
+// rating change or roster growth between finish and re-finish cannot
+// move the night's table.
 router.post('/admin/leagues/:id/sessions/:sid/reopen', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
