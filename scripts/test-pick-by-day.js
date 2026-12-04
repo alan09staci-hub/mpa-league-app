@@ -49,7 +49,7 @@ check(clPickCount('3') === 3, 'count "3" parses to 3');
 
 // --- Pick-each-day mode renders exactly N editable inputs, nothing more ---
 const pickHtml = clPickDatesHtml(); // default: 5
-const pickInputs = pickHtml.match(/<input type="date" class="cl-date"/g) || [];
+const pickInputs = pickHtml.match(/<input type="date" id="cl-date-\d+" class="cl-date"/g) || [];
 check(pickInputs.length === 5, `default pick mode renders 5 editable inputs (got ${pickInputs.length})`);
 check(!pickHtml.includes('cl-date-auto'), 'pick mode shows no auto-filled rows — 5 picked means 5 inputs');
 check(!pickHtml.includes('filled in automatically'), 'pick mode shows no filled-in labels');
@@ -60,13 +60,13 @@ check(!pickHtml.includes('Week 6'), 'pick mode shows no Week 6 when 5 are picked
 check(!pickHtml.includes('value="2026'), 'pick mode inputs start empty (no prefilled dates)');
 
 const twoHtml = clPickDatesHtml(2);
-check((twoHtml.match(/<input type="date" class="cl-date"/g) || []).length === 2, 'count 2 renders 2 editable inputs');
+check((twoHtml.match(/<input type="date" id="cl-date-\d+" class="cl-date"/g) || []).length === 2, 'count 2 renders 2 editable inputs');
 check(!twoHtml.includes('cl-date-auto'), 'count 2 shows no auto-filled rows');
 const threeHtml = clPickDatesHtml(3);
-check((threeHtml.match(/<input type="date" class="cl-date"/g) || []).length === 3, 'count 3 renders 3 editable inputs');
+check((threeHtml.match(/<input type="date" id="cl-date-\d+" class="cl-date"/g) || []).length === 3, 'count 3 renders 3 editable inputs');
 check(!threeHtml.includes('Week 4'), 'count 3 shows no Week 4');
 const eightHtml = clPickDatesHtml(8);
-check((eightHtml.match(/<input type="date" class="cl-date"/g) || []).length === 8, 'count 8 renders 8 editable inputs');
+check((eightHtml.match(/<input type="date" id="cl-date-\d+" class="cl-date"/g) || []).length === 8, 'count 8 renders 8 editable inputs');
 check(!eightHtml.includes('cl-date-auto'), 'count 8 shows no auto-filled rows either');
 
 // --- Padding: weekly from the last pick, same weekday ---
@@ -89,7 +89,7 @@ check(filledHtml.includes('value="2026-12-11"'), 'picked Dec 11 keeps its value'
 check(!filledHtml.includes('value="2026-12-18"'), 'padded Dec 18 does not show in the form');
 check(!filledHtml.includes('value="2026-12-25"'), 'padded Dec 25 does not show in the form');
 check(!filledHtml.includes('value="2027-01-01"'), 'padded Jan 1 does not show in the form');
-check((filledHtml.match(/<input type="date" class="cl-date"/g) || []).length === 5, 'filled form shows exactly the 5 picked inputs');
+check((filledHtml.match(/<input type="date" id="cl-date-\d+" class="cl-date"/g) || []).length === 5, 'filled form shows exactly the 5 picked inputs');
 check(!filledHtml.includes('cl-date-auto'), 'filled form has no auto-filled rows');
 
 // --- Pick mode errors only on an empty shown date, naming the count ---
@@ -122,7 +122,7 @@ check(appJs.includes('clPickError(mode, clPickCount('), 'submit validates pick m
 
 // --- The 'el' prefix generalizes the pick-dates renderer for the edit form ---
 const elHtml = clPickDatesHtml(5, five, 'el');
-check((elHtml.match(/<input type="date" class="el-date"/g) || []).length === 5, 'el prefix renders 5 editable el-date inputs');
+check((elHtml.match(/<input type="date" id="el-date-\d+" class="el-date"/g) || []).length === 5, 'el prefix renders 5 editable el-date inputs');
 check(!elHtml.includes('el-date-auto'), 'el prefix shows no auto-filled rows — edit shows only the picked nights');
 check(!elHtml.includes('value="2026-12-18"'), 'el prefix does not show the padded Dec 18 value');
 check(elHtml.includes('value="2026-12-03"'), 'el prefix keeps the picked Dec 3 value');

@@ -430,7 +430,7 @@ function clPickDatesHtml(count, picked, prefix = 'cl') {
   const values = picked || [];
   let html = `<p class="fineprint">Pick each game day — the days can be different weekdays.</p>`;
   for (let i = 0; i < n; i++) {
-    html += `<label>Week ${i + 1}</label><input type="date" class="${prefix}-date" value="${values[i] || ''}">`;
+    html += `<label>Week ${i + 1}</label><input type="date" id="${prefix}-date-${i}" class="${prefix}-date" value="${values[i] || ''}">`;
   }
   return html;
 }
@@ -730,7 +730,7 @@ function route() {
   if (parts[0] === 'league' && parts[1]) return renderLeague(+parts[1]);
   return renderRoot();
 }
-function render() { clearInterval(refreshTimer); renderIdentity(); route(); }
+function render() { clearInterval(refreshTimer); renderIdentity(); return route(); } // Returns the route promise, so return-to-tab can await the new DOM before restoring form state.
 window.addEventListener('hashchange', render);
 
 // ---------- Refresh on return (shared helpers) ----------
@@ -757,6 +757,107 @@ function userIsTyping() {
   if (ae.isContentEditable) return true;
   return ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName);
 }
+// ---------- Snapshot / restore of in-progress form state ----------
+// The return-to-tab render rebuilds the whole page, which used to wipe
+// anything typed into a box (Alan, 2026-12-04): the typing guard only
+// checks document.activeElement, and focus is already gone by the time
+// he switches back from another app. So the return render snapshots
+// every field the user actually changed first, and puts the values back
+// after the new DOM exists — plus scroll position and focus.
+// Only "dirty" fields are snapshotted (value/checked different from the
+// rendered default), so a refresh never overwrites fresh server values
+// the user did not touch. Keyed by id, else by name (radios and
+// checkboxes also by value, so a group restores the right button).
+// Fields with neither id nor name cannot be matched after a rebuild and
+// are skipped — the league date inputs carry ids for this reason.
+// Pure functions of a document-like object, so the standalone suite can
+// exercise them without a browser.
+function fieldKey(el) {
+  if (el.id) return { by: 'id', key: el.id };
+  if (el.name) {
+    const checkable = el.type === 'checkbox' || el.type === 'radio';
+    return { by: 'name', key: el.name, name: el.name, value: el.value, checkable };
+  }
+  return null;
+}
+function findField(doc, f) {
+  if (!f) return null;
+  if (f.by === 'id') return doc.getElementById(f.key) || null;
+  if (f.by === 'name') {
+    const sel = f.checkable
+      ? `input[name="${f.name}"][value="${f.value}"]`
+      : `[name="${f.name}"]`;
+    try { return doc.querySelector(sel) || null; } catch { return null; }
+  }
+  return null;
+}
+function isFieldDirty(el) {
+  if (el.tagName === 'SELECT') {
+    const opts = el.options || [];
+    for (let i = 0; i < opts.length; i++) {
+      if (!!opts[i].selected !== !!opts[i].defaultSelected) return true;
+    }
+    return false;
+  }
+  if (el.type === 'checkbox' || el.type === 'radio') return !!el.checked !== !!el.defaultChecked;
+  return (el.value || '') !== (el.defaultValue || '');
+}
+function snapshotFields(doc) {
+  const fields = [];
+  const els = doc.querySelectorAll('input, textarea, select');
+  els.forEach((el) => {
+    if (el.type === 'file') return;
+    const k = fieldKey(el);
+    if (!k || !isFieldDirty(el)) return;
+    fields.push({ ...k, tag: el.tagName, type: el.type || '', value: el.value, checked: !!el.checked });
+  });
+  let focus = null;
+  const ae = doc.activeElement;
+  if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) {
+    const k = fieldKey(ae);
+    if (k) {
+      focus = { ...k };
+      if (ae.tagName !== 'SELECT') {
+        try { focus.start = ae.selectionStart; focus.end = ae.selectionEnd; } catch { /* e.g. date/number inputs */ }
+      }
+    }
+  }
+  return { fields, focus };
+}
+function restoreFields(doc, snap) {
+  if (!snap) return;
+  const list = snap.fields || [];
+  // Pass 1 — selects first: a select's change handler can rebuild a
+  // dependent part of the form (the league date-mode select regenerates
+  // the date inputs), so it must run before the fields inside that part
+  // are restored. Pass 2 — everything else.
+  for (const pass of ['select', 'rest']) {
+    for (const f of list) {
+      const isSelect = f.tag === 'SELECT';
+      if ((pass === 'select') !== isSelect) continue;
+      const el = findField(doc, f);
+      if (!el) continue;
+      if (f.type === 'checkbox' || f.type === 'radio') {
+        if (!!el.checked !== !!f.checked) { el.checked = f.checked; el.dispatchEvent(new Event('change')); }
+      } else if (el.tagName === 'SELECT') {
+        if (el.value !== f.value) { el.value = f.value; el.dispatchEvent(new Event('change')); }
+      } else if (el.value !== f.value) {
+        el.value = f.value;
+        el.dispatchEvent(new Event('input'));
+      }
+    }
+  }
+  if (snap.focus) {
+    const el = findField(doc, snap.focus);
+    if (el && typeof el.focus === 'function') {
+      el.focus();
+      if (snap.focus.start != null && el.tagName !== 'SELECT') {
+        try { el.setSelectionRange(snap.focus.start, snap.focus.end); } catch { /* not a text-like input */ }
+      }
+    }
+  }
+}
+// ---------- /Snapshot / restore of in-progress form state ----------
 // ---------- /Refresh on return ----------
 
 // ---------- Quiet auto-refresh ----------
@@ -836,7 +937,18 @@ async function handleReturnToTab() {
     if (decision === 'reload') { location.reload(); return; }
     if (decision === 'refresh') {
       if (serverBuild) currentBuild = serverBuild;
-      render();
+      // Snapshot in-progress form state before the render rebuilds the
+      // page: the typing guard only sees focus, which is already gone
+      // when the user switches back from another app, so without this
+      // the render would wipe anything typed into a box and jump to the
+      // top (Alan, 2026-12-04). Await the render so the restore runs
+      // against the new DOM, not the old one; a failed render leaves the
+      // old DOM, and the restore still runs into whatever is there.
+      const snap = snapshotFields(document);
+      const y = window.scrollY;
+      try { await render(); } catch { /* restore below still runs */ }
+      restoreFields(document, snap);
+      window.scrollTo(0, y);
     }
     // 'skip': do nothing; the next return tries again.
   } finally {
@@ -3372,7 +3484,7 @@ async function renderAdminBody(leagues, league, me) {
       const dates = weeklyGameDates(start, day);
       document.getElementById('cl-dates').innerHTML =
         `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before creating the league.</p>` +
-        dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="cl-date" value="${dt}">`).join('');
+        dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" id="cl-date-${i}" class="cl-date" value="${dt}">`).join('');
     };
   }
   // ---- create-a-league date mode: same day weekly vs pick each day ----
@@ -3480,7 +3592,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!box) return;
       box.innerHTML = dates && dates.length === 8
         ? `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before saving.</p>` +
-          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="el-date" value="${dt}">`).join('')
+          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" id="el-date-${i}" class="el-date" value="${dt}">`).join('')
         : '<p class="fineprint">Pick the start date and day above, then generate the 8 weekly game days.</p>';
     };
     const fillEditDates = (sessions) => {
@@ -3588,7 +3700,7 @@ async function renderAdminBody(leagues, league, me) {
         const dates = weeklyGameDates(start, day);
         elDatesBox.innerHTML =
           `<p class="fineprint">The 8 weekly game days — edit any week (a holiday or school vacation) before saving.</p>` +
-          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" class="el-date" value="${dt}">`).join('');
+          dates.map((dt, i) => `<label>Week ${i + 1}</label><input type="date" id="el-date-${i}" class="el-date" value="${dt}">`).join('');
       };
     }
     document.getElementById('el-save').onclick = async () => {

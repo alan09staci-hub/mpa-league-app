@@ -30,11 +30,11 @@ const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8'
 // --- Extract the real decision helpers from the client source and run them ---
 const block = appJs.match(/\/\/ ---------- Refresh on return \(shared helpers\) ----------[\s\S]*?\/\/ ---------- \/Refresh on return ----------/);
 assert.ok(block, 'refresh-on-return helper block must exist in public/app.js');
-const helpers = eval(`(function () { ${block[0]}\n; return { shouldReturnRefresh, userIsTyping }; })()`);
-for (const name of ['shouldReturnRefresh', 'userIsTyping']) {
+const helpers = eval(`(function () { ${block[0]}\n; return { shouldReturnRefresh, userIsTyping, snapshotFields, restoreFields }; })()`);
+for (const name of ['shouldReturnRefresh', 'userIsTyping', 'snapshotFields', 'restoreFields']) {
   check(typeof helpers[name] === 'function', `${name} is a function`);
 }
-const { shouldReturnRefresh, userIsTyping } = helpers;
+const { shouldReturnRefresh, userIsTyping, snapshotFields, restoreFields } = helpers;
 
 const clean = { visible: true, typing: false, scoring: false, modalOpen: false, storedBuild: 'abc123', serverBuild: 'abc123' };
 
@@ -70,6 +70,147 @@ global.document = { activeElement: { tagName: 'BUTTON', isContentEditable: false
 check(userIsTyping() === false, 'focus on a button → not typing');
 delete global.document;
 
+// --- snapshotFields / restoreFields: in-progress form state survives a re-render ---
+// The bug (Alan, 2026-12-04): switching to another app and back rebuilt the
+// page, wiping a box he was filling and jumping to the top — the typing
+// guard only checks focus, which is already gone on app switch. The fix
+// snapshots every field the user actually changed, then restores the values
+// (plus focus/selection) into the new DOM. Fake document below: fresh field
+// objects with the same ids stand in for the re-rendered DOM.
+function fakeField(opts) {
+  const el = {
+    tagName: opts.tag || 'INPUT',
+    type: opts.type || 'text',
+    id: opts.id || '',
+    name: opts.name || '',
+    value: opts.value !== undefined ? opts.value : '',
+    defaultValue: opts.defaultValue !== undefined ? opts.defaultValue : (opts.value !== undefined ? opts.value : ''),
+    checked: !!opts.checked,
+    defaultChecked: !!opts.defaultChecked,
+    options: opts.options || null,
+    selectionStart: opts.selectionStart != null ? opts.selectionStart : null,
+    selectionEnd: opts.selectionEnd != null ? opts.selectionEnd : null,
+    _handlers: {},
+    _focused: false,
+    _events: [],
+    focus() { this._focused = true; },
+    setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+    addEventListener(t, fn) { (this._handlers[t] = this._handlers[t] || []).push(fn); },
+    dispatchEvent(ev) {
+      this._events.push(ev.type);
+      for (const fn of (this._handlers[ev.type] || [])) fn.call(this, ev);
+      return true;
+    },
+  };
+  return el;
+}
+function fakeDoc(fields, activeElement) {
+  return {
+    _fields: fields,
+    activeElement: activeElement || null,
+    querySelectorAll() { return this._fields; },
+    getElementById(id) { return this._fields.find((f) => f.id === id) || null; },
+    querySelector(sel) {
+      const nameMatch = sel.match(/\[name="([^"]+)"\]/);
+      if (!nameMatch) return null;
+      const valueMatch = sel.match(/\[value="([^"]+)"\]/);
+      if (valueMatch) return this._fields.find((f) => f.name === nameMatch[1] && String(f.value) === valueMatch[1]) || null;
+      return this._fields.find((f) => f.name === nameMatch[1]) || null;
+    },
+  };
+}
+
+// Only dirty fields are snapshotted; clean ones are left alone.
+const cleanField = fakeField({ id: 'memQ', value: '', defaultValue: '' });
+const dirtyText = fakeField({ id: 'cm-text', tag: 'TEXTAREA', value: 'hello players', defaultValue: '' });
+const dirtyNum = fakeField({ id: 'cl-max', type: 'number', value: '20', defaultValue: '36' });
+const dirtyCheck = fakeField({ id: 'waive-1', type: 'checkbox', checked: true, defaultChecked: false });
+const radioDupr = fakeField({ name: 'mf-mode', type: 'radio', value: 'dupr', checked: false, defaultChecked: true });
+const radioSelf = fakeField({ name: 'mf-mode', type: 'radio', value: 'self', checked: true, defaultChecked: false });
+const dirtyDate = fakeField({ id: 'cl-date-0', type: 'date', value: '2026-12-03', defaultValue: '' });
+const doc1 = fakeDoc([cleanField, dirtyText, dirtyNum, dirtyCheck, radioDupr, radioSelf, dirtyDate]);
+const snap1 = snapshotFields(doc1);
+check(snap1.fields.length === 6, `snapshot holds the 6 dirty fields, not the clean one (got ${snap1.fields.length})`);
+check(snap1.fields.some((f) => f.by === 'id' && f.key === 'cm-text' && f.value === 'hello players'), 'dirty textarea snapshotted by id with its value');
+check(snap1.fields.some((f) => f.by === 'id' && f.key === 'cl-max' && f.value === '20'), 'dirty number input snapshotted');
+check(snap1.fields.some((f) => f.by === 'id' && f.key === 'waive-1' && f.checked === true), 'dirty checkbox snapshotted with checked=true');
+check(snap1.fields.some((f) => f.by === 'name' && f.key === 'mf-mode' && f.value === 'self' && f.checked === true), 'radio group snapshotted by name+value (the newly checked button)');
+check(snap1.fields.some((f) => f.by === 'name' && f.key === 'mf-mode' && f.value === 'dupr' && f.checked === false), 'radio group snapshotted by name+value (the newly unchecked button)');
+check(snap1.fields.some((f) => f.by === 'id' && f.key === 'cl-date-0' && f.value === '2026-12-03'), 'dirty date input snapshotted by id');
+check(snap1.focus === null, 'no focused element → no focus snapshot');
+
+// Focus + selection are captured when a field still has focus.
+const focusField = fakeField({ id: 'cm-text', tag: 'TEXTAREA', value: 'hello players', defaultValue: '', selectionStart: 5, selectionEnd: 5 });
+const doc2 = fakeDoc([focusField], focusField);
+const snap2 = snapshotFields(doc2);
+check(snap2.focus && snap2.focus.by === 'id' && snap2.focus.key === 'cm-text', 'focus snapshot records the focused field id');
+check(snap2.focus && snap2.focus.start === 5 && snap2.focus.end === 5, 'focus snapshot records the cursor position');
+
+// Restore into a fresh DOM (new objects, same ids, default values).
+const freshText = fakeField({ id: 'cm-text', tag: 'TEXTAREA', value: '', defaultValue: '' });
+const freshNum = fakeField({ id: 'cl-max', type: 'number', value: '36', defaultValue: '36' });
+const freshCheck = fakeField({ id: 'waive-1', type: 'checkbox', checked: false, defaultChecked: false });
+const freshDupr = fakeField({ name: 'mf-mode', type: 'radio', value: 'dupr', checked: true, defaultChecked: true });
+const freshSelf = fakeField({ name: 'mf-mode', type: 'radio', value: 'self', checked: false, defaultChecked: false });
+const freshDate = fakeField({ id: 'cl-date-0', type: 'date', value: '', defaultValue: '' });
+const freshClean = fakeField({ id: 'memQ', value: 'server-fresh', defaultValue: 'server-fresh' });
+const doc3 = fakeDoc([freshText, freshNum, freshCheck, freshDupr, freshSelf, freshDate, freshClean]);
+restoreFields(doc3, snap1);
+check(freshText.value === 'hello players', 'restore puts the typed text back into the fresh textarea');
+check(freshText._events.includes('input'), 'restore fires input on a restored text field so live filters re-apply');
+check(freshNum.value === '20', 'restore puts the typed number back');
+check(freshCheck.checked === true, 'restore re-checks the checkbox');
+check(freshCheck._events.includes('change'), 'restore fires change on a restored checkbox');
+check(freshSelf.checked === true && freshDupr.checked === false, 'restore switches the radio group to the snapshotted button');
+check(freshDate.value === '2026-12-03', 'restore puts the picked date back');
+check(freshClean.value === 'server-fresh', 'a field the user never touched keeps its fresh server value (dirty-only restore)');
+check(freshClean._events.length === 0, 'no event fires for a field that was not restored');
+
+// Restore skips fields that no longer exist, and restores focus + cursor.
+const goneField = fakeField({ id: 'cm-text', tag: 'TEXTAREA', value: '', defaultValue: '' });
+const doc4 = fakeDoc([goneField]);
+restoreFields(doc4, { fields: [{ by: 'id', key: 'no-longer-there', tag: 'INPUT', type: 'text', value: 'x', checked: false }], focus: null });
+check(goneField.value === '', 'restore skips a snapshotted field that no longer exists without throwing');
+const freshFocus = fakeField({ id: 'cm-text', tag: 'TEXTAREA', value: '', defaultValue: '' });
+const doc5 = fakeDoc([freshFocus]);
+restoreFields(doc5, snap2);
+check(freshFocus._focused === true, 'restore returns focus to the field that had it');
+check(freshFocus.selectionStart === 5 && freshFocus.selectionEnd === 5, 'restore returns the cursor to where it was');
+
+// A select is dirty when its selected option differs from the default one,
+// and restores before text fields: its change handler may rebuild a
+// dependent part of the form (the league date-mode select regenerates the
+// date inputs), so the dependent fields must be restored after it.
+const modeSelect = fakeField({
+  id: 'cl-date-mode', tag: 'SELECT', type: '', value: 'pick', defaultValue: 'weekly',
+  options: [
+    { selected: false, defaultSelected: true },
+    { selected: true, defaultSelected: false },
+  ],
+});
+const depDate = fakeField({ id: 'cl-date-0', type: 'date', value: '2026-12-03', defaultValue: '' });
+const doc6 = fakeDoc([modeSelect, depDate]);
+const snap6 = snapshotFields(doc6);
+check(snap6.fields.some((f) => f.by === 'id' && f.key === 'cl-date-mode' && f.value === 'pick'), 'a select whose choice changed is dirty and snapshotted');
+const freshMode = fakeField({
+  id: 'cl-date-mode', tag: 'SELECT', type: '', value: 'weekly', defaultValue: 'weekly',
+  options: [
+    { selected: true, defaultSelected: true },
+    { selected: false, defaultSelected: false },
+  ],
+});
+const doc7fields = [freshMode, fakeField({ id: 'cl-date-0', type: 'date', value: '', defaultValue: '' })];
+const doc7 = fakeDoc(doc7fields);
+// The change handler rebuilds the date inputs (fresh empty objects),
+// as the real date-mode handler does.
+freshMode.addEventListener('change', () => {
+  doc7._fields[1] = fakeField({ id: 'cl-date-0', type: 'date', value: '', defaultValue: '' });
+});
+restoreFields(doc7, snap6);
+check(freshMode.value === 'pick', 'restore puts the select choice back');
+check(freshMode._events.includes('change'), 'restore fires change on a restored select');
+check(doc7.getElementById('cl-date-0').value === '2026-12-03', 'a field rebuilt by a select change handler still gets its snapshotted value (selects restore first)');
+
 // --- The return-to-tab wiring is in place ---
 check(appJs.includes("document.addEventListener('visibilitychange'"), 'visibilitychange listener is wired');
 check(appJs.includes("if (document.visibilityState === 'visible') handleReturnToTab();"), 'visibilitychange only acts when the tab becomes visible');
@@ -77,6 +218,14 @@ check(appJs.includes("window.addEventListener('focus', handleReturnToTab);"), 'w
 check(appJs.includes('async function handleReturnToTab()'), 'handleReturnToTab exists');
 check(appJs.includes("location.reload();"), 'handleReturnToTab reloads when the build changed');
 check(appJs.includes('if (decision === \'refresh\')'), 'handleReturnToTab soft-refreshes on a refresh decision');
+check(appJs.includes('function render() { clearInterval(refreshTimer); renderIdentity(); return route(); }'), 'render() returns the route promise so return-to-tab can await the new DOM');
+check(appJs.includes('const snap = snapshotFields(document);'), 'return-to-tab snapshots form state before the render');
+check(appJs.includes('try { await render(); } catch'), 'return-to-tab awaits the render before restoring');
+check(appJs.includes('restoreFields(document, snap);'), 'return-to-tab restores form state into the new DOM');
+check(appJs.includes('window.scrollTo(0, y);'), 'return-to-tab restores the scroll position after the render');
+check(appJs.includes('id="${prefix}-date-${i}"'), 'league date inputs carry ids so the snapshot can match them after a rebuild');
+check(appJs.includes('id="cl-date-${i}"'), 'create-league weekly date inputs carry ids');
+check(appJs.includes('id="el-date-${i}"'), 'edit-league weekly date inputs carry ids');
 check(appJs.includes("api('/api/version')"), 'client fetches /api/version');
 check(appJs.includes("api('/api/version').then((v) => { currentBuild = v.build || null; })"), 'boot fetch stores the build id');
 check(appJs.includes('scoreMatchId !== null'), 'return refresh uses the scoreMatchId guard, like the game-day refresh');

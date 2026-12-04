@@ -703,7 +703,7 @@ function night1Rows(opts) {
   //   (verified by hand), so Karl ahead of Ryley is not forced in that
   //   sense. What is true, and what this test proves, is that no single
   //   swap fixes any inversion: every one is locked in by the two
-  //   players' own windows. 52 of the 220 inversions do have a
+  //   players' own windows. 41 of the 220 inversions do have a
   //   rearranged alternative (reordering other players too), but each
   //   such fix displaces better-raw players and increases total movement
   //   — e.g. Justin ahead of Oscar needs Sydnee at 3 and Oscar at 5,
