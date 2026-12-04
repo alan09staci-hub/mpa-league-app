@@ -371,6 +371,20 @@ function normalizeLeague(l) {
     game_dates: Array.isArray(l.game_dates) ? l.game_dates.map(dateOnly) : l.game_dates,
   };
 }
+
+// Contact phone for the league page's Contact League row — the number the
+// organizer typed in the Admin league form, stored exactly as typed. A
+// blank (or whitespace-only) value stores as NULL, which means "email
+// only": the public row shows no Call / Text buttons. Capped at 32 chars;
+// the dial links strip to digits at render time, so formatting in the
+// stored value ("(229) 555-0100") is harmless. Kept free of DB access so
+// scripts/test-league-contact-phone.js can extract and run the real code.
+function cleanContactPhone(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  return s.slice(0, 32);
+}
 function weeklyDates(startDateStr, count = 8) {
   const out = [];
   const d = new Date(startDateStr + 'T12:00:00Z');
@@ -393,6 +407,7 @@ async function createLeagueWithSessions(client, fields) {
   const {
     name, type, skill, format, day, time, season = '',
     startDate, stopDate, gameDates, location, maxPlayers = 36, logoColor = 'black-yellow',
+    contactPhone,
   } = fields;
   if (!name || !type || !skill || !day || !time || !startDate || !stopDate) {
     const e = new Error('League name, type, skill, day, time, start and stop dates are required.');
@@ -413,9 +428,9 @@ async function createLeagueWithSessions(client, fields) {
     ? Math.min(8, Math.max(0, +fields.pickedCount || 0))
     : 8;
   const { rows } = await client.query(
-    `INSERT INTO leagues (name, type, skill, format, day, time, season, start_date, stop_date, game_dates, location, max_players, logo_color)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-    [name, type, skill, format || 'Coed Doubles', day, time, season, startDate, stopDate, dates, location || 'YMCA, 601 26th Ave SE, Moultrie, GA 31768', maxPlayers, logoColor]
+    `INSERT INTO leagues (name, type, skill, format, day, time, season, start_date, stop_date, game_dates, location, max_players, logo_color, contact_phone)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+    [name, type, skill, format || 'Coed Doubles', day, time, season, startDate, stopDate, dates, location || 'YMCA, 601 26th Ave SE, Moultrie, GA 31768', maxPlayers, logoColor, cleanContactPhone(contactPhone)]
   );
   const league = rows[0];
   await client.query(
@@ -527,5 +542,6 @@ module.exports = {
   regenerateSessions,
   dateOnly,
   normalizeLeague,
+  cleanContactPhone,
   skillRangeError,
 };

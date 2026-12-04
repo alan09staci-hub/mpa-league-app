@@ -15,6 +15,7 @@ const {
   parseStartRank,
   maybeCloseRegistration,
   normalizeLeague,
+  cleanContactPhone,
   dateOnly,
   skillRangeError,
   canChangeGameDays,
@@ -1187,6 +1188,10 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
       push('time', newTime);
     }
     if (b.season !== undefined) push('season', cleanStr(b.season, 100) || '');
+    // Contact phone for the league page's Contact League row: the number
+    // players will see, with Call / Text buttons. Blank clears it back to
+    // NULL and the tab goes back to email only.
+    if (b.contactPhone !== undefined) push('contact_phone', cleanContactPhone(b.contactPhone));
     if (b.maxPlayers !== undefined) {
       const maxPlayers = asInt(b.maxPlayers);
       if (!maxPlayers || maxPlayers < 4 || maxPlayers > 36) throw err(400, 'Max players must be 4–36.');

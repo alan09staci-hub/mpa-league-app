@@ -317,6 +317,25 @@ function smsHref(phones, text) {
   return `sms:${nums[0] || ''}?&body=${body}`;
 }
 // ---------- /sms: links ----------
+// ---------- Contact League row (league page) ----------
+// Email is always there; the Call / Text buttons appear only when the
+// organizer set a contact phone on the league (Admin league form, stored
+// as contact_phone, NULL when blank). The number is never rendered as
+// text — only the dial links carry it, digits-only, so formatting in the
+// stored value ("(229) 555-0100") cannot leak into a URL. Extracted by
+// scripts/test-league-contact-phone.js — keep the markers.
+function contactPhoneDigits(v) {
+  return String(v ?? '').replace(/\D/g, '');
+}
+function contactRowHtml(league) {
+  const email = '<a class="btn secondary" href="mailto:moultriepickleball@gmail.com?subject=MPA%20league%20question">Email the league</a>';
+  const digits = contactPhoneDigits(league && league.contact_phone);
+  if (!digits) return `<div class="btnrow">${email}</div>`;
+  const call = `<a class="btn secondary" href="tel:${digits}">Call</a>`;
+  const text = `<a class="btn secondary" href="${smsHref(digits, 'MPA league question')}">Text</a>`;
+  return `<div class="btnrow">${email}${call}${text}</div>`;
+}
+// ---------- /Contact League row ----------
 // ---------- Phone type (iPhone / Android) ----------
 // Recorded, never inferred: a phone number cannot say which it is, so
 // the type is picked on the join / profile / Admin edit forms and stored
@@ -1730,7 +1749,7 @@ async function renderLeague(leagueId) {
            <div class="btnrow"><a class="btn green" href="#/join/${league.id}">Join the League</a></div></div>`
         : `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
            <span class="muted small">Sign-ups for this league are closed right now.</span></div>`}
-      <div class="btnrow"><a class="btn secondary" href="mailto:moultriepickleball@gmail.com?subject=MPA%20league%20question">Contact League</a></div>
+      ${contactRowHtml(league)}
       ${currentSessionId ? `<div class="btnrow"><a class="btn" href="#/league/${league.id}/game/${currentSessionId}">Current Game Day</a>
         <button class="btn secondary" id="allDaysBtn">All Game Days</button></div>` : ''}
       <div class="tabs" role="tablist">
@@ -2868,6 +2887,9 @@ async function renderAdminBody(leagues, league, me) {
       <div><label>Max players</label><input type="number" id="cl-max" value="36" min="4" max="36"><p class="fineprint">Max 36 players, max 6 courts.</p></div>
     </div>
     <div class="field-row">
+      <div><label>Contact phone</label><input type="tel" id="cl-phone" placeholder="e.g. (229) 555-0100"><p class="fineprint">Shown on the Contact League tab — the number players will see. Leave blank for email only.</p></div>
+    </div>
+    <div class="field-row">
       <div><label>Game days</label><select id="cl-date-mode">
         <option value="weekly" selected>Same day every week</option>
         <option value="pick">Pick each day</option>
@@ -2914,6 +2936,9 @@ async function renderAdminBody(leagues, league, me) {
         <option value="weekly" selected>Same day every week</option>
         <option value="pick">Pick each day</option>
       </select><p class="fineprint">Same day: pick the day above and generate 8 weekly dates. Pick each day: choose how many game days, then pick each date — the days can be different weekdays.</p></div>
+    </div>
+    <div class="field-row">
+      <div><label>Contact phone</label><input type="tel" id="el-phone" placeholder="e.g. (229) 555-0100"><p class="fineprint">Shown on the Contact League tab — the number players will see. Leave blank for email only.</p></div>
     </div>
     <div id="el-pick-count-wrap" style="display:none"><label>How many game days?</label><input type="number" id="el-pick-count" value="5" min="2" max="8"><p class="fineprint">2–8 game days. The rest of the season fills in automatically, weekly from your last pick.</p></div>
     <div class="btnrow"><button class="btn secondary small" id="el-gen-dates">Generate the 8 weekly dates</button></div>
@@ -3727,6 +3752,7 @@ async function renderAdminBody(leagues, league, me) {
           startDate,
           stopDate,
           maxPlayers: +document.getElementById('cl-max').value || 36,
+          contactPhone: document.getElementById('cl-phone').value.trim(),
           logoColor: colorForLeague({ type: document.getElementById('cl-type').value, skill: document.getElementById('cl-skill').value }),
         };
         if (gameDates.length) {
@@ -3801,6 +3827,7 @@ async function renderAdminBody(leagues, league, me) {
       document.getElementById('el-start').value = (l.start_date || '').slice(0, 10);
       document.getElementById('el-stop').value = (l.stop_date || '').slice(0, 10);
       document.getElementById('el-max').value = l.max_players || 36;
+      document.getElementById('el-phone').value = l.contact_phone || '';
       // Game days come from the league's sessions: pick mode with the
       // picked nights when weeks were filled in, weekly otherwise.
       const id = l.id;
@@ -3897,6 +3924,7 @@ async function renderAdminBody(leagues, league, me) {
           startDate: document.getElementById('el-start').value,
           stopDate: document.getElementById('el-stop').value,
           maxPlayers: +document.getElementById('el-max').value || 36,
+          contactPhone: document.getElementById('el-phone').value.trim(),
         };
         if (datesChanged) {
           body.gameDates = gameDates;
