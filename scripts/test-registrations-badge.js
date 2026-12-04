@@ -155,8 +155,8 @@ check(bodyStart !== -1 && fetchIdx > bodyStart, 'renderAdminBody fetches the reg
 check(appJs.includes('let regsWaiting = [];'), 'renderAdminBody declares regsWaiting');
 check(appJs.indexOf('regsWaiting = visibleRegs;') > fetchIdx,
   'renderAdminBody keeps the VISIBLE registrations for the badge — over-cap waiters moved to Members never count here');
-check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations)"),
-  'Registrations section passes the badge from the fetched registrations, title and description unchanged (stripe class now comes from adminStripeClasses, Dec 2026)');
+check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting) + regsTotalBadgeHtml(registrations.length), stripes.registrations)"),
+  'Registrations section passes the badge from the fetched registrations, title and description unchanged (stripe class now comes from adminStripeClasses, Dec 2026); the total sign-ups badge rides alongside');
 
 // --- Static pins: updateRegsBadge touches only the badge ---
 check(!updaterSrc[0].includes('renderAdminBody'), 'updateRegsBadge never re-renders the Admin body');

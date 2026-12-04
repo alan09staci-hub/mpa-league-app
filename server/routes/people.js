@@ -21,6 +21,7 @@ const {
   regenerateSessions,
 } = require('../lib/league');
 const { zonedToUtc } = require('../lib/time');
+const { getWaitingRows } = require('../lib/alerts');
 
 const router = express.Router();
 
@@ -926,16 +927,10 @@ router.get('/admin/leagues/:id/registrations', auth.requireAdmin, (req, res) =>
 // waiter moves back to Registrations the moment a spot opens.
 router.get('/admin/registrations/waiting', auth.requireAdmin, (req, res) =>
   handle(async () => {
-    const { rows } = await pool.query(
-      `SELECT r.*, l.name AS league_name, l.max_players,
-              (SELECT COUNT(*)::int FROM player_leagues pl WHERE pl.league_id = r.league_id) AS roster_count
-         FROM registrations r JOIN leagues l ON l.id = r.league_id
-        WHERE r.status IN ('pending','confirmed') AND l.deleted_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM player_leagues pl
-                           WHERE pl.league_id = r.league_id AND pl.person_id = r.person_id)
-        ORDER BY r.created_at ASC`
-    );
-    res.json({ waiting: rows.map((r) => ({ ...r, league_full: r.roster_count >= r.max_players })) });
+    // The waiting query lives in server/lib/alerts.js — one source of
+    // truth shared with the alerts endpoint, so the two can never
+    // disagree about who is waiting. Response shape unchanged.
+    res.json({ waiting: await getWaitingRows(pool) });
   }, req, res)
 );
 

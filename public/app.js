@@ -240,6 +240,17 @@ async function syncAdminLink() {
   if (!link) return;
   const me = await api('/api/admin/me').catch(() => ({ admin: false }));
   link.hidden = !me.admin;
+  // Red dot on the ADMIN tab while anything is new/waiting for Alan —
+  // Admin-only: the link is hidden for everyone else, and the alerts
+  // fetch itself requires the Admin sign-in.
+  if (me.admin) {
+    try {
+      const alerts = await api('/api/admin/alerts');
+      updateAdminDot(alertTotal(alerts));
+    } catch { updateAdminDot(0); }
+  } else {
+    updateAdminDot(0);
+  }
 }
 
 // ---------- helpers ----------
@@ -2649,8 +2660,139 @@ function updateAdminAlertStates({ registrations, roster, waiting, members, leagu
   setSectionStripe('registration', stripes.registration);
   setSectionStripe('registrations', stripes.registrations);
   setSectionStripe('members', stripes.members);
+  // Total counts on the section headers — same data, same tick, so the
+  // numbers never go stale while Alan sits on the page.
+  updateTotalBadge('registrations', 'regs-total-badge', regsTotalBadgeHtml((registrations || []).length));
+  updateTotalBadge('players', 'players-total-badge', playersTotalBadgeHtml((roster || []).length));
+  updateTotalBadge('members', 'members-total-badge', membersTotalBadgeHtml((members || []).length));
 }
 // ---------- /League threshold — over-cap waiters ----------
+
+// ---------- Admin alerts — new-member / new-sign-up badges ----------
+// Alan asked (2026-12-04) for a visible tell when something new lands:
+// a red dot with a count on the header ADMIN tab, an "N new" badge on
+// the Members and Round Robin section headers, and a NEW tag on the new
+// rows themselves. The numbers come from GET /api/admin/alerts
+// (server/lib/alerts.js): new members since the Members section was
+// last opened, sign-ups waiting in Registrations, members waiting past
+// a full league, and new Round Robin sign-ups since that section was
+// last opened. The "new" counts clear only when Alan OPENS the section
+// (POST /api/admin/alerts/seen) — never on page load while it is still
+// collapsed. The waiting badges keep clearing by action, as before.
+// Totals (Members → all members, Players → roster, Registrations → all
+// sign-ups for the league) come from data the Admin page already
+// fetches — they are not part of the alerts payload.
+// Extracted by scripts/test-admin-alerts.js — keep the markers.
+function newBadgeHtml(n, id, title) {
+  if (!n) return '';
+  return `<span class="new-badge" id="${id}" title="${title}">● ${n} new</span>`;
+}
+function membersNewBadgeHtml(n) {
+  return newBadgeHtml(n, 'members-new-badge', `${n} new member${n === 1 ? '' : 's'} joined — open the Members section to see them`);
+}
+function rrNewBadgeHtml(n) {
+  return newBadgeHtml(n, 'rr-new-badge', `${n} new Round Robin sign-up${n === 1 ? '' : 's'} — open the Round Robin section`);
+}
+// Total-count badges: there whenever the count is above zero, next to
+// the waiting/new badges. Same "0 renders nothing" rule as the waiting
+// badges — an empty section shows its empty-state text in the body.
+function totalBadgeHtml(n, id, label) {
+  if (!n) return '';
+  return `<span class="total-badge" id="${id}">${n} ${label}</span>`;
+}
+function membersTotalBadgeHtml(n) { return totalBadgeHtml(n, 'members-total-badge', n === 1 ? 'member' : 'members'); }
+function playersTotalBadgeHtml(n) { return totalBadgeHtml(n, 'players-total-badge', n === 1 ? 'player' : 'players'); }
+function regsTotalBadgeHtml(n) { return totalBadgeHtml(n, 'regs-total-badge', n === 1 ? 'sign-up' : 'sign-ups'); }
+// The red dot's number: the sum of everything new/waiting for Alan.
+function alertTotal(a) {
+  if (!a) return 0;
+  return (a.newMembers || 0) + (a.regsWaiting || 0) + (a.membersWaiting || 0) + (a.rrNew || 0);
+}
+// Row-tag rules — the same "unseen" set the badge counts come from.
+// A row is new when it was created after the section's seen marker;
+// a null marker means nothing is new.
+function isNewMemberRow(member, membersSeenAt) {
+  if (!member || !membersSeenAt || !member.joined_at) return false;
+  return new Date(member.joined_at).getTime() > new Date(membersSeenAt).getTime();
+}
+function isNewRrRow(row, rrSeenAt) {
+  if (!row || !rrSeenAt || !row.created_at) return false;
+  if (new Date(row.created_at).getTime() <= new Date(rrSeenAt).getTime()) return false;
+  // Teams joined through the app carry person1_id; hand-added name-only
+  // teams keep it NULL and are Alan's own doing, never "new". Solos and
+  // rotating players always carry person_id (only self-join creates
+  // them with a person attached).
+  if ('person1_id' in row) return row.person1_id != null;
+  return row.person_id != null;
+}
+function newTagHtml() {
+  return ` <span class="new-tag">NEW</span>`;
+}
+// Red dot on the header ADMIN tab — count only, zero removes it. Never
+// shown to non-admin viewers: callers only call this after confirming
+// Admin sign-in, and the link itself is hidden for everyone else.
+function updateAdminDot(total) {
+  const link = document.getElementById('adminLink');
+  if (!link) return;
+  const old = document.getElementById('adminAlertDot');
+  if (old) old.remove();
+  if (link.hidden || !total) return;
+  link.insertAdjacentHTML('beforeend', `<span class="admin-dot" id="adminAlertDot" title="${total} new thing${total === 1 ? '' : 's'} for Admin — open the Admin page to see">${total}</span>`);
+}
+// Badge-only patches for the "N new" badges — same pattern as
+// updateMembersBadge: replace in place, remove when clear, insert before
+// the chevron when it appears. No body re-render.
+function updateMembersNewBadge(n) {
+  const head = document.querySelector('.admin-section.sec-members > button.head');
+  if (!head) return;
+  const html = membersNewBadgeHtml(n);
+  const badge = document.getElementById('members-new-badge');
+  if (badge) {
+    if (html) badge.outerHTML = html;
+    else badge.remove();
+  } else if (html) {
+    const chev = head.querySelector('.chev');
+    if (chev) chev.insertAdjacentHTML('beforebegin', html);
+    else head.insertAdjacentHTML('beforeend', html);
+  }
+}
+function updateRrNewBadge(n) {
+  const head = document.querySelector('.admin-section.sec-roundrobin > button.head');
+  if (!head) return;
+  const html = rrNewBadgeHtml(n);
+  const badge = document.getElementById('rr-new-badge');
+  if (badge) {
+    if (html) badge.outerHTML = html;
+    else badge.remove();
+  } else if (html) {
+    const chev = head.querySelector('.chev');
+    if (chev) chev.insertAdjacentHTML('beforebegin', html);
+    else head.insertAdjacentHTML('beforeend', html);
+  }
+}
+// Generic badge-only patch for the total-count badges.
+function updateTotalBadge(secKey, badgeId, html) {
+  const head = document.querySelector(`.admin-section.sec-${secKey} > button.head`);
+  if (!head) return;
+  const badge = document.getElementById(badgeId);
+  if (badge) {
+    if (html) badge.outerHTML = html;
+    else badge.remove();
+  } else if (html) {
+    const chev = head.querySelector('.chev');
+    if (chev) chev.insertAdjacentHTML('beforebegin', html);
+    else head.insertAdjacentHTML('beforeend', html);
+  }
+}
+// One call to refresh the dot and both "N new" badges from an alerts
+// payload. Totals ride on updateAdminAlertStates (it already has the
+// underlying arrays); this handles only the alerts payload.
+function updateAdminAlertBadges(a) {
+  updateAdminDot(alertTotal(a));
+  updateMembersNewBadge(a ? a.newMembers || 0 : 0);
+  updateRrNewBadge(a ? a.rrNew || 0 : 0);
+}
+// ---------- /Admin alerts — new-member / new-sign-up badges ----------
 
 // Update just the Registrations header badge from freshly fetched
 // registrations — no body re-render, so scroll position, open sections,
@@ -2810,11 +2952,17 @@ async function renderAdminBody(leagues, league, me) {
   try { ({ waiting: waitingRegs } = await api('/api/admin/registrations/waiting')); } catch { waitingRegs = []; }
   const movedRegs = overCapWaitingRegs(waitingRegs);
   membersWaitingN = waitingMemberCount(members, movedRegs);
+  // Admin alerts: the "N new" badges, the row NEW tags, and the header
+  // dot all read from this one fetch. A failed fetch leaves every count
+  // at zero, so no badge lights up by mistake.
+  let alerts = { newMembers: 0, regsWaiting: 0, membersWaiting: 0, rrNew: 0, total: 0, membersSeenAt: null, rrSeenAt: null };
+  try { alerts = await api('/api/admin/alerts'); } catch { /* alerts stay zeroed */ }
   membersHtml = members.map((m) => {
     const wl = waitingLeagueNamesForMember(m, movedRegs);
     const waitingTag = wl.length ? ` <span class="waiting-tag">Waiting for ${esc(wl.join(', '))}</span>` : '';
+    const newTag = isNewMemberRow(m, alerts.membersSeenAt) ? newTagHtml() : '';
     return `
-    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
+    <div class="person-row" data-mid="${m.id}"><span class="who"><span class="nm${m.is_admin ? ' admin-name' : ''}">${esc(m.name)}${newTag}${phoneTypeQuickHtml(m.id, m.phone_type)}${m.is_admin ? ' <span class="admin-badge">ADMIN</span>' : ''}${m.is_ambassador ? ' <span class="amb-badge">AMBASSADOR</span>' : ''}${waitingTag}</span>
       <div class="fp">${m.self_rated ? `Self-rated ${m.dupr_rating ?? ''}` : `DUPR ${esc(m.dupr_id || '—')} · ${m.dupr_rating ?? ''}`}${m.leagues && m.leagues.length ? ` · Leagues: ${m.leagues.map(esc).join(', ')}` : ''}</div>
       <div class="fp">${esc(m.email || '')}${m.email && m.phone ? ' · ' : ''}${esc(fmtPhone(m.phone))} · joined ${fmtDateShort(m.joined_at)}${m.updated_at ? ` · updated ${fmtDateShort(m.updated_at)}` : ''}${m.rating_changes ? ` · ${m.rating_changes} rating change${m.rating_changes === 1 ? '' : 's'}` : ''}</div></span>
       <span class="rowbtns">
@@ -3174,12 +3322,12 @@ async function renderAdminBody(leagues, league, me) {
     section('announce', 'Announce this league', 'Writes the email and text announcement for a league, with copy buttons.', announceSectionHtml) +
     section('links', 'Links to send out', 'Links to send to players — join links by league, plus saved links. Admin-only.', linksHtml) +
     section('registration', 'Registration', 'Open or close league sign-ups.', regHtml, '', stripes.registration) +
-    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations) +
-    section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml) +
-    section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml, membersBadgeHtml(membersWaitingN), stripes.members) +
+    section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting) + regsTotalBadgeHtml(registrations.length), stripes.registrations) +
+    section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml, playersTotalBadgeHtml(roster.length)) +
+    section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml, membersBadgeHtml(membersWaitingN) + membersNewBadgeHtml(alerts.newMembers) + membersTotalBadgeHtml(members.length), stripes.members) +
     section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, and move a game day.', toolsHtml) +
     section('penalties', 'Standings penalties', 'Miss penalties and Admin adjustments per player.', penaltiesHtml) +
-    section('roundrobin', 'Round Robin', 'Create a one-off round robin night — members join themselves once it is published.', rrCreateHtml) +
+    section('roundrobin', 'Round Robin', 'Create a one-off round robin night — members join themselves once it is published.', rrCreateHtml, rrNewBadgeHtml(alerts.rrNew)) +
     section('bracket', 'Bracket', 'Create a one-off double-elimination bracket night — members join themselves once it is published.', brCreateHtml) +
     section('passcodes', 'Admin passcodes', 'Each admin signs in with their own passcode — set one, change one, or remove one.', passcodesHtml) +
     section('ambpasscodes', 'Ambassador passcodes', 'Each ambassador signs in with their own passcode — set one, change one, or remove one.', ambPasscodesHtml) +
@@ -3189,9 +3337,19 @@ async function renderAdminBody(leagues, league, me) {
 
 
   body.querySelectorAll('.admin-section > button.head').forEach((b) => {
-    b.onclick = () => {
+    b.onclick = async () => {
       const k = b.dataset.sec;
-      adminSections[k] = !adminSections[k];
+      const opening = !adminSections[k];
+      adminSections[k] = opening;
+      // Opening the Members / Round Robin section means Alan has seen
+      // what's new there — clear that section's "N new" badge via the
+      // server-side seen marker. Await it so the re-render below reads
+      // the cleared counts instead of racing the marker and re-lighting
+      // the badge. Closing a section marks nothing, and opening any
+      // other section leaves the markers alone.
+      if (opening && (k === 'members' || k === 'roundrobin')) {
+        try { await post('/api/admin/alerts/seen', { kind: k === 'members' ? 'members' : 'rr' }); } catch { /* marking seen is best-effort */ }
+      }
       renderAdminBody(leagues, league, me);
     };
   });
@@ -4561,6 +4719,14 @@ async function renderAdminBody(leagues, league, me) {
     // Registration / Registrations / Members sections. Badge- and
     // class-only patches — never a body re-render, so scroll and open
     // sections stay put. Runs even when the activity section is closed.
+    // Admin alerts: the red dot on the header ADMIN tab and the "N new"
+    // badges on the Members / Round Robin headers stay current while
+    // Alan sits on the page. League-independent, so it runs even with
+    // no league live; a failed fetch just skips this cycle.
+    try {
+      const freshAlerts = await api('/api/admin/alerts');
+      updateAdminAlertBadges(freshAlerts);
+    } catch { /* poll quietly fails; the next cycle retries */ }
     if (league) {
       try {
         const [freshRegs, freshRoster, freshWaiting, freshMembers, freshDetail] = await Promise.all([
@@ -5889,6 +6055,13 @@ async function renderRREvent(id, opts = {}) {
   if (data.event.format === 'rotating') { renderRotEvent(id, data, opts); return; }
   noteRenderedData(`rr:${id}`, data);
   const { event, teams, solos = [], matches, standings, payouts, byes, isAdmin } = data;
+  // Admin-only "NEW" tags on sign-ups the admin has not seen yet: the
+  // rr seen marker from /api/admin/alerts. Players never see these —
+  // showAdmin is false for them (and when viewing as player).
+  let rrSeenAt = null;
+  if (isAdmin && !archived) {
+    try { ({ rrSeenAt } = await api('/api/admin/alerts')); } catch { rrSeenAt = null; }
+  }
   // "View as player": when an Admin flips the switch, the page renders
   // exactly as a player sees it — every admin-control gate below reads
   // showAdmin, never isAdmin. Archived nights are read-only, so no admin
@@ -5991,7 +6164,7 @@ async function renderRREvent(id, opts = {}) {
   }
   if (event.status === 'setup') {
     html += `<div class="card"><h3>Teams — ${teams.length}</h3>
-      ${teams.map((t) => `<div>${esc(t.label)}${showAdmin ? ` <button class="btn secondary small" data-rm-team="${t.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No teams yet.</p>'}
+      ${teams.map((t) => `<div>${esc(t.label)}${showAdmin && isNewRrRow(t, rrSeenAt) ? newTagHtml() : ''}${showAdmin ? ` <button class="btn secondary small" data-rm-team="${t.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No teams yet.</p>'}
       ${showAdmin ? `<label>Player 1</label><div id="rr-p1"></div><label>Player 2</label><div id="rr-p2"></div>
       <div class="btnrow"><button class="btn small" id="rr-add-team">Add team</button></div>` : '<p class="muted">Waiting for the organizer to add teams and build the night.</p>'}
     </div>`;
@@ -5999,7 +6172,7 @@ async function renderRREvent(id, opts = {}) {
       html += `<div class="card"><h3>Waiting to be paired — ${solos.length}</h3>
         ${solos.map((s) => {
           const picked = showAdmin && rrPairFirst && rrPairFirst.eventId === id && rrPairFirst.id === s.id;
-          return `<div>${esc(s.name)}${showAdmin ? ` <button class="btn secondary small" data-rr-pair="${s.id}"${picked ? ' disabled' : ''}>${picked ? 'Picked — now tap a second solo' : 'Pair'}</button>` : ''}</div>`;
+          return `<div>${esc(s.name)}${showAdmin && isNewRrRow(s, rrSeenAt) ? newTagHtml() : ''}${showAdmin ? ` <button class="btn secondary small" data-rr-pair="${s.id}"${picked ? ' disabled' : ''}>${picked ? 'Picked — now tap a second solo' : 'Pair'}</button>` : ''}</div>`;
         }).join('')}
         ${showAdmin ? '<p class="muted">Tap Pair on two solos to make them a team.</p>' : '<p class="muted">The organizer pairs solos into teams.</p>'}
       </div>`;
@@ -6423,6 +6596,13 @@ async function renderRotEvent(id, data, opts = {}) {
   }
   noteRenderedData(`rr-rot:${id}`, data);
   const { event, players, matches, standings, byes, mainPlayerId, rotatorIds, isAdmin } = data;
+  // Admin-only "NEW" tags on players who signed up since the rr seen
+  // marker — same set the Round Robin "N new" badge counts. Players
+  // never see these.
+  let rrSeenAt = null;
+  if (isAdmin && !archived) {
+    try { ({ rrSeenAt } = await api('/api/admin/alerts')); } catch { rrSeenAt = null; }
+  }
   // "View as player": when an Admin flips the switch, the page renders
   // exactly as a player sees it — every admin-control gate below reads
   // showAdmin, never isAdmin.
@@ -6492,7 +6672,7 @@ async function renderRotEvent(id, data, opts = {}) {
   if (event.status === 'setup') {
     const rotNames = rotators.map((p) => esc(p.name)).join(', ');
     html += `<div class="card"><h3>Players — ${players.length}</h3>
-      ${players.map((p) => `<div>${esc(p.name)}${p.id === mainPlayerId ? ' <span class="br-seed">MAIN</span>' : ''}${(rotatorIds || []).includes(p.id) ? ` <span class="muted">rotates with ${esc(mainPlayer ? mainPlayer.name : 'the main')}</span>` : ''}${showAdmin ? ` <button class="btn secondary small" data-rm-player="${p.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No players yet.</p>'}
+      ${players.map((p) => `<div>${esc(p.name)}${showAdmin && isNewRrRow(p, rrSeenAt) ? newTagHtml() : ''}${p.id === mainPlayerId ? ' <span class="br-seed">MAIN</span>' : ''}${(rotatorIds || []).includes(p.id) ? ` <span class="muted">rotates with ${esc(mainPlayer ? mainPlayer.name : 'the main')}</span>` : ''}${showAdmin ? ` <button class="btn secondary small" data-rm-player="${p.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No players yet.</p>'}
       ${showAdmin ? `<label>Player</label><div id="rot-p"></div>
       <div class="btnrow"><button class="btn small" id="rr-add-player">Add player</button></div>` : '<p class="muted">Waiting for the organizer to add players and build the night.</p>'}
     </div>`;

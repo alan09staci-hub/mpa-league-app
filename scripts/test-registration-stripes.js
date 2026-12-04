@@ -46,7 +46,9 @@ const badgeSrc = appJs.match(/\/\/ ---------- Registrations waiting badge ------
 assert.ok(badgeSrc, 'Registrations waiting badge block must exist in public/app.js');
 const updaterSrc = appJs.match(/function updateRegsBadge\(registrations\) \{[\s\S]*?\n\}/);
 assert.ok(updaterSrc, 'updateRegsBadge must exist in public/app.js');
-const fns = eval(`(function () { ${badgeSrc[0]}\n${updaterSrc[0]}\n${blockSrc[0]}\n; return { waitingRegistrations, regsBadgeHtml, updateRegsBadge, isMemberPerson, visibleRegistrations, overCapWaitingRegs, waitingLeagueNamesForMember, waitingMemberCount, membersBadgeHtml, adminStripeClasses, updateMembersBadge, setSectionStripe, updateAdminAlertStates }; })()`);
+const alertsSrc = appJs.match(/\/\/ ---------- Admin alerts — new-member \/ new-sign-up badges ----------[\s\S]*?\/\/ ---------- \/Admin alerts — new-member \/ new-sign-up badges ----------/);
+assert.ok(alertsSrc, 'Admin alerts block must exist in public/app.js');
+const fns = eval(`(function () { ${badgeSrc[0]}\n${updaterSrc[0]}\n${blockSrc[0]}\n${alertsSrc[0]}\n; return { waitingRegistrations, regsBadgeHtml, updateRegsBadge, isMemberPerson, visibleRegistrations, overCapWaitingRegs, waitingLeagueNamesForMember, waitingMemberCount, membersBadgeHtml, adminStripeClasses, updateMembersBadge, setSectionStripe, updateAdminAlertStates, totalBadgeHtml, membersTotalBadgeHtml, playersTotalBadgeHtml, regsTotalBadgeHtml, updateTotalBadge }; })()`);
 const {
   waitingRegistrations, isMemberPerson, visibleRegistrations, overCapWaitingRegs,
   waitingLeagueNamesForMember, waitingMemberCount, membersBadgeHtml,
@@ -155,13 +157,16 @@ function withDocument(stub, fn) {
   try { fn(); } finally { global.document = realDocument; }
 }
 function makeHeadStub() {
-  const calls = { inserted: null, insertPos: null };
-  const chev = { insertAdjacentHTML(pos, html) { calls.inserted = html; calls.insertPos = pos; } };
+  // inserted keeps the latest insert (older single-insert assertions); the
+  // list keeps every insert — the tick now inserts the waiting badge AND
+  // the total badge into the same header.
+  const calls = { inserted: null, insertPos: null, insertedList: [] };
+  const chev = { insertAdjacentHTML(pos, html) { calls.inserted = html; calls.insertPos = pos; calls.insertedList.push(html); } };
   return {
     calls,
     head: {
       querySelector(sel) { return sel === '.chev' ? chev : null; },
-      insertAdjacentHTML(pos, html) { calls.inserted = html; calls.insertPos = pos; },
+      insertAdjacentHTML(pos, html) { calls.inserted = html; calls.insertPos = pos; calls.insertedList.push(html); },
     },
   };
 }
@@ -251,8 +256,12 @@ function makeSectionStub() {
     league, leagueDetail: { registrationOpen: true },
   }));
   check(regsBadge.calls.removed, 'live case: the Registrations badge is removed (its waiter moved)');
-  check(memHead.calls.inserted && memHead.calls.inserted.includes('⚠ 1 waiting'),
+  check(memHead.calls.insertedList.some((h) => h.includes('⚠ 1 waiting')),
     'live case: the Members badge lights up with the moved waiter');
+  check(memHead.calls.insertedList.some((h) => h.includes('3 members')),
+    'live case: the Members total badge lands alongside the waiting badge');
+  check(regsHead.calls.insertedList.some((h) => h.includes('1 sign-up')),
+    'live case: the Registrations total badge lands even though its waiting badge was removed');
   check(!secReg.classes.has('stripe-red'), 'live case: Registration stays plain while open');
   check(!secRegs.classes.has('stripe-red') && !secRegs.classes.has('stripe-yellow'),
     'live case: Registrations is plain once its waiter moved');
@@ -282,15 +291,15 @@ function makeSectionStub() {
 // --- Static pins: the render wires the new states ---
 check(appJs.includes("api('/api/admin/registrations/waiting')"), 'renderAdminBody fetches the cross-league waiting list');
 check(appJs.includes('Waiting for ${esc(wl.join'), 'member rows carry a "Waiting for {league}" tag');
-check(appJs.includes('membersBadgeHtml(membersWaitingN), stripes.members'), 'Members section gets the waiting badge and stripe class');
+check(appJs.includes('membersBadgeHtml(membersWaitingN) + membersNewBadgeHtml(alerts.newMembers) + membersTotalBadgeHtml(members.length), stripes.members'), 'Members section gets the waiting badge, the new-member badge, the total-members badge, and the stripe class');
 check(appJs.includes("section('registration', 'Registration', 'Open or close league sign-ups.', regHtml, '', stripes.registration)"),
   'Registration section gets its stripe class from adminStripeClasses');
 check(appJs.includes('overLimit: league ? roster.length > (league.max_players || 36) : false'),
   'render passes the over-limit state into adminStripeClasses');
 check(appJs.includes('overLimit: !!league && (roster || []).length > (league.max_players || 36)'),
   'the 30-second tick passes the over-limit state into adminStripeClasses');
-check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting), stripes.registrations)"),
-  'Registrations section gets its stripe class from adminStripeClasses');
+check(appJs.includes("section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting) + regsTotalBadgeHtml(registrations.length), stripes.registrations)"),
+  'Registrations section gets its stripe class from adminStripeClasses, with the total sign-ups badge alongside the waiting badge');
 check(appJs.includes('Sign-ups for this league are waiting on the Members tab'),
   'empty Registrations list says where the waiters went when the league is full');
 check(appJs.includes('updateAdminAlertStates({'), '30-second tick refreshes badges + stripes through updateAdminAlertStates');
@@ -302,9 +311,11 @@ check(css.includes('repeating-linear-gradient(45deg, #f0b429 0 12px, #ffffff 12p
 check(css.includes('.waiting-tag'), 'styles.css has the waiting-tag rule');
 check(/\.waiting-tag \{[^}]*color: #d92b2b/.test(css), 'waiting tag is red');
 const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
+const alertsJs = fs.readFileSync(require.resolve('../server/lib/alerts.js'), 'utf8');
 check(peopleJs.includes("router.get('/admin/registrations/waiting'"), 'waiting endpoint exists');
-check(peopleJs.includes('league_full: r.roster_count >= r.max_players'), 'endpoint attaches the full flag per row');
-check(peopleJs.includes('NOT EXISTS (SELECT 1 FROM player_leagues pl'), 'endpoint excludes waiters already on the roster');
+check(peopleJs.includes('getWaitingRows(pool)'), 'waiting endpoint delegates to the shared waiting query — one source of truth with the alerts dot');
+check(alertsJs.includes('league_full: r.roster_count >= r.max_players'), 'the shared query attaches the full flag per row');
+check(alertsJs.includes('NOT EXISTS (SELECT 1 FROM player_leagues pl'), 'the shared query excludes waiters already on the roster');
 check(!appJs.includes("leagueFull ? 'league-full' : ''"), 'the old full-league striped class is gone from the render');
 
 // --- Server: the waiting endpoint, live recompute ---------------------------

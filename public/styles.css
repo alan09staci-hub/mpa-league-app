@@ -55,6 +55,9 @@ img { max-width: 100%; }
 }
 .linkbtn { background: none; border: 0; color: var(--yellow); padding: 6px 4px; font-size: 14px; }
 .admin-link { color: #fff; background: #333; border: 1px solid #555; border-radius: 8px; padding: 6px 10px; font-size: 13px; text-decoration: none; }
+#adminLink { position: relative; }
+/* Red dot on the header ADMIN tab — the count of new/waiting things for Admin. */
+.admin-dot { position: absolute; top: -9px; right: -9px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #d92b2b; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
 
 main { max-width: 860px; margin: 0 auto; padding: 14px 14px 60px; }
 h1 { font-size: 22px; margin: 6px 0 10px; }
@@ -331,6 +334,12 @@ body.paused .flag-svg, body.paused .flag-folds, body.paused .flag-shine { animat
 .admin-section.sec-registrations > button.head { background: #f7c6dd; color: var(--black); }
 /* red warning triangle on the Registrations header when sign-ups wait */
 .regs-badge { color: #d92b2b; font-weight: 800; white-space: nowrap; }
+/* "N new" badge on Admin section headers — green, so it reads as new, not a warning. */
+.new-badge { color: #1c7a33; font-weight: 800; white-space: nowrap; }
+/* Total-count badge on Admin section headers — plain dark text. */
+.total-badge { color: #333; font-weight: 700; white-space: nowrap; }
+/* NEW tag on a member / sign-up row the admin has not seen yet. */
+.new-tag { color: #fff; background: #1c7a33; font-weight: 800; font-size: 11px; border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
 /* League threshold — striped frames on Admin sections (players never
    see these). Red-white = needs your decision: someone is waiting there,
    or registration is closed. Yellow-white = registration is closed and

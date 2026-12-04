@@ -9,6 +9,7 @@ const path = require('path');
 const { pool } = require('../db');
 const auth = require('../lib/auth');
 const { zonedToUtc, TZ } = require('../lib/time');
+const alerts = require('../lib/alerts');
 const {
   effectiveStatus,
   optInWindow,
@@ -547,6 +548,34 @@ router.get('/admin/me', async (req, res) => {
     personId: identity ? identity.personId : null,
   });
 });
+
+// Admin alerts — what is new for Alan, in one payload (server/lib/alerts.js):
+// new members since the Members section was last opened, sign-ups waiting
+// in Registrations, members waiting past a full league, and new Round
+// Robin sign-ups since that section was last opened. total is the sum —
+// the number on the red dot on the header ADMIN tab. The waiting counts
+// come from the same query as GET /api/admin/registrations/waiting, so
+// the header dot and the section badges can never disagree.
+router.get('/api/admin/alerts', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    res.json(await alerts.computeAlertCounts(pool));
+  }, req, res)
+);
+
+// Mark a section seen: opening the Members section clears the new-member
+// count, opening the Round Robin section clears the new-sign-up count.
+// The badge clears on open — never on page load while the section is
+// still collapsed. One shared marker per kind (Alan is the only admin).
+router.post('/api/admin/alerts/seen', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const kind = req.body && req.body.kind;
+    if (!alerts.SEEN_KINDS.includes(kind)) {
+      throw err(400, "kind must be 'members' or 'rr'");
+    }
+    const seenAt = await alerts.markSeen(pool, kind);
+    res.json({ ok: true, kind, seenAt });
+  }, req, res)
+);
 
 // Public: the names of the flagged admins, for the sign-in picker. Names are
 // public in the member directory already — this exposes nothing new, and
