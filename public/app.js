@@ -336,6 +336,38 @@ function contactRowHtml(league) {
   return `<div class="btnrow">${email}${call}${text}</div>`;
 }
 // ---------- /Contact League row ----------
+// ---------- Landing page Contact League section ----------
+// Below the Members / My Leagues row on the front page: a "Contact League"
+// header with an "email" tab and, next to it, a "phone/text" tab. The
+// phone tab appears only when a league has a contact phone set (same rule
+// as the league page: the organizer types it in the Admin league form,
+// stored as contact_phone, NULL when blank). Tapping "phone/text" reveals
+// Call and Text side by side in the same row. The number is never
+// rendered as text — only the dial links carry it, digits-only.
+// Which league's number: the viewer's first league with one set, else
+// the first league in the list with one set, else none (email only).
+// Extracted by scripts/test-landing-contact.js — keep the markers.
+function landingContactLeague(mineFull, leagues) {
+  const pick = (list) => (list || []).find((l) => contactPhoneDigits(l && l.contact_phone));
+  return pick(mineFull) || pick(leagues) || null;
+}
+function landingContactHtml(mineFull, leagues) {
+  const email = '<a class="btn secondary" href="mailto:moultriepickleball@gmail.com?subject=MPA%20league%20question">email</a>';
+  const league = landingContactLeague(mineFull, leagues);
+  if (!league) return `<h2>Contact League</h2><div class="btnrow">${email}</div>`;
+  const digits = contactPhoneDigits(league.contact_phone);
+  const call = `<a class="btn secondary landing-phone-choice" href="tel:${digits}" hidden>Call</a>`;
+  const text = `<a class="btn secondary landing-phone-choice" href="${smsHref(digits, 'MPA league question')}" hidden>Text</a>`;
+  return `<h2>Contact League</h2><div class="btnrow">${email}<button class="btn secondary" id="landing-phone-tab">phone/text</button>${call}${text}</div>`;
+}
+function bindLandingContact() {
+  const btn = document.getElementById('landing-phone-tab');
+  if (!btn) return;
+  btn.onclick = () => {
+    document.querySelectorAll('.landing-phone-choice').forEach((el) => { el.hidden = !el.hidden; });
+  };
+}
+// ---------- /Landing page Contact League section ----------
 // ---------- Phone type (iPhone / Android) ----------
 // Recorded, never inferred: a phone number cannot say which it is, so
 // the type is picked on the join / profile / Admin edit forms and stored
@@ -1148,6 +1180,7 @@ async function renderLanding(id, mine) {
           <div class="btnrow"><a class="btn green small" href="#/join/${l.id}">Join this league</a></div>
         </div>`).join('')}` : ''}
       <div class="btnrow"><a class="btn landing-btn-members" href="#/members">Members</a><a class="btn landing-btn-leagues" href="#/myleagues">My Leagues</a></div>
+      ${landingContactHtml(mineFull, leagues)}
       ${openNights.length ? `<h2>Round Robin — sign-ups open</h2>
         ${openNights.map((e) => `<div class="card">
           <strong>${esc(e.name)}</strong><br>
@@ -1233,6 +1266,7 @@ async function renderLanding(id, mine) {
         </div>
       </div>` : ''}</div>`;
     bindFavButtons();
+    bindLandingContact();
   } catch (e) {
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
   }
