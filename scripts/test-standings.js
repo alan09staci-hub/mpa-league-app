@@ -137,7 +137,7 @@ function night1Rows(opts) {
     sessions: [session],
     prevSnapshot: new Map(),
     latestCompleted: session,
-    currentAttendees: null,
+    latestCompletedAttendees: new Set(NIGHT1_ATTENDEES),
     ...(opts || {}),
   });
 }
@@ -236,7 +236,7 @@ function night1Rows(opts) {
     sessions: [session],
     prevSnapshot: new Map(Object.entries(NIGHT1_SEED).map(([k, v]) => [+k, v])),
     latestCompleted: session,
-    currentAttendees: null,
+    latestCompletedAttendees: new Set(NIGHT1_ATTENDEES),
   });
   check(JSON.stringify(explicit) === JSON.stringify(rows),
     'empty snapshot + seed fallback == explicit seed snapshot');
@@ -284,7 +284,7 @@ function night1Rows(opts) {
     [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12]]);
   const rows = computeStandings({
     league: { id: 1, max_players: 36 }, roster, sessions: [week2],
-    prevSnapshot: prev, latestCompleted: week2, currentAttendees: null,
+    prevSnapshot: prev, latestCompleted: week2, latestCompletedAttendees: null,
   });
   const by = byName(rows);
   const expected = [
@@ -344,7 +344,7 @@ function night1Rows(opts) {
     [7, 7], [8, 8], [9, 9], [10, 10], [11, 11], [12, 12]]);
   const rows = computeStandings({
     league: { id: 1, max_players: 36 }, roster, sessions: [week2],
-    prevSnapshot: prev, latestCompleted: week2, currentAttendees: null,
+    prevSnapshot: prev, latestCompleted: week2, latestCompletedAttendees: null,
   });
   const by = byName(rows);
   const j = by['Joiner'];
@@ -392,7 +392,7 @@ function night1Rows(opts) {
   const rows = computeStandings({
     league: { id: 1, max_players: 36 }, roster, sessions: [s0, s1],
     prevSnapshot: new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6]]),
-    latestCompleted: s1, currentAttendees: null,
+    latestCompleted: s1, latestCompletedAttendees: null,
   });
   const by = byName(rows);
   check(by['A'].rank === 1, `sitter A keeps rank 1, got ${by['A'].rank}`);
@@ -433,7 +433,7 @@ function night1Rows(opts) {
   const rows = computeStandings({
     league: { id: 1, max_players: 10 }, roster, sessions: [week],
     prevSnapshot: new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]),
-    latestCompleted: week, currentAttendees: null,
+    latestCompleted: week, latestCompletedAttendees: null,
   });
   const by = byName(rows);
   check(by['B'].rank === 1, `B rank ${by['B'].rank}, want 1`);
@@ -466,12 +466,82 @@ function night1Rows(opts) {
   const rows = computeStandings({
     league: { id: 1, max_players: 36 }, roster, sessions: [s1],
     prevSnapshot: new Map([[1, 1], [2, 2], [3, 3]]),
-    latestCompleted: s1, currentAttendees: null,
+    latestCompleted: s1, latestCompletedAttendees: null,
   });
   const by = byName(rows);
   check(by['A'].rank === 1, `A stays 1 with cap 0, got ${by['A'].rank}`);
   check(by['B'].rank === 2, `B stays 2 with cap 0, got ${by['B'].rank}`);
   check(by['P'].rank === 3, `P stays 3 with cap 0, got ${by['P'].rank}`);
+}
+
+// ---- (g) Miss Cur Game Day ------------------------------------------
+// "Miss Cur Game Day" is read against the latest COMPLETED game day,
+// not the upcoming one: a player who played it shows false, a player
+// who sat out shows true. A player who joined the roster after that
+// night (Jeff Dowell, live: played 0, missed 0) shows false — they did
+// not miss a night they were not rostered for. Before any night
+// completes, it is false for everyone.
+{
+  const rows = night1Rows();
+  for (const r of rows) {
+    const want = !NIGHT1_ATTENDEES.has(r.person_id);
+    check(r.missCurGameDay === want,
+      `${r.name} missCurGameDay ${r.missCurGameDay}, want ${want}`);
+  }
+  const played = rows.filter((r) => !r.missCurGameDay).length;
+  const missed = rows.filter((r) => r.missCurGameDay).length;
+  check(played === 27 && missed === 17,
+    `Night 1 missCurGameDay: ${played} played / ${missed} sat out, want 27 / 17`);
+}
+{
+  const mk = (id, name, joined) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: null,
+    joined_at: new Date(joined), admin_penalty: 0,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  // Week 1 completed 2026-12-03 with A and B playing; C sat out;
+  // Jeff joined the roster 2026-12-04, after the night.
+  const roster = [
+    mk(1, 'A', '2026-11-01'), mk(2, 'B', '2026-11-01'),
+    mk(3, 'C', '2026-11-01'), mk(4, 'Jeff', '2026-12-04'),
+  ];
+  const week1 = {
+    id: 1, date: '2026-12-03', status: 'completed',
+    attendees: new Set([1, 2]), matches: [match(1, 2, 15, 5)],
+  };
+  const rows = computeStandings({
+    league: { id: 1, max_players: 36 }, roster, sessions: [week1],
+    prevSnapshot: new Map(), latestCompleted: week1,
+    latestCompletedAttendees: new Set([1, 2]),
+  });
+  const by = byName(rows);
+  check(by['A'].missCurGameDay === false, 'A played, missCurGameDay false');
+  check(by['B'].missCurGameDay === false, 'B played, missCurGameDay false');
+  check(by['C'].missCurGameDay === true, 'C sat out, missCurGameDay true');
+  check(by['C'].missed === 1, 'C has 1 miss');
+  check(by['Jeff'].missCurGameDay === false,
+    'Jeff joined after the night, missCurGameDay false');
+  check(by['Jeff'].missed === 0, 'Jeff has 0 misses (joined after the night)');
+}
+{
+  const mk = (id, name) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const rows = computeStandings({
+    league: { id: 1, max_players: 36 },
+    roster: [mk(1, 'A'), mk(2, 'B')],
+    sessions: [],
+    prevSnapshot: new Map(), latestCompleted: null,
+    latestCompletedAttendees: null,
+  });
+  for (const r of rows) {
+    check(r.missCurGameDay === false,
+      `${r.name} missCurGameDay false before any night completes`);
+  }
 }
 
 console.log(`\n${count} STANDINGS CHECKS PASSED`);

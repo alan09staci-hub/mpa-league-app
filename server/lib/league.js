@@ -140,16 +140,20 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
 
   // The "current" game day is the first real (not auto-filled) session
   // that has not completed — auto-filled weeks are never played, so they
-  // must never become current (their empty attendee list would mark every
-  // roster player as missing the current game day).
+  // must never become current.
   const currentSession =
     sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
-  let currentAttendees = null;
-  if (currentSession) {
-    currentAttendees = new Set(
-      (await getAttendees(client, currentSession.id)).map((a) => a.person_id)
-    );
-  }
+
+  // "Miss Cur Game Day" is read against the latest COMPLETED game day —
+  // the night the standings show — not the upcoming one. The upcoming
+  // session's attendee list is mostly empty while opt-in is still open,
+  // which marked nearly every roster player as missing a night that had
+  // not happened yet.
+  const latestCompletedSession =
+    [...included].reverse().find((s) => s.status === 'completed') || null;
+  const latestCompletedAttendees = latestCompletedSession
+    ? latestCompletedSession.attendees
+    : null;
 
   // maxMove: 20% of the players opted in for the latest night; before
   // any night completes, 20% of the league cap. Same rule computeStandings
@@ -173,7 +177,7 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     sessions: included,
     prevSnapshot,
     latestCompleted: latestIncluded,
-    currentAttendees,
+    latestCompletedAttendees,
   });
 
   return { league, roster, sessions, rows, currentSession, included, maxMove };

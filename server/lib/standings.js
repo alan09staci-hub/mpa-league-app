@@ -34,8 +34,8 @@
 //   prevSnapshot: Map<person_id, rank> from the completed session BEFORE
 //     the latest completed one (that is what "Previous" reads).
 //   latestCompleted: the most recent completed session { attendees } or null.
-//   currentAttendees: Set<person_id> opted in for the current game day
-//     (earliest non-completed session), or null when there is none.
+//   latestCompletedAttendees: Set<person_id> who played the latest
+//     completed game day, or null when no session has completed.
 //
 // Standings are computed from scored matches in completed or in-progress
 // sessions, so they move live during a night and are final once finished.
@@ -44,7 +44,7 @@ function maxMovement(maxPlayers) {
   return Math.floor(maxPlayers * 0.2);
 }
 
-function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, currentAttendees }) {
+function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, latestCompletedAttendees }) {
   const hasCompleted = sessions.some((s) => s.status === 'completed');
   const completedCount = sessions.filter((s) => s.status === 'completed').length;
   // maxMove is 20% of the players opted in for the latest night. Before
@@ -73,6 +73,17 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     if (useSeedBaseline) return seedRank.get(p.person_id);
     return null;
   };
+
+  // Date of the latest completed session, for the joined-date guard on
+  // missCurGameDay (a player who joined the roster after that night did
+  // not miss it — the same rule the missed count uses below).
+  let latestCompletedDate = null;
+  for (let i = sessions.length - 1; i >= 0; i -= 1) {
+    if (sessions[i].status === 'completed') {
+      latestCompletedDate = sessions[i].date;
+      break;
+    }
+  }
 
   const rows = roster.map((p) => {
     let earned = 0;
@@ -128,7 +139,14 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       epDiff,
       score: epDiff - penalty,
       previous: previousOf(p),
-      missCurGameDay: currentAttendees ? !currentAttendees.has(p.person_id) : false,
+      // "Miss Cur Game Day" is read against the latest COMPLETED game
+      // day: true when the player did not play it — unless they joined
+      // the roster after that night, in which case they did not miss it.
+      // False for everyone when no session has completed yet.
+      missCurGameDay: latestCompletedAttendees
+        ? !latestCompletedAttendees.has(p.person_id) &&
+          (latestCompletedDate == null || latestCompletedDate >= joinedDate)
+        : false,
       rank: null,
       maxMvmt: null,
     };

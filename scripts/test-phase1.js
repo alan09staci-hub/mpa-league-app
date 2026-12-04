@@ -421,7 +421,7 @@ function unitStandings() {
   ];
   const rows = computeStandings({
     league: { id: 1, max_players: 36 }, roster, sessions,
-    prevSnapshot: new Map(), latestCompleted: sessions[2], currentAttendees: new Set([1, 2]),
+    prevSnapshot: new Map(), latestCompleted: sessions[2], latestCompletedAttendees: new Set([1, 2]),
   });
   const mRow = rows.find((r) => r.person_id === 3);
   check('3 misses -> penalty 5.0', mRow.missed === 3 && Math.abs(mRow.penalty - 5.0) < 0.001, JSON.stringify(mRow));
@@ -442,7 +442,7 @@ function unitStandings() {
     league: { id: 1, max_players: 36 }, roster: roster2, sessions: [s0, s1],
     prevSnapshot: new Map([[1, 1], [2, 2], [3, 3]]),
     latestCompleted: s1,
-    currentAttendees: new Set([1, 2]),
+    latestCompletedAttendees: new Set([1, 2]),
   });
   const pRow = rows2.find((r) => r.person_id === 3);
   check('absent P (raw 2nd) is held at rank 3', pRow.rank === 3, JSON.stringify(pRow));
