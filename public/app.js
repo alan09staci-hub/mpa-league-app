@@ -2875,6 +2875,21 @@ async function refreshAdminBody(leagues, league, me) {
   window.scrollTo(0, y);
 }
 
+// ---------- Member Edit form — one open at a time ----------
+// Only one member Edit form is open at a time. The form uses fixed IDs
+// (me-leagues, me-history, me-name, ...), so two open forms would share
+// those IDs and the second form's fetches (document.getElementById) would
+// update the first form's elements, leaving the second stuck on
+// "Loading…" forever (Alan, 2026-12-04: Patti's form was already open
+// when he opened Juan's and John's, and both stayed on loading).
+// Extracted by scripts/test-member-edit-form.js — keep the markers.
+function closeOtherMemberEdits(exceptSlot) {
+  document.querySelectorAll('.edit-slot[id^="mem-edit-"]').forEach((el) => {
+    if (el !== exceptSlot) el.innerHTML = '';
+  });
+}
+// ---------- /Member Edit form — one open at a time ----------
+
 async function renderAdminBody(leagues, league, me) {
   const body = document.getElementById('adminBody');
 
@@ -4153,6 +4168,7 @@ async function renderAdminBody(leagues, league, me) {
       const { members } = await api('/api/admin/members');
       const m = members.find((x) => x.id === +b.dataset.memEdit);
       if (!m) return;
+      closeOtherMemberEdits(slot);
       const v = (x) => (x == null ? '' : esc(x));
       slot.innerHTML = `<div class="card">
         <p class="fineprint">Member since ${fmtDateShort(m.joined_at)} · Last updated ${m.updated_at ? fmtDateShort(m.updated_at) : '—'}</p>
