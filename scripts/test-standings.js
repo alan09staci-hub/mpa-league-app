@@ -2,24 +2,24 @@
 //   maxMove is 20% of the players opted in for the latest night,
 //   floored (5 for a 27-player night); before any night completes it
 //   is 20% of the league cap. No player moves more than maxMove spots
-//   from their previous rank in one week. Final ranks come from a
-//   uniform bipartite matching over all players: a player who played
-//   has the ranks inside [previous - maxMove, previous + maxMove],
-//   nearest their raw rank first; a player who sat out has the ranks
-//   inside [previous, previous + maxMove] — absent players CANNOT move
-//   up — nearest their previous rank first (ties go to the lower rank).
-//   Players with no previous rank (mid-season joiners) have no window:
-//   every rank, nearest their raw rank. Played players match first, in
-//   raw order, then joiners, then sitters, in raw order; a taken rank
-//   is freed by reassigning its holder to their next preference
-//   (augmenting path). Raw order is E/P Diff% - Penalty desc, wins
-//   desc, previous rank asc, DUPR desc, name asc. The Max Mvmt flag is
-//   '*' for a player who did not play the latest night, 'Y' for a
-//   player who moved exactly maxMove spots, '*' for a player whose raw
-//   rank was blocked short of the max by other players' caps (raw rank
-//   further than the final rank in the same direction, raw movement
-//   >= maxMove, final movement < maxMove), otherwise 'N'; null when
-//   there is no previous rank.
+//   from their previous rank in one week. Final ranks come from an
+//   assignment that preserves raw (performance) order wherever the
+//   windows allow: players are placed in raw order and each takes the
+//   smallest rank inside their window that still leaves a complete
+//   matching for the players after them (Kuhn feasibility over the
+//   remaining windows), so an inversion of raw order happens only when
+//   the windows force it. A player who played has the ranks inside
+//   [previous - maxMove, previous + maxMove]; a player who sat out has
+//   the ranks inside [previous, previous + maxMove] — absent players
+//   CANNOT move up. Players with no previous rank (mid-season joiners)
+//   have no window: every rank. Raw order is E/P Diff% - Penalty
+//   desc, wins desc, previous rank asc, DUPR desc, name asc. The Max
+//   Mvmt flag is '*' for a player who did not play the latest night,
+//   'Y' for a player who moved exactly maxMove spots, '*' for a player
+//   whose raw rank was blocked short of the max by other players' caps
+//   (raw rank further than the final rank in the same direction, raw
+//   movement >= maxMove, final movement < maxMove), otherwise 'N';
+//   null when there is no previous rank.
 //   Night 1 fixture is the real Night 1 (Thu Dec 3, league 5, Session 9):
 //   44 on the roster, 27 played, 33 scored games, snapshot empty so the
 //   seed order (DUPR desc, name asc) is the Previous baseline.
@@ -142,28 +142,41 @@ function night1Rows(opts) {
   });
 }
 
-// ---- (a) Night 1: the cap is 5 (27 opted in), matching, sitters
-// cannot move up -------------------------------------------------------
-// Expected table (Alan, 2026-12-03): Wilson 1, Dawn 2, Sydnee 3,
-// Zell 4, Karl 5*, Justin 6, Oscar 7, Ryley 8 Y, Parker 9, Seth 10*
-// (sat out), Shana 11* (sat out), Alan 12 Y, Bryan 13 Y, Cindy 14*
-// (sat out), Chris 15* (sat out), Stew 16, Kari 17* (sat out),
-// Caroline 18* (sat out), Melissa 19* (sat out), Michael 20*,
-// Lisa 21, Kimberly 22*; JJ Collins 24 Y, Griffin Dunn 37 Y.
-// Flag counts: 25 '*', 14 'N', 5 'Y'. Dawn at #2 on 63.3% E/P is a
-// consequence of the caps + sitter windows interacting in the matching.
+// ---- (a) Night 1: the cap is 5 (27 opted in), raw order preserved
+// wherever the windows allow ------------------------------------------
+// Expected table (Alan, 2026-12-03): Wilson 1, Zell 2, Oscar 3,
+// Justin 4, Parker 5, Sydnee 6*, Karl 7 Y, Ryley 8 Y, Dawn 9*,
+// Stew 10 Y, Seth 11* (sat out), Alan 12 Y, Bryan 13 Y, Shana 14*
+// (sat out), Chris 15* (sat out), Cindy 16* (sat out), Lisa 17 Y,
+// Kari 18* (sat out), Michael 19 Y, Caroline 20* (sat out),
+// Kimberly 21 Y, Jamie 22, Melissa 23* (sat out), JJ Collins 24 Y,
+// Griffin Dunn 37 Y. Flag counts: 19 '*', 7 'N', 18 'Y' — more Y's
+// than the old matching, because more players now sit exactly at the
+// cap edge. Sydnee (raw 12, 80%) finishes ahead of Dawn (raw 19,
+// 63.3%) — same court, Sydnee outscored Dawn — and Dawn finishes
+// behind Zell, Justin, Oscar, Parker, Sydnee and Ryley. (Dawn ahead
+// of Stew is forced by the windows: Dawn's window caps at 10 and
+// Stew's floor is 10, so no feasible assignment puts Stew ahead of
+// Dawn — see section (i).)
 {
   const rows = night1Rows();
   const by = byName(rows);
   const expected = [
-    ['Wilson Hulett', 1, 'N'], ['Dawn Smith', 2, 'N'], ['Sydnee Dalton', 3, 'N'],
-    ['Zell Ellerson', 4, 'N'], ['Karl Benzio', 5, '*'], ['Justin Johnson', 6, 'N'],
-    ['Oscar Godinez', 7, 'N'], ['Ryley McCoy', 8, 'Y'], ['Parker Goss', 9, 'N'],
-    ['Seth Berl', 10, '*'], ['Shana Murphy', 11, '*'], ['Alan Cortez', 12, 'Y'],
-    ['Bryan Pantoja', 13, 'Y'], ['Cindy Spurlin', 14, '*'], ['Chris Phillips', 15, '*'],
-    ['Stew Merdian', 16, 'N'], ['Kari Neal', 17, '*'], ['Caroline Horne', 18, '*'],
-    ['Melissa Miller', 19, '*'], ['Michael Lane Wear', 20, '*'], ['Lisa Demott', 21, 'N'],
-    ['Kimberly Johnson', 22, '*'], ['JJ Collins', 24, 'Y'], ['Griffin Dunn', 37, 'Y'],
+    ['Wilson Hulett', 1, 'N'], ['Zell Ellerson', 2, 'Y'], ['Oscar Godinez', 3, 'N'],
+    ['Justin Johnson', 4, 'Y'], ['Parker Goss', 5, 'Y'], ['Sydnee Dalton', 6, '*'],
+    ['Karl Benzio', 7, 'Y'], ['Ryley McCoy', 8, 'Y'], ['Dawn Smith', 9, '*'],
+    ['Stew Merdian', 10, 'Y'], ['Seth Berl', 11, '*'], ['Alan Cortez', 12, 'Y'],
+    ['Bryan Pantoja', 13, 'Y'], ['Shana Murphy', 14, '*'], ['Chris Phillips', 15, '*'],
+    ['Cindy Spurlin', 16, '*'], ['Lisa Demott', 17, 'Y'], ['Kari Neal', 18, '*'],
+    ['Michael Lane Wear', 19, 'Y'], ['Caroline Horne', 20, '*'], ['Kimberly Johnson', 21, 'Y'],
+    ['Jamie Lowery', 22, 'N'], ['Melissa Miller', 23, '*'], ['JJ Collins', 24, 'Y'],
+    ['Linda Berl', 25, 'Y'], ['Jason Cox', 26, '*'], ['Jana Wear', 27, 'Y'],
+    ['Wanda Oliver', 28, '*'], ['Jackson Edwards', 29, 'N'], ['Jessie Guerrero', 30, '*'],
+    ['Erubey Rosario', 31, 'N'], ['Lacey Herndon', 32, 'Y'], ['Alma Reyes', 33, 'N'],
+    ['Angela Kiminas', 34, 'Y'], ['David Walden', 35, 'Y'], ['Ciera Avera', 36, 'N'],
+    ['Griffin Dunn', 37, 'Y'], ['Bryan Gibson', 38, '*'], ['Karen Susan Womble', 39, '*'],
+    ['Laura Bryson', 40, '*'], ['Michele Rumbaugh', 41, '*'], ['Donna Bennett', 42, '*'],
+    ['Jessica Mothershed', 43, '*'], ['Tom Mothershed', 44, '*'],
   ];
   for (const [name, rank, flag] of expected) {
     check(by[name].rank === rank, `${name} rank ${by[name].rank}, want ${rank}`);
@@ -211,23 +224,23 @@ function night1Rows(opts) {
   }
   const counts = { '*': 0, N: 0, Y: 0 };
   for (const r of rows) counts[r.maxMvmt]++;
-  check(counts['*'] === 25 && counts.N === 14 && counts.Y === 5,
-    `flag counts ${JSON.stringify(counts)}, want {"*":25,"N":14,"Y":5}`);
+  check(counts['*'] === 19 && counts.N === 7 && counts.Y === 18,
+    `flag counts ${JSON.stringify(counts)}, want {"*":19,"N":7,"Y":18}`);
   // Spot checks on the three kinds of flag.
   check(by['Alan Cortez'].maxMvmt === 'Y', 'Alan moved exactly 5, flagged Y');
   check(by['Wilson Hulett'].maxMvmt === 'N', 'Wilson moved 0, flagged N');
   check(by['Griffin Dunn'].maxMvmt === 'Y', 'Griffin moved exactly 5, flagged Y');
   check(by['JJ Collins'].maxMvmt === 'Y', 'JJ moved exactly 5, flagged Y');
-  check(by['Karl Benzio'].maxMvmt === '*', 'Karl blocked (raw 17, final 5, seed 2), flagged *');
-  check(by['Michael Lane Wear'].maxMvmt === '*', 'Michael blocked (raw 14, final 20, seed 24), flagged *');
-  check(by['Kimberly Johnson'].maxMvmt === '*', 'Kimberly blocked (raw 21, final 22, seed 26), flagged *');
-  check(by['Dawn Smith'].maxMvmt === 'N', 'Dawn raw down / final up, not blocked, flagged N');
-  check(by['Ciera Avera'].maxMvmt === '*', 'Ciera blocked from moving at all (raw 27, final 34, seed 34), flagged *');
+  check(by['Karl Benzio'].maxMvmt === 'Y', 'Karl moved exactly 5 (2 -> 7), flagged Y');
+  check(by['Michael Lane Wear'].maxMvmt === 'Y', 'Michael moved exactly 5 (24 -> 19), flagged Y');
+  check(by['Kimberly Johnson'].maxMvmt === 'Y', 'Kimberly moved exactly 5 (26 -> 21), flagged Y');
+  check(by['Dawn Smith'].maxMvmt === '*', 'Dawn blocked (raw 19, final 9, seed 5), flagged *');
+  check(by['Ciera Avera'].maxMvmt === 'N', 'Ciera raw down / final up, not blocked, flagged N');
   check(by['Seth Berl'].maxMvmt === '*', 'Seth sat out, flagged *');
   // Sitters are windowed [previous, previous + 5] and cannot move up:
-  // Seth (seed 8, sat out) lands 10th, Shana (seed 11) lands 11th.
-  check(by['Seth Berl'].rank === 10, 'sitter Seth lands rank 10');
-  check(by['Shana Murphy'].rank === 11, 'sitter Shana lands rank 11');
+  // Seth (seed 8, sat out) lands 11th, Shana (seed 11) lands 14th.
+  check(by['Seth Berl'].rank === 11, 'sitter Seth lands rank 11');
+  check(by['Shana Murphy'].rank === 14, 'sitter Shana lands rank 14');
   // Fallback == explicit seed snapshot: identical output.
   const session = night1Session();
   const explicit = computeStandings({
@@ -289,7 +302,7 @@ function night1Rows(opts) {
   const by = byName(rows);
   const expected = [
     ['P1', 1], ['P2', 2], ['P3', 3], ['P4', 4], ['P5', 5], ['P6', 6],
-    ['P7', 7], ['P9', 8], ['P11', 9], ['P8', 10], ['P12', 11], ['P10', 12],
+    ['P7', 7], ['P8', 8], ['P11', 9], ['P12', 10], ['P9', 11], ['P10', 12],
   ];
   for (const [name, rank] of expected) {
     check(by[name].rank === rank, `${name} rank ${by[name].rank}, want ${rank}`);
@@ -313,7 +326,7 @@ function night1Rows(opts) {
         && Math.abs(rawMove) >= 2 && Math.abs(finalMove) < 2 ? '*' : 'N';
     check(r.maxMvmt === want, `${r.name} maxMvmt ${r.maxMvmt}, want ${want}`);
   }
-  check(by['P12'].maxMvmt === '*', 'P12 blocked (raw 1, final 11, prev 12), flagged *');
+  check(by['P12'].maxMvmt === 'Y', 'P12 moved exactly 2 (12 -> 10), flagged Y');
   check(by['P11'].maxMvmt === 'Y', 'P11 moved exactly 2, flagged Y');
   check(by['P1'].maxMvmt === '*', 'P1 would have dropped 2 but stayed put, flagged *');
 }
@@ -350,8 +363,15 @@ function night1Rows(opts) {
   const j = by['Joiner'];
   check(j.previous == null, 'joiner has no previous rank');
   check(j.maxMvmt == null, 'joiner has no maxMvmt flag');
-  check(j.rank === 3, `joiner takes rank 3 (nearest free to raw 2), got ${j.rank}`);
-  check(by['P12'].rank === 13, `P12 rank ${by['P12'].rank}, want 13 (in window [10,13])`);
+  // The joiner has no window, so the greedy places every capped player
+  // first and the joiner takes the rank left over: here rank 13 — the
+  // low ranks are all needed by capped players (P8's window [6,10] is
+  // squeezed by P11 at 9 and P12 at 10, so no low rank keeps a complete
+  // matching). The joiner absorbs the displacement instead of a capped
+  // player being pushed outside their window.
+  check(j.rank === 13, `joiner takes rank 13 (the leftover rank), got ${j.rank}`);
+  check(by['P12'].rank === 10, `P12 rank ${by['P12'].rank}, want 10 (in window [10,13])`);
+  check(by['P11'].rank === 9, `P11 rank ${by['P11'].rank}, want 9 (in window [9,13])`);
   for (const r of rows) {
     if (r.previous != null) {
       check(Math.abs(r.rank - r.previous) <= 2, `${r.name} moved ${r.rank - r.previous}`);
@@ -406,10 +426,15 @@ function night1Rows(opts) {
   check(by['A'].maxMvmt === '*', 'A sat out, flagged * (absent players CANNOT move up)');
 }
 
-// ---- (e) Augmenting path: a player only gets their window rank by
-// displacing a holder -----------------------------------------------
-// 5 players, 5 opted in -> maxMove is 1. A (prev 1, raw last) lands at
-// rank 2 — inside their window, which the old greedy could not do.
+// ---- (e) Greedy + feasibility: a player only keeps their window rank
+// when the rest can still be matched ---------------------------------
+// 5 players, 5 opted in -> maxMove is 1. A (prev 1, raw last) keeps
+// rank 1: B cannot take rank 1 without stranding A (A's window is
+// [1,2] and 2 is taken by C), so the feasibility check holds B back.
+// C (raw 1, prev 3) takes rank 2, B rank 3, D rank 4, E rank 5 —
+// everyone inside their window, raw order preserved where the windows
+// allow (E and D, both 100%, stay below C because their windows floor
+// at 4 and 5).
 {
   const mk = (id, name) => ({
     person_id: id, name, dupr_id: null, dupr_rating: null,
@@ -436,14 +461,16 @@ function night1Rows(opts) {
     latestCompleted: week, latestCompletedAttendees: null,
   });
   const by = byName(rows);
-  check(by['B'].rank === 1, `B rank ${by['B'].rank}, want 1`);
-  check(by['A'].rank === 2, `A rank ${by['A'].rank}, want 2 (in window [1,2])`);
-  check(by['C'].rank === 3, `C rank ${by['C'].rank}, want 3`);
+  check(by['A'].rank === 1, `A rank ${by['A'].rank}, want 1 (kept: B taking 1 would strand A)`);
+  check(by['C'].rank === 2, `C rank ${by['C'].rank}, want 2`);
+  check(by['B'].rank === 3, `B rank ${by['B'].rank}, want 3`);
   check(by['D'].rank === 4, `D rank ${by['D'].rank}, want 4`);
   check(by['E'].rank === 5, `E rank ${by['E'].rank}, want 5`);
-  check(by['A'].maxMvmt === 'Y', 'A moved 1 with maxMove 1, flagged Y');
+  check(by['A'].maxMvmt === '*', 'A blocked (raw 5, final 1, prev 1), flagged *');
+  check(by['C'].maxMvmt === 'Y', 'C moved 1 with maxMove 1, flagged Y');
   check(by['B'].maxMvmt === 'Y', 'B moved 1 with maxMove 1, flagged Y');
-  check(by['C'].maxMvmt === '*', 'C blocked (raw 1 on the previous tie-break, final 3, prev 3), flagged *');
+  check(by['D'].maxMvmt === '*', 'D blocked (raw 2, final 4, prev 4), flagged *');
+  check(by['E'].maxMvmt === '*', 'E blocked (raw 3, final 5, prev 5), flagged *');
 }
 
 // ---- (f) Cap-0 edge: fewer than 5 opted in ---------------------------
@@ -564,18 +591,27 @@ function night1Rows(opts) {
     joined_at: new Date('2026-12-04'), admin_penalty: 0,
   });
   const session = night1Session();
-  // Without the frozen seed the mutated roster drifts: JJ drops to 33rd
-  // and Angela's previous moves to 33 — the bug, reproduced.
+  // Without the frozen seed the mutated roster still drifts — the
+  // finished table moves: Angela's previous moves 39 -> 33 and her
+  // rank 34 -> 28, Kimberly drops 21 -> 29 and flips Y -> N, Jeff
+  // lands 43rd with a previous rank, and the tail (ranks 20-45)
+  // shifts throughout. (Under the old matching the drift also dropped
+  // JJ 24th -> 33rd; the order-preserving assignment holds JJ at 24
+  // even unfrozen, so the drift now shows in the tail, not the top.)
   const drifted = computeStandings({
     league: { id: 5, max_players: 36 }, roster: mutated, sessions: [session],
     prevSnapshot: new Map(), latestCompleted: session,
     latestCompletedAttendees: new Set(NIGHT1_ATTENDEES),
   });
   const driftedBy = byName(drifted);
-  check(driftedBy['JJ Collins'].rank === 33,
-    `unfrozen JJ rank ${driftedBy['JJ Collins'].rank}, want 33 (the drift)`);
   check(driftedBy['Angela Kiminas'].previous === 33,
-    `unfrozen Angela previous ${driftedBy['Angela Kiminas'].previous}, want 33`);
+    `unfrozen Angela previous ${driftedBy['Angela Kiminas'].previous}, want 33 (the drift)`);
+  check(driftedBy['Angela Kiminas'].rank === 28,
+    `unfrozen Angela rank ${driftedBy['Angela Kiminas'].rank}, want 28 (was 34 frozen)`);
+  check(driftedBy['Kimberly Johnson'].rank === 29 && driftedBy['Kimberly Johnson'].maxMvmt === 'N',
+    `unfrozen Kimberly ${driftedBy['Kimberly Johnson'].rank}[${driftedBy['Kimberly Johnson'].maxMvmt}], want 29[N] (was 21[Y] frozen)`);
+  check(driftedBy['Jeff Dowell'].rank === 43 && driftedBy['Jeff Dowell'].previous === 43,
+    `unfrozen Jeff ${driftedBy['Jeff Dowell'].rank}, prev ${driftedBy['Jeff Dowell'].previous}, want 43/43 (was 45/null frozen)`);
   // With the frozen seed the 22:07 table comes back exactly, on the
   // mutated roster: same rank, previous, flag, missCurGameDay and missed
   // for all 44 — and Jeff takes the lowest rank, with no previous.
@@ -597,14 +633,14 @@ function night1Rows(opts) {
     'frozen JJ is 24th, flagged Y');
   check(frozenBy['Griffin Dunn'].rank === 37 && frozenBy['Griffin Dunn'].maxMvmt === 'Y',
     'frozen Griffin is 37th, flagged Y');
-  check(frozenBy['Stew Merdian'].rank === 16 && frozenBy['Stew Merdian'].maxMvmt === 'N',
-    'frozen Stew is 16th, flagged N');
+  check(frozenBy['Stew Merdian'].rank === 10 && frozenBy['Stew Merdian'].maxMvmt === 'Y',
+    'frozen Stew is 10th, flagged Y');
   check(frozenBy['Alan Cortez'].rank === 12 && frozenBy['Alan Cortez'].maxMvmt === 'Y',
     'frozen Alan is 12th, flagged Y');
   const frozenCounts = { '*': 0, N: 0, Y: 0 };
   for (const r of frozen) if (r.maxMvmt) frozenCounts[r.maxMvmt]++;
-  check(frozenCounts['*'] === 25 && frozenCounts.N === 14 && frozenCounts.Y === 5,
-    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":25,"N":14,"Y":5}`);
+  check(frozenCounts['*'] === 19 && frozenCounts.N === 7 && frozenCounts.Y === 18,
+    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":19,"N":7,"Y":18}`);
   // Jeff Dowell: joined after the night, not in the frozen seed — no
   // previous, no flag, lowest rank, did not miss the night, 0 misses —
   // and he shifts nobody else's rank.
@@ -631,6 +667,96 @@ function night1Rows(opts) {
   const explicit = night1Rows({ seedSnapshot: frozenSeed });
   check(JSON.stringify(explicit) === JSON.stringify(night1Rows()),
     'explicit frozen seed == live seed fallback on the Night 1 roster');
+}
+
+// ---- (i) Raw order is preserved wherever the windows allow ---------
+// Sydnee (raw 12, 80%) finishes ahead of Dawn (raw 19, 63.3%) — same
+// court, Sydnee outscored Dawn — and Dawn finishes behind Zell,
+// Justin, Oscar, Parker, Sydnee and Ryley. Dawn ahead of Stew is the
+// one exception, and it is forced by the windows: Dawn's window is
+// [1,10] and Stew's is [10,20], so Dawn's rank is always <= 10 <=
+// Stew's rank and no feasible assignment puts Stew ahead of Dawn.
+// The property test proves it generally: every inversion of raw order
+// in the Night 1 table is forced in the pairwise sense — for each
+// inverted pair (A ahead of B in the final table, B better raw), the
+// two cannot simply trade ranks; swapping them would put one of them
+// outside their window, so fixing the inversion would require
+// displacing a third player.
+{
+  const rows = night1Rows();
+  const by = byName(rows);
+  check(by['Sydnee Dalton'].rank < by['Dawn Smith'].rank,
+    `Sydnee ${by['Sydnee Dalton'].rank} must finish ahead of Dawn ${by['Dawn Smith'].rank}`);
+  for (const name of ['Zell Ellerson', 'Justin Johnson', 'Oscar Godinez', 'Parker Goss', 'Sydnee Dalton', 'Ryley McCoy']) {
+    check(by[name].rank < by['Dawn Smith'].rank,
+      `${name} ${by[name].rank} must finish ahead of Dawn ${by['Dawn Smith'].rank}`);
+  }
+  // Forced-inversion property test. "Forced" here means the pair cannot
+  // simply trade ranks: swapping the two players, everyone else fixed,
+  // would put one of them outside their window — fixing the inversion
+  // would require displacing a third player. That is the sense in which
+  // the windows force the inversion, and it is what the examples above
+  // show (Karl's window caps at 7; Stew's floor is 10).
+  //   NOTE: the stronger reading — "no complete matching at all orders
+  //   the pair by raw" — is NOT satisfiable by any assignment, including
+  //   the min-cost one: e.g. Ryley 6 / Karl 7 IS a complete matching
+  //   (verified by hand), so Karl ahead of Ryley is not forced in that
+  //   sense. What is true, and what this test proves, is that no single
+  //   swap fixes any inversion: every one is locked in by the two
+  //   players' own windows. 52 of the 220 inversions do have a
+  //   rearranged alternative (reordering other players too), but each
+  //   such fix displaces better-raw players and increases total movement
+  //   — e.g. Justin ahead of Oscar needs Sydnee at 3 and Oscar at 5,
+  //   squared displacement 89 vs 56 for the table as computed.
+  const MAXMOVE = 5;
+  const N = rows.length;
+  const windowOf = (r) => {
+    if (r.previous == null) return Array.from({ length: N }, (_, i) => i + 1);
+    const played = NIGHT1_ATTENDEES.has(r.person_id);
+    const lo = played ? Math.max(1, r.previous - MAXMOVE) : r.previous;
+    const hi = Math.min(N, r.previous + MAXMOVE);
+    const out = [];
+    for (let x = lo; x <= hi; x++) out.push(x);
+    return out;
+  };
+  const winSet = (r) => new Set(windowOf(r));
+  const rawOf = (r) => LIVE_UNCAPPED_RANK[r.person_id];
+  const finalSorted = [...rows].sort((a, b) => a.rank - b.rank);
+  let inversions = 0;
+  const swappable = [];
+  for (let i = 0; i < finalSorted.length; i++) {
+    for (let j = i + 1; j < finalSorted.length; j++) {
+      const ahead = finalSorted[i];
+      const behind = finalSorted[j];
+      if (rawOf(ahead) > rawOf(behind)) {
+        inversions++;
+        // Swap feasible iff each can take the other's rank.
+        if (winSet(ahead).has(behind.rank) && winSet(behind).has(ahead.rank)) {
+          swappable.push(`${behind.name} (raw ${rawOf(behind)}, final ${behind.rank}) <-> ${ahead.name} (raw ${rawOf(ahead)}, final ${ahead.rank})`);
+        }
+      }
+    }
+  }
+  check(inversions === 220, `Night 1 inversions ${inversions}, want 220`);
+  check(swappable.length === 0,
+    `swappable (unforced) inversions: ${swappable.slice(0, 5).join('; ')}${swappable.length > 5 ? ` (+${swappable.length - 5} more)` : ''}`);
+  // Spot-check the forced pairs Alan named. Karl/Ryley: Karl's window
+  // caps at 7, so Karl cannot take Ryley's rank 8. Dawn/Stew: Stew's
+  // window floor is 10, so Stew cannot take Dawn's rank 9 — and this
+  // one is forced even globally, since Dawn's rank is always <= 10 <=
+  // Stew's rank. JJ/Wilson: JJ's window starts at 24, so JJ cannot
+  // take Wilson's rank 1.
+  const karl = by['Karl Benzio'], ryley = by['Ryley McCoy'];
+  check(!winSet(ryley).has(karl.rank) || !winSet(karl).has(ryley.rank),
+    'Karl ahead of Ryley is forced (Karl window caps at 7)');
+  const dawn = by['Dawn Smith'], stew = by['Stew Merdian'];
+  check(!winSet(stew).has(dawn.rank) || !winSet(dawn).has(stew.rank),
+    'Dawn ahead of Stew is forced (Stew window floor is 10)');
+  check(Math.max(...windowOf(dawn)) <= Math.min(...windowOf(stew)),
+    'Dawn ahead of Stew is forced globally (Dawn rank <= 10 <= Stew rank)');
+  const jj = by['JJ Collins'], wilson = by['Wilson Hulett'];
+  check(!winSet(jj).has(wilson.rank) || !winSet(wilson).has(jj.rank),
+    'JJ below Wilson is forced (JJ window starts at 24)');
 }
 
 console.log(`\n${count} STANDINGS CHECKS PASSED`);

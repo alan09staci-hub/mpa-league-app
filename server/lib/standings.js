@@ -8,15 +8,20 @@
 //   Max Movement Rule: 20% of the players opted in for the latest night,
 //   floored (5 for a 27-player night). No player moves more than that
 //   many spots from their previous rank in one week — the rank is
-//   capped, by a uniform matching over all players. A player who played
-//   takes a rank inside [previous - maxMove, previous + maxMove],
-//   nearest their raw rank. A player who sat out takes a rank inside
-//   [previous, previous + maxMove] — absent players CANNOT move up —
-//   nearest their previous rank. The Max Mvmt flag is Y for a player
-//   who moved exactly maxMove spots, '*' for a player who did not play
-//   that week or whose raw rank was blocked short of the max by other
-//   players' caps, otherwise N. With fewer than 5 opted in, maxMove
-//   is 0 and the standings are exactly the previous ranking.
+//   capped, by an assignment over all players that preserves raw
+//   (performance) order wherever the windows allow: players are placed
+//   in raw order and each takes the smallest rank inside their window
+//   that still leaves a complete matching for the players after them,
+//   so an inversion of raw order happens only when the windows force
+//   it (the better-raw player cannot take any rank above the other
+//   player's rank without stranding someone). A player who played
+//   takes a rank inside [previous - maxMove, previous + maxMove]. A
+//   player who sat out takes a rank inside [previous, previous +
+//   maxMove] — absent players CANNOT move up. The Max Mvmt flag is Y
+//   for a player who moved exactly maxMove spots, '*' for a player who
+//   did not play that week or whose raw rank was blocked short of the
+//   max by other players' caps, otherwise N. With fewer than 5 opted
+//   in, maxMove is 0 and the standings are exactly the previous ranking.
 //   First game night seeding: by DUPR rating, highest to lowest, until
 //   the first session is completed; then E/P governs. The seed order is
 //   also the "Previous" rank for the first completed night (there is no
@@ -200,71 +205,76 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     return a.name.localeCompare(b.name);
   });
 
-  // Assign final ranks with the cap, by uniform bipartite matching over
-  // all players. Each player's preference list is the ranks inside their
-  // window, nearest first — nearest their raw rank if they played the
-  // latest night, nearest their previous rank if they sat out (ties go
-  // to the lower rank). Played players window [previous - maxMove,
-  // previous + maxMove]; sat-out players window [previous,
-  // previous + maxMove] — absent players CANNOT move up.
-  // Players with no previous rank (mid-season joiners) have no window:
-  // every rank, nearest their raw rank. Played players match first, in
-  // raw order, then joiners, then sitters, in raw order. A rank taken
-  // by another player is freed by reassigning its holder to their next
-  // preference (augmenting path). If no matching exists for a player,
-  // that is reported, never silently placed outside the window.
+  // Assign final ranks with the cap, preserving raw order wherever the
+  // windows allow. Greedy in raw order: each player takes the smallest
+  // rank inside their window that still leaves a complete matching for
+  // the players after them (Kuhn feasibility over the remaining
+  // windows). Played players window [previous - maxMove, previous +
+  // maxMove]; sat-out players window [previous, previous + maxMove] —
+  // absent players CANNOT move up. Players with no previous rank
+  // (mid-season joiners) have no window: every rank. Because each
+  // choice is kept only when the rest can still be matched, the result
+  // is always a complete matching — and an inversion of raw order
+  // happens only when the windows force it. If no matching exists for
+  // a player, that is reported, never silently placed outside the window.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
   const rawPos = new Map(rows.map((r, i) => [r.person_id, i + 1]));
-  const prefsOf = (r) => {
-    const k = rawPos.get(r.person_id);
-    const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    let cands;
-    if (r.previous != null) {
-      // Played: [previous - maxMove, previous + maxMove], nearest raw
-      // rank. Sat out: [previous, previous + maxMove] — absent players
-      // CANNOT move up — nearest their previous rank.
-      const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
-      const hi = Math.min(n, r.previous + maxMove);
-      cands = [];
-      for (let x = lo; x <= hi; x++) cands.push(x);
-      const anchor = played ? k : r.previous;
-      cands.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b);
-    } else {
-      cands = [];
-      for (let x = 1; x <= n; x++) cands.push(x);
-      cands.sort((a, b) => Math.abs(a - k) - Math.abs(b - k) || a - b);
+  const windowOf = (r) => {
+    if (r.previous == null) {
+      const all = [];
+      for (let x = 1; x <= n; x++) all.push(x);
+      return all;
     }
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
+    const hi = Math.min(n, r.previous + maxMove);
+    const cands = [];
+    for (let x = lo; x <= hi; x++) cands.push(x);
     return cands;
   };
-  const matchRank = new Map(); // rank -> row
-  const tryMatch = (r, seen) => {
-    for (const rank of prefsOf(r)) {
-      if (seen.has(rank)) continue;
-      seen.add(rank);
-      const holder = matchRank.get(rank);
-      if (!holder || tryMatch(holder, seen)) {
-        matchRank.set(rank, r);
-        return true;
+  // Kuhn matching: can these players be matched to these free ranks?
+  const canMatch = (players, freeRanks) => {
+    const matchRank = new Map(); // rank -> index into players
+    const tryPlayer = (pi, seen) => {
+      for (const rank of windowOf(players[pi])) {
+        if (!freeRanks.has(rank) || seen.has(rank)) continue;
+        seen.add(rank);
+        if (!matchRank.has(rank) || tryPlayer(matchRank.get(rank), seen)) {
+          matchRank.set(rank, pi);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let pi = 0; pi < players.length; pi++) {
+      if (!tryPlayer(pi, new Set())) return false;
+    }
+    return true;
+  };
+  const taken = new Set();
+  for (let i = 0; i < rows.length; i++) {
+    // rows are in raw order here.
+    const r = rows[i];
+    const rest = rows.slice(i + 1);
+    let placed = false;
+    for (const rank of windowOf(r)) {
+      if (taken.has(rank)) continue;
+      const free = new Set();
+      for (let x = 1; x <= n; x++) if (!taken.has(x) && x !== rank) free.add(x);
+      if (canMatch(rest, free)) {
+        r.rank = rank;
+        taken.add(rank);
+        placed = true;
+        break;
       }
     }
-    return false;
-  };
-  const groups = [
-    rows.filter((r) => playedLatest && playedLatest.has(r.person_id) && r.previous != null),
-    rows.filter((r) => playedLatest && playedLatest.has(r.person_id) && r.previous == null),
-    rows.filter((r) => !playedLatest || !playedLatest.has(r.person_id)),
-  ];
-  for (const group of groups) {
-    for (const r of group) {
-      if (!tryMatch(r, new Set())) {
-        throw new Error(
-          `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
-        );
-      }
+    if (!placed) {
+      throw new Error(
+        `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+      );
     }
   }
-  for (const [rank, row] of matchRank) row.rank = rank;
   // Max Mvmt flag, in precedence order: absent (did not play the latest
   // night) -> '*'; moved exactly maxMove spots -> 'Y'; blocked — their
   // raw rank lay further than their final rank in the same direction
