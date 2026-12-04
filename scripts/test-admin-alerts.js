@@ -401,5 +401,13 @@ function makeSeenPool() {
   check(css.includes('.new-tag'), 'CSS has .new-tag');
   check(css.includes('#adminLink'), 'CSS positions #adminLink for the dot');
 
+  // --- Route paths: the router mounts at /api, so the routes are
+  // registered relative — a doubled /api prefix 404d live (Dec 2026) ---
+  const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
+  check(apiJs.includes("router.get('/admin/alerts'"), 'alerts endpoint is registered relative to the /api mount');
+  check(apiJs.includes("router.post('/admin/alerts/seen'"), 'seen endpoint is registered relative to the /api mount');
+  check(!apiJs.includes("router.get('/api/admin/alerts'"), 'no doubled /api prefix on the alerts endpoint');
+  check(!apiJs.includes("router.post('/api/admin/alerts/seen'"), 'no doubled /api prefix on the seen endpoint');
+
   console.log(`test-admin-alerts: ${count} checks passed`);
 })();

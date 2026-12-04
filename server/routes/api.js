@@ -556,7 +556,7 @@ router.get('/admin/me', async (req, res) => {
 // the number on the red dot on the header ADMIN tab. The waiting counts
 // come from the same query as GET /api/admin/registrations/waiting, so
 // the header dot and the section badges can never disagree.
-router.get('/api/admin/alerts', auth.requireAdmin, (req, res) =>
+router.get('/admin/alerts', auth.requireAdmin, (req, res) =>
   handle(async () => {
     res.json(await alerts.computeAlertCounts(pool));
   }, req, res)
@@ -566,7 +566,7 @@ router.get('/api/admin/alerts', auth.requireAdmin, (req, res) =>
 // count, opening the Round Robin section clears the new-sign-up count.
 // The badge clears on open — never on page load while the section is
 // still collapsed. One shared marker per kind (Alan is the only admin).
-router.post('/api/admin/alerts/seen', auth.requireAdmin, (req, res) =>
+router.post('/admin/alerts/seen', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const kind = req.body && req.body.kind;
     if (!alerts.SEEN_KINDS.includes(kind)) {
