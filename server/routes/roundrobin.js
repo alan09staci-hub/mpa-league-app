@@ -23,6 +23,7 @@ const {
   ROUNDS: ROT_ROUNDS,
   MAX_ROTATORS,
   buildRotationSchedule,
+  historyFromMatches,
   computePlayerStandings,
 } = require('../lib/rotation');
 const { myNightIds, isNightParticipant, teamLabel, markTeamGuests, markPlayerGuest, memberNameSet } = require('../lib/nights');
@@ -747,8 +748,11 @@ router.post('/admin/round-robin/events/:id/players', auth.requireAdmin, (req, re
     if (event.format !== 'rotating') {
       return bad(res, 400, 'This night uses fixed teams — add a team instead.');
     }
-    if (event.status !== 'setup') {
-      return bad(res, 409, 'Players can only be added while the night is in setup.');
+    if (event.status === 'completed') {
+      return bad(res, 409, 'This night is finished.');
+    }
+    if (event.status !== 'setup' && event.status !== 'playing') {
+      return bad(res, 409, 'Players can only be added while the night is in setup or playing.');
     }
     const players = await getRotPlayers(event.id);
     // A member picked from the list or a guest typed by name.
@@ -761,11 +765,71 @@ router.post('/admin/round-robin/events/:id/players', auth.requireAdmin, (req, re
     if (players.length >= nightMaxPlayers(event)) {
       return bad(res, 400, `At most ${nightMaxPlayers(event)} players per night.`);
     }
-    const { rows } = await pool.query(
-      'INSERT INTO rr_rot_players (event_id, name, person_id) VALUES ($1, $2, $3) RETURNING *',
-      [event.id, s.name, s.personId]
-    );
-    res.json({ ok: true, player: rows[0] });
+    // Setup: just add the player — the schedule is built later.
+    if (event.status === 'setup') {
+      const { rows } = await pool.query(
+        'INSERT INTO rr_rot_players (event_id, name, person_id) VALUES ($1, $2, $3) RETURNING *',
+        [event.id, s.name, s.personId]
+      );
+      return res.json({ ok: true, player: rows[0] });
+    }
+    // Playing: a late add, done in one transaction. The new player joins
+    // from the first round that has no scores yet. A partially-scored
+    // round is locked — the new player sits it out — so the join round is
+    // one past the last round with any score. That also keeps this safe
+    // if scores were entered out of order: no round that has a score is
+    // ever rebuilt. Rounds before the join round are kept exactly as
+    // they are; the rounds from the join round on are rebuilt with the
+    // expanded player list, avoiding repeats from the rounds already
+    // played. A night whose every round has a score is over.
+    const matches = await getRotMatches(event.id);
+    const scoredRounds = matches.filter((m) => m.score1 != null).map((m) => m.round);
+    const joinsFromRound = (scoredRounds.length ? Math.max(...scoredRounds) : 0) + 1;
+    if (joinsFromRound > ROT_ROUNDS) {
+      return bad(res, 409, 'All rounds are already played — the night is over.');
+    }
+    const keptMatches = matches.filter((m) => m.round < joinsFromRound);
+    const prior = historyFromMatches(keptMatches, players.map((p) => p.id));
+    const { main, rotators } = rotMainAndRotators(players);
+    // A real client transaction (pool.connect), not pool.query('BEGIN'):
+    // pool.query checks a client out per call, so BEGIN/COMMIT across
+    // pool.query calls is not atomic. The insert + delete + re-insert
+    // below must land together or not at all.
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        'INSERT INTO rr_rot_players (event_id, name, person_id) VALUES ($1, $2, $3) RETURNING *',
+        [event.id, s.name, s.personId]
+      );
+      const newPlayer = rows[0];
+      // Appended at the end, with no main flag and no rotator order — a
+      // field player, so the main's partner cycling and the seed base
+      // (both from the existing players' indices) are unchanged.
+      const expandedIds = [...players.map((p) => p.id), newPlayer.id];
+      const { matches: schedule } = buildRotationSchedule(expandedIds, {
+        mainId: main ? main.id : null,
+        rotatorIds: rotators.map((p) => p.id),
+        fromRound: joinsFromRound,
+        prior,
+        joiningPlayerId: newPlayer.id,
+      });
+      await client.query('DELETE FROM rr_rot_matches WHERE event_id = $1 AND round >= $2', [event.id, joinsFromRound]);
+      for (const m of schedule) {
+        await client.query(
+          `INSERT INTO rr_rot_matches (event_id, round, court, p1_id, p2_id, p3_id, p4_id, target_score)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [event.id, m.round, m.court, m.p1Id, m.p2Id, m.p3Id, m.p4Id, m.target]
+        );
+      }
+      await client.query('COMMIT');
+      return res.json({ ok: true, player: newPlayer, joinsFromRound });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
   }, req, res)
 );
 

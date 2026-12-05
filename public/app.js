@@ -6699,7 +6699,9 @@ async function renderRotEvent(id, data, opts = {}) {
   // showAdmin, never isAdmin.
   const showAdmin = archived ? false : isAdmin && !viewAsPlayer();
   // Member list for the Admin add-player picker (members only, never typed).
-  const members = (showAdmin && event.status === 'setup')
+  // Needed in setup and while playing — a late arrival is added on the
+  // spot once the night has started.
+  const members = (showAdmin && (event.status === 'setup' || event.status === 'playing'))
     ? (await api('/api/members').catch(() => ({ members: [] }))).members || []
     : [];
   const playersById = new Map(players.map((p) => [p.id, p]));
@@ -6760,14 +6762,20 @@ async function renderRotEvent(id, data, opts = {}) {
     }
     html += `</div>`;
   }
-  if (event.status === 'setup') {
+  // Players card: in setup for everyone (Admin adds, players see the
+  // list), and while playing for the Admin only — so a late arrival can
+  // be added on the spot. Remove buttons and the Main + rotators picker
+  // stay setup-only: removing a player or changing the main mid-night
+  // would break the schedule.
+  if (event.status === 'setup' || (showAdmin && event.status === 'playing')) {
     const rotNames = rotators.map((p) => esc(p.name)).join(', ');
+    const canRemove = showAdmin && event.status === 'setup';
     html += `<div class="card"><h3>Players — ${players.length}</h3>
-      ${players.map((p) => `<div>${esc(p.name)}${showAdmin && isNewRrRow(p, rrSeenAt) ? newTagHtml() : ''}${p.id === mainPlayerId ? ' <span class="br-seed">MAIN</span>' : ''}${(rotatorIds || []).includes(p.id) ? ` <span class="muted">rotates with ${esc(mainPlayer ? mainPlayer.name : 'the main')}</span>` : ''}${showAdmin ? ` <button class="btn secondary small" data-rm-player="${p.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No players yet.</p>'}
+      ${players.map((p) => `<div>${esc(p.name)}${showAdmin && isNewRrRow(p, rrSeenAt) ? newTagHtml() : ''}${p.id === mainPlayerId ? ' <span class="br-seed">MAIN</span>' : ''}${(rotatorIds || []).includes(p.id) ? ` <span class="muted">rotates with ${esc(mainPlayer ? mainPlayer.name : 'the main')}</span>` : ''}${canRemove ? ` <button class="btn secondary small" data-rm-player="${p.id}">Remove</button>` : ''}</div>`).join('') || '<p class="muted">No players yet.</p>'}
       ${showAdmin ? `<label>Player</label><div id="rot-p"></div>
       <div class="btnrow"><button class="btn small" id="rr-add-player">Add player</button></div>` : '<p class="muted">Waiting for the organizer to add players and build the night.</p>'}
     </div>`;
-    if (showAdmin) {
+    if (showAdmin && event.status === 'setup') {
       html += `<div class="card"><h3>Main player + rotators</h3>
         <p class="muted">One main player — the others take turns partnering the main. Whoever isn't with the main that round partners with someone from the rest of the field. Nobody sits out because of the main/rotator setup.</p>
         <label>Main player</label>
@@ -6965,8 +6973,10 @@ async function renderRotEvent(id, data, opts = {}) {
     addPlayerBtn.onclick = async () => {
       if (!memberPickReady(rotPick.pick)) { toast('Pick a member or add a guest.'); return; }
       try {
-        await post(`/api/admin/round-robin/events/${id}/players`, memberPickBody(rotPick.pick, 'personId', 'guest'));
-        toast(`${rotPick.pick.name.trim()} added.`);
+        const r = await post(`/api/admin/round-robin/events/${id}/players`, memberPickBody(rotPick.pick, 'personId', 'guest'));
+        toast(r.joinsFromRound
+          ? `${rotPick.pick.name.trim()} added — joins from Round ${r.joinsFromRound}.`
+          : `${rotPick.pick.name.trim()} added.`);
         rotPick.pick = null;
         renderRotEvent(id);
       } catch (e) { toast(e.message); }

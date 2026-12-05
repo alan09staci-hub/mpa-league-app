@@ -6,6 +6,7 @@
 // on every call. Run: node scripts/test-rotating-routes.js
 const path = require('path');
 const express = require('express');
+const { buildRotationSchedule } = require('../server/lib/rotation');
 
 // ---- stub ../db (pool) and ../lib/auth BEFORE the router loads ----
 const dbPath = require.resolve('../server/db');
@@ -182,6 +183,13 @@ const pool = {
       }
       return { rows: [], rowCount: before - rotMatches.length };
     }
+    if (sql === 'DELETE FROM rr_rot_matches WHERE event_id = $1 AND round >= $2') {
+      const before = rotMatches.length;
+      for (let i = rotMatches.length - 1; i >= 0; i--) {
+        if (rotMatches[i].event_id === params[0] && rotMatches[i].round >= params[1]) rotMatches.splice(i, 1);
+      }
+      return { rows: [], rowCount: before - rotMatches.length };
+    }
     if (sql.startsWith('INSERT INTO rr_rot_matches')) {
       const [event_id, round, court, p1_id, p2_id, p3_id, p4_id, target_score] = params;
       const m = { id: nextMatchId++, event_id, round, court, p1_id, p2_id, p3_id, p4_id, target_score, score1: null, score2: null };
@@ -199,6 +207,12 @@ const pool = {
       return { rows: [], rowCount: m ? 1 : 0 };
     }
     throw new Error(`unhandled SQL in stub pool: ${sql}`);
+  },
+  // pool.connect() for a real client transaction — the late-add route
+  // uses a client so the player insert + match delete + re-insert land
+  // together. The stub client just delegates to the same query.
+  async connect() {
+    return { query: (...args) => pool.query(...args), release() {} };
   },
 };
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { pool } };
@@ -434,6 +448,223 @@ async function main() {
   r = await req('POST', `/api/admin/round-robin/events/${ev4}/players`, { personId: 5 });
   assert(r.status === 200, `add member player should be 200, got ${r.status}: ${r.text}`);
   assert(r.json.player.person_id === 5, `member player links the person, got ${JSON.stringify(r.json.player)}`);
+
+  // 15. Late add to a PLAYING rotating night (Alan, 2026-12-04: a player
+  // showed up after the games started and could not be added). A fresh
+  // night with 8 players, main + 2 rotators, rounds 1–2 fully scored.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Late Add Test', event_date: '2026-12-09', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true,
+  });
+  const ev5 = r.json.event.id;
+  const pids5 = [];
+  for (let i = 21; i <= 28; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${ev5}/players`, { personId: i });
+    assert(r.status === 200, `late-add night add player ${i} should be 200, got ${r.status}: ${r.text}`);
+    pids5.push(r.json.player.id);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/rotation`, {
+    mainPlayerId: pids5[0], rotatorPlayerIds: [pids5[1], pids5[2]],
+  });
+  assert(r.status === 200, `late-add night rotation should be 200, got ${r.status}: ${r.text}`);
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/build`, {});
+  assert(r.status === 200, `late-add night build should be 200, got ${r.status}: ${r.text}`);
+  r = await req('GET', `/api/round-robin/events/${ev5}?viewer=21`);
+  assert(r.json.matches.length === 10, `late-add night should have 10 matches, got ${r.json.matches.length}`);
+  // Score every match in rounds 1 and 2.
+  for (const m of r.json.matches.filter((x) => x.round <= 2)) {
+    const sr = await req('POST', `/api/round-robin/events/${ev5}/matches/${m.id}/score`, { score1: 11, score2: 7 });
+    assert(sr.status === 200, `score round ${m.round} match ${m.id} should be 200, got ${sr.status}: ${sr.text}`);
+  }
+  // Snapshot the kept rounds before the late add.
+  r = await req('GET', `/api/round-robin/events/${ev5}?viewer=21`);
+  const keptBefore = r.json.matches.filter((m) => m.round <= 2)
+    .map((m) => ({ id: m.id, round: m.round, court: m.court, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 }));
+  assert(keptBefore.length === 4, 'four matches in rounds 1-2 before the late add');
+  assert(keptBefore.every((m) => m.score1 === 11 && m.score2 === 7), 'rounds 1-2 are all scored before the late add');
+
+  // (a) The late add joins from round 3 and regenerates ONLY rounds 3–5.
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/players`, { personId: 29 });
+  assert(r.status === 200, `late add should be 200, got ${r.status}: ${r.text}`);
+  assert(r.json.joinsFromRound === 3, `late add should join from round 3, got ${r.json.joinsFromRound}`);
+  const newPid = r.json.player.id;
+  r = await req('GET', `/api/round-robin/events/${ev5}?viewer=21`);
+  assert(r.json.matches.length === 10, `still 10 matches after the late add, got ${r.json.matches.length}`);
+  const keptAfter = r.json.matches.filter((m) => m.round <= 2)
+    .map((m) => ({ id: m.id, round: m.round, court: m.court, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 }));
+  assert(JSON.stringify(keptAfter) === JSON.stringify(keptBefore), 'rounds 1-2 matches and scores are byte-identical after the late add');
+  for (let round = 3; round <= 5; round++) {
+    assert(r.json.matches.filter((m) => m.round === round).length === 2, `round ${round} still has 2 matches after the late add`);
+  }
+  // (b) The new player is in a match from round 3 onward, never before.
+  const inRound = (round) => r.json.matches.filter((m) => m.round === round)
+    .flatMap((m) => [m.p1_id, m.p2_id, m.p3_id, m.p4_id]).includes(newPid);
+  assert(inRound(3), 'new player plays in round 3 (their joining round)');
+  assert(inRound(4) && inRound(5), 'new player also plays in rounds 4 and 5');
+  assert(!r.json.matches.filter((m) => m.round <= 2)
+    .flatMap((m) => [m.p1_id, m.p2_id, m.p3_id, m.p4_id]).includes(newPid), 'new player is in no kept round');
+  assert(r.json.players.length === 9, 'nine players on the night after the late add');
+  // The main's partner still cycles the rotators by ACTUAL round number.
+  assert(partnerOf(r.json.matches.find((m) => m.round === 3 && [m.p1_id, m.p2_id, m.p3_id, m.p4_id].includes(pids5[0])), pids5[0]) === pids5[1], 'main partners rotator 1 in round 3');
+  assert(partnerOf(r.json.matches.find((m) => m.round === 4 && [m.p1_id, m.p2_id, m.p3_id, m.p4_id].includes(pids5[0])), pids5[0]) === pids5[2], 'main partners rotator 2 in round 4');
+  assert(partnerOf(r.json.matches.find((m) => m.round === 5 && [m.p1_id, m.p2_id, m.p3_id, m.p4_id].includes(pids5[0])), pids5[0]) === pids5[1], 'main partners rotator 1 again in round 5');
+  // (d) Future rounds avoid repeats from the kept rounds where the search
+  // can avoid them: no NON-main partnership repeats, and fewer opponent
+  // repeats than a rebuild that ignores the kept history.
+  const pk = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const keptPairs = new Set();
+  const keptOpp = new Set();
+  for (const m of keptBefore) {
+    keptPairs.add(pk(m.p1_id, m.p2_id));
+    keptPairs.add(pk(m.p3_id, m.p4_id));
+    for (const x of [m.p1_id, m.p2_id]) for (const y of [m.p3_id, m.p4_id]) keptOpp.add(pk(x, y));
+  }
+  const countRepeats = (matches) => {
+    let nonMainPart = 0;
+    let opp = 0;
+    for (const m of matches) {
+      for (const pr of [pk(m.p1_id, m.p2_id), pk(m.p3_id, m.p4_id)]) {
+        if (keptPairs.has(pr) && pr !== pk(pids5[0], pids5[1]) && pr !== pk(pids5[0], pids5[2])) nonMainPart++;
+      }
+      for (const x of [m.p1_id, m.p2_id]) for (const y of [m.p3_id, m.p4_id]) {
+        if (keptOpp.has(pk(x, y))) opp++;
+      }
+    }
+    return { nonMainPart, opp };
+  };
+  const regen = r.json.matches.filter((m) => m.round >= 3);
+  const withHist = countRepeats(regen);
+  assert(withHist.nonMainPart === 0, `no non-main partnership repeats in rounds 3-5, got ${withHist.nonMainPart}`);
+  const noHist = buildRotationSchedule([...pids5, newPid], {
+    mainId: pids5[0], rotatorIds: [pids5[1], pids5[2]], fromRound: 3, joiningPlayerId: newPid,
+  });
+  const noHistRepeats = countRepeats(noHist.matches.map((m) => ({
+    p1_id: m.p1Id, p2_id: m.p2Id, p3_id: m.p3Id, p4_id: m.p4Id,
+  })));
+  assert(withHist.opp < noHistRepeats.opp, `history should cut opponent repeats (${withHist.opp} with history vs ${noHistRepeats.opp} without)`);
+
+  // (c) A partially-scored round is locked: the new player joins from the
+  // next fully-unscored round, and the unscored match in the locked round
+  // is kept exactly as it was.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Late Add Partial Test', event_date: '2026-12-10', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true,
+  });
+  const ev6 = r.json.event.id;
+  const pids6 = [];
+  for (let i = 21; i <= 28; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${ev6}/players`, { personId: i });
+    assert(r.status === 200, `partial night add player ${i} should be 200, got ${r.status}`);
+    pids6.push(r.json.player.id);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${ev6}/rotation`, {
+    mainPlayerId: pids6[0], rotatorPlayerIds: [pids6[1], pids6[2]],
+  });
+  assert(r.status === 200, `partial night rotation should be 200, got ${r.status}`);
+  r = await req('POST', `/api/admin/round-robin/events/${ev6}/build`, {});
+  assert(r.status === 200, `partial night build should be 200, got ${r.status}`);
+  r = await req('GET', `/api/round-robin/events/${ev6}?viewer=21`);
+  // Score all of round 1 and ONE match of round 2.
+  const toScore = r.json.matches.filter((m) => m.round === 1 || (m.round === 2 && m.court === 1));
+  for (const m of toScore) {
+    const sr = await req('POST', `/api/round-robin/events/${ev6}/matches/${m.id}/score`, { score1: 11, score2: 5 });
+    assert(sr.status === 200, `partial night score match ${m.id} should be 200, got ${sr.status}`);
+  }
+  r = await req('GET', `/api/round-robin/events/${ev6}?viewer=21`);
+  const lockedBefore = r.json.matches.filter((m) => m.round <= 2)
+    .map((m) => ({ id: m.id, round: m.round, court: m.court, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 }));
+  r = await req('POST', `/api/admin/round-robin/events/${ev6}/players`, { personId: 29 });
+  assert(r.status === 200, `partial night late add should be 200, got ${r.status}: ${r.text}`);
+  assert(r.json.joinsFromRound === 3, `partial night late add should join from round 3, got ${r.json.joinsFromRound}`);
+  const newPid6 = r.json.player.id;
+  r = await req('GET', `/api/round-robin/events/${ev6}?viewer=21`);
+  const lockedAfter = r.json.matches.filter((m) => m.round <= 2)
+    .map((m) => ({ id: m.id, round: m.round, court: m.court, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 }));
+  assert(JSON.stringify(lockedAfter) === JSON.stringify(lockedBefore), 'partially-scored round 2 is kept exactly (scored and unscored matches alike)');
+  assert(!r.json.matches.filter((m) => m.round <= 2)
+    .flatMap((m) => [m.p1_id, m.p2_id, m.p3_id, m.p4_id]).includes(newPid6), 'new player is in no locked round on the partial night');
+
+  // (e) On a playing night the cap is still enforced and a duplicate is
+  // still rejected.
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/players`, { personId: 21 });
+  assert(r.status === 409, `duplicate on a playing night should be 409, got ${r.status}`);
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Late Add Cap Test', event_date: '2026-12-11', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 8, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true,
+  });
+  const ev7 = r.json.event.id;
+  for (let i = 21; i <= 28; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${ev7}/players`, { personId: i });
+    assert(r.status === 200, `cap night add player ${i} should be 200, got ${r.status}`);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${ev7}/build`, {});
+  assert(r.status === 200, `cap night build should be 200, got ${r.status}`);
+  r = await req('POST', `/api/admin/round-robin/events/${ev7}/players`, { personId: 29 });
+  assert(r.status === 400, `late add past the cap should be 400, got ${r.status}`);
+
+  // (f) A completed night is rejected, and a fixed-team night is rejected
+  // by this endpoint.
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/finish`, { force: true });
+  assert(r.status === 200, `finish the late-add night should be 200, got ${r.status}: ${r.text}`);
+  r = await req('POST', `/api/admin/round-robin/events/${ev5}/players`, { personId: 30 });
+  assert(r.status === 409, `add to a finished night should be 409, got ${r.status}`);
+  assert(/finished/i.test(r.text), `finished-night error should say finished, got ${r.text}`);
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Fixed Test', event_date: '2026-12-12', kind: 'charity', format: 'fixed',
+    start_time: '18:30', max_teams: 6, signup_close: 'day-3h', published: true,
+  });
+  const ev8 = r.json.event.id;
+  r = await req('POST', `/api/admin/round-robin/events/${ev8}/players`, { personId: 1 });
+  assert(r.status === 400, `add-player on a fixed-team night should be 400, got ${r.status}`);
+  assert(/fixed teams/i.test(r.text), `fixed-team error should say fixed teams, got ${r.text}`);
+
+  // (g) A night whose every round has a score is over: the late add is
+  // refused and nothing changes.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Late Add Over Test', event_date: '2026-12-13', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true,
+  });
+  const ev9 = r.json.event.id;
+  for (let i = 21; i <= 28; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${ev9}/players`, { personId: i });
+    assert(r.status === 200, `over night add player ${i} should be 200, got ${r.status}`);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${ev9}/build`, {});
+  assert(r.status === 200, `over night build should be 200, got ${r.status}`);
+  r = await req('GET', `/api/round-robin/events/${ev9}?viewer=21`);
+  for (const m of r.json.matches) {
+    const sr = await req('POST', `/api/round-robin/events/${ev9}/matches/${m.id}/score`, { score1: 11, score2: 9 });
+    assert(sr.status === 200, `over night score match ${m.id} should be 200, got ${sr.status}`);
+  }
+  r = await req('GET', `/api/round-robin/events/${ev9}?viewer=21`);
+  const overBefore = JSON.stringify(r.json.matches.map((m) => ({ id: m.id, round: m.round, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 })));
+  r = await req('POST', `/api/admin/round-robin/events/${ev9}/players`, { personId: 29 });
+  assert(r.status === 409, `late add to a fully-scored night should be 409, got ${r.status}`);
+  assert(/night is over/i.test(r.text), `over-night error should say the night is over, got ${r.text}`);
+  r = await req('GET', `/api/round-robin/events/${ev9}?viewer=21`);
+  assert(r.json.players.length === 8, 'no player was added to the over night');
+  assert(JSON.stringify(r.json.matches.map((m) => ({ id: m.id, round: m.round, p1_id: m.p1_id, p2_id: m.p2_id, p3_id: m.p3_id, p4_id: m.p4_id, score1: m.score1, score2: m.score2 }))) === overBefore, 'matches unchanged on the over night');
+
+  // (h) Client: the Add player form shows while a rotating night is
+  // playing, and Remove / Main + rotators stay setup-only.
+  {
+    const fs = require('fs');
+    const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
+    assert(/event\.status === 'setup' \|\| \(showAdmin && event\.status === 'playing'\)/.test(appJs),
+      'Players card renders in setup OR (Admin and playing)');
+    assert(/const canRemove = showAdmin && event\.status === 'setup'/.test(appJs),
+      'Remove buttons are gated to setup');
+    assert(/if \(showAdmin && event\.status === 'setup'\) \{\n\s+html \+= `<div class="card"><h3>Main player \+ rotators<\/h3>/.test(appJs),
+      'Main player + rotators card is setup-only');
+    assert(/joins from Round \$\{r\.joinsFromRound\}/.test(appJs),
+      'Add player toast names the round the new player joins from');
+    assert(/showAdmin && \(event\.status === 'setup' \|\| event\.status === 'playing'\)/.test(appJs),
+      'member list is fetched for the picker in setup and while playing');
+  }
 
   console.log(`\nAll rotating route tests passed (${passed} assertions).`);
 }

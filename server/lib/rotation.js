@@ -122,9 +122,58 @@ function bestMatching(pairs, rand, oppSeen) {
   return out;
 }
 
+// Prior-round history for a regenerated schedule: which partnerships and
+// opponent pairings have already happened, and how often each player has
+// sat out. Built from the kept (already-played) matches so a regenerated
+// schedule avoids repeating them. keptMatches: rows with round, p1_id,
+// p2_id, p3_id, p4_id. playerIds: the players who were on the night for
+// those rounds — a player joining later starts with 0 sits, so they are
+// NOT in this list (their sit count stays 0 in the regenerated schedule).
+function historyFromMatches(keptMatches, playerIds) {
+  const partnerSeen = new Set();
+  const oppSeen = new Set();
+  const sitCounts = new Map(playerIds.map((p) => [p, 0]));
+  const playedByRound = new Map();
+  // Matches arrive as DB rows (p1_id) from the route, or as builder
+  // output (p1Id) in tests — read either shape.
+  const ids = (m) => [m.p1_id ?? m.p1Id, m.p2_id ?? m.p2Id, m.p3_id ?? m.p3Id, m.p4_id ?? m.p4Id];
+  for (const m of keptMatches) {
+    const [a1, a2, b1, b2] = ids(m);
+    partnerSeen.add(pairKey(a1, a2));
+    partnerSeen.add(pairKey(b1, b2));
+    for (const x of [a1, a2]) {
+      for (const y of [b1, b2]) oppSeen.add(pairKey(x, y));
+    }
+    if (!playedByRound.has(m.round)) playedByRound.set(m.round, new Set());
+    const s = playedByRound.get(m.round);
+    s.add(a1);
+    s.add(a2);
+    s.add(b1);
+    s.add(b2);
+  }
+  for (const played of playedByRound.values()) {
+    for (const p of playerIds) {
+      if (!played.has(p)) sitCounts.set(p, sitCounts.get(p) + 1);
+    }
+  }
+  return { partnerSeen, oppSeen, sitCounts };
+}
+
 // playerIds: array of player ids (any order — the order is the seed order).
-// opts: { mainId, rotatorIds, rounds } — mainId/rotatorIds must be among
-// playerIds to take effect; rotators cycle in the order given.
+// opts: { mainId, rotatorIds, rounds, fromRound, prior, joiningPlayerId } —
+// mainId/rotatorIds must be among playerIds to take effect; rotators cycle
+// in the order given.
+//   - fromRound (default 1): the first round to generate. Rounds use
+//     their ACTUAL number for the main's partner cycle and the per-round
+//     seed, so regenerating rounds 3–5 produces what a fresh build would
+//     have produced for those rounds given the same history.
+//   - prior (default null): { partnerSeen, oppSeen, sitCounts } from
+//     historyFromMatches — the rounds already played, so regenerated
+//     rounds avoid repeating their partnerships and opponents, and the
+//     sitting stays shared. A player not in prior.sitCounts starts at 0.
+//   - joiningPlayerId (default null): a player who just joined and must
+//     not sit out the joining round (round fromRound) — they just arrived,
+//     they play.
 // Returns { matches: [{ round, court, p1Id, p2Id, p3Id, p4Id, target: 11 }],
 //           byes: [{ round, playerId }] }.
 // A doubles round needs a multiple of 4 players, so the number sitting out
@@ -134,7 +183,8 @@ function bestMatching(pairs, rand, oppSeen) {
 function buildRotationSchedule(playerIds, opts = {}) {
   const players = [...playerIds];
   const rounds = opts.rounds || ROUNDS;
-  if (players.length < 4 || rounds < 1) return { matches: [], byes: [] };
+  const fromRound = opts.fromRound || 1;
+  if (players.length < 4 || rounds < 1 || fromRound > rounds) return { matches: [], byes: [] };
   const mainIdx = opts.mainId != null ? players.indexOf(opts.mainId) : -1;
   const rotators = (opts.rotatorIds || []).filter((id) => players.includes(id));
   const rotIdxs = rotators.map((id) => players.indexOf(id));
@@ -143,12 +193,17 @@ function buildRotationSchedule(playerIds, opts = {}) {
       ? mainIdx * 31 + rotIdxs.reduce((s, x) => s + x, 0) * 7 + rotIdxs.length * 3
       : 0;
   const byesPerRound = players.length % 4;
-  const partnerSeen = new Set();
-  const oppSeen = new Set();
+  const partnerSeen = opts.prior ? new Set(opts.prior.partnerSeen) : new Set();
+  const oppSeen = opts.prior ? new Set(opts.prior.oppSeen) : new Set();
   const sitCounts = new Map(players.map((p) => [p, 0]));
+  if (opts.prior && opts.prior.sitCounts) {
+    for (const [p, n] of opts.prior.sitCounts) {
+      if (sitCounts.has(p)) sitCounts.set(p, n);
+    }
+  }
   const matches = [];
   const byes = [];
-  for (let r = 1; r <= rounds; r++) {
+  for (let r = fromRound; r <= rounds; r++) {
     // Per-round seed is 0-based (round 1 uses 9000 + seedBase) — this is
     // what reproduces the preview's captured schedule exactly.
     const rand = mulberry32(9000 + (r - 1) * 131 + seedBase);
@@ -174,7 +229,11 @@ function buildRotationSchedule(playerIds, opts = {}) {
       const start = ((r - 1) * byesPerRound) % players.length;
       const scan = [];
       for (let i = 0; i < players.length; i++) scan.push(players[(start + i) % players.length]);
-      const eligible = scan.filter((p) => pool.includes(p));
+      // A player who just joined plays their joining round — they are
+      // never the bye in round fromRound.
+      const eligible = scan.filter(
+        (p) => pool.includes(p) && !(opts.joiningPlayerId != null && r === fromRound && p === opts.joiningPlayerId)
+      );
       eligible.sort((a, b) => sitCounts.get(a) - sitCounts.get(b));
       for (const b of eligible.slice(0, byesPerRound)) {
         byeSet.add(b);
@@ -442,6 +501,7 @@ module.exports = {
   MAX_ROTATORS,
   mulberry32,
   pairKey,
+  historyFromMatches,
   buildRotationSchedule,
   computePlayerStandings,
 };
