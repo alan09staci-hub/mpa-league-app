@@ -41,9 +41,10 @@ function payoutById(id) {
   return PAYOUTS.find((p) => p.id === id) || PAYOUTS[0];
 }
 
-// teamIds: array of team ids (any order). Returns matches in round order:
-// [{ round, court, team1Id, team2Id, target: 11 }].
-function buildSchedule(teamIds) {
+// teamIds: array of team ids (any order). target: the game target the
+// night plays to (11 side-out, 15 or 21 rally). Returns matches in round
+// order: [{ round, court, team1Id, team2Id, target }].
+function buildSchedule(teamIds, target = 11) {
   const teams = [...teamIds];
   if (teams.length < 2) return [];
   const odd = teams.length % 2 === 1;
@@ -57,7 +58,7 @@ function buildSchedule(teamIds) {
       const a = arr[i];
       const b = arr[n - 1 - i];
       if (a != null && b != null) {
-        out.push({ round: r + 1, court: court++, team1Id: a, team2Id: b, target: 11 });
+        out.push({ round: r + 1, court: court++, team1Id: a, team2Id: b, target });
       }
       // One side null means the other team sits out this round (bye).
     }
@@ -88,14 +89,24 @@ function signupCloseAt(event, tz = TZ) {
   return addHours(zonedToUtc(eventDatePart(event), time, tz), -3);
 }
 
-// Win-by-2 score rule for a game to `target` (11). Returns an error message
-// when the score cannot stand, else null. Used by the score endpoint and
-// mirrored on the client; unit-tested here.
-function scoreError(score1, score2, target) {
+// Score rule for a game to `target`. Side-out (the default) is first to
+// the target exactly, win by 1 — the winner reaches target and the game
+// ends there. Rally scoring is win by 2: the winner must reach at least
+// the target AND lead by at least 2, so the game can run past the target
+// (15-13 and 16-14 are both valid; 15-14 is not). The receiving team can
+// score the game-winning point — there is no freeze rule. Returns an
+// error message when the score cannot stand, else null. Used by the score
+// endpoint and mirrored on the client; unit-tested here.
+function scoreError(score1, score2, target, scoring) {
   if (score1 == null || score2 == null) return 'Enter both scores.';
   if (score1 === score2) return 'Scores cannot tie.';
   const hi = Math.max(score1, score2);
+  const lo = Math.min(score1, score2);
   if (hi < target) return `One side must reach ${target} (games to ${target}).`;
+  if (scoring === 'rally') {
+    if (hi - lo < 2) return 'Win by 2 — the game continues until one side leads by 2.';
+    return null;
+  }
   if (hi > target) return `First to ${target} — the game ends at ${target}.`;
   return null;
 }

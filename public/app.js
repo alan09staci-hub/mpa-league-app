@@ -3339,8 +3339,19 @@ async function renderAdminBody(leagues, league, me) {
           <select id="rrc-winner">${ROT_WINNER_RULES.map((r) => `<option value="${r.id}">${esc(r.label)} — ${esc(r.desc)}</option>`).join('')}</select>
           <p class="fineprint">Each player carries their own points — the winner is the top player, not the top team.</p></div>
       </div>
+      <div class="field-row">
+        <div><label>Scoring</label>
+          <div class="level-pick" id="rrc-scoring">
+            <button type="button" data-scoring="sideout" class="picked">Side-out</button>
+            <button type="button" data-scoring="rally">Rally scoring</button>
+          </div>
+          <p class="fineprint" id="rrc-scoring-note">Traditional — only the serving side scores. Games to 11, win by 1.</p></div>
+        <div id="rrc-target-wrap" hidden><label>Game target</label>
+          <select id="rrc-target"><option value="15" selected>15 points</option><option value="21">21 points</option></select>
+          <p class="fineprint">A point on every rally — win by 2.</p></div>
+      </div>
       <div class="field-row" id="rrc-rot-row" hidden>
-        <div><label>Max players</label><select id="rrc-max-players">${Array.from({ length: 23 }, (_, i) => i + 2).map((n) => `<option value="${n}"${n === 12 ? ' selected' : ''}>${n} players</option>`).join('')}</select><p class="fineprint">Partners rotate every round — 5 rounds, games to 11.</p></div>
+        <div><label>Max players</label><select id="rrc-max-players">${Array.from({ length: 23 }, (_, i) => i + 2).map((n) => `<option value="${n}"${n === 12 ? ' selected' : ''}>${n} players</option>`).join('')}</select><p class="fineprint" id="rrc-rot-note">Partners rotate every round — 5 rounds, games to 11.</p></div>
         <div><label>Main player + rotators</label><p class="fineprint">Pick them on the night page once players join — the main player rotates partners, the others take turns partnering the main.</p></div>
       </div>
       <div class="field-row">
@@ -3532,6 +3543,7 @@ async function renderAdminBody(leagues, league, me) {
   if (rrcCreateBtn) {
     let rrcKind = 'money';
     let rrcFormat = 'fixed';
+    let rrcScoring = 'sideout';
     let rrcPublished = true;
     const rrcDate = document.getElementById('rrc-date');
     const rrcDateLabel = document.getElementById('rrc-date-label');
@@ -3546,6 +3558,10 @@ async function renderAdminBody(leagues, league, me) {
     const rrcMaxTeamsWrap = document.getElementById('rrc-max-teams-wrap');
     const rrcPublishBtn = document.getElementById('rrc-publish');
     const rrcPublishNote = document.getElementById('rrc-publish-note');
+    const rrcScoringNote = document.getElementById('rrc-scoring-note');
+    const rrcTargetWrap = document.getElementById('rrc-target-wrap');
+    const rrcTarget = document.getElementById('rrc-target');
+    const rrcRotNote = document.getElementById('rrc-rot-note');
     const rrcSyncDate = () => {
       if (rrcDateLabel) {
         rrcDateLabel.textContent = rrcDate.value
@@ -3613,6 +3629,27 @@ async function renderAdminBody(leagues, league, me) {
         rrcSyncFormat();
       };
     });
+    // Scoring switch: rally shows the 15/21 target picker; side-out is
+    // fixed at 11. The rotating fine print follows the target.
+    const rrcSyncScoring = () => {
+      const rally = rrcScoring === 'rally';
+      const target = rrcTarget ? +rrcTarget.value || 15 : 15;
+      if (rrcTargetWrap) rrcTargetWrap.hidden = !rally;
+      if (rrcScoringNote) rrcScoringNote.textContent = rally
+        ? 'A point on every rally — one server per team. Games win by 2.'
+        : 'Traditional — only the serving side scores. Games to 11, win by 1.';
+      if (rrcRotNote) rrcRotNote.textContent = rally
+        ? `Partners rotate every round — 5 rounds, games to ${target}, win by 2.`
+        : 'Partners rotate every round — 5 rounds, games to 11.';
+    };
+    document.querySelectorAll('#rrc-scoring button').forEach((b) => {
+      b.onclick = () => {
+        rrcScoring = b.dataset.scoring;
+        document.querySelectorAll('#rrc-scoring button').forEach((x) => x.classList.toggle('picked', x === b));
+        rrcSyncScoring();
+      };
+    });
+    if (rrcTarget) rrcTarget.onchange = rrcSyncScoring;
     if (rrcPublishBtn) rrcPublishBtn.onclick = () => { rrcPublished = !rrcPublished; rrcSyncPublish(); };
     rrcCreateBtn.onclick = async () => {
       const err = document.getElementById('rrc-err');
@@ -3629,7 +3666,11 @@ async function renderAdminBody(leagues, league, me) {
         signup_close: rrcClose.value,
         published: rrcPublished,
         format: rrcFormat,
+        scoring: rrcScoring,
       };
+      if (rrcScoring === 'rally') {
+        body.game_target = rrcTarget ? +rrcTarget.value || 15 : 15;
+      }
       if (rrcFormat === 'rotating') {
         body.winner_rule = document.getElementById('rrc-winner').value;
         body.max_players = +document.getElementById('rrc-max-players').value || 12;
@@ -5745,6 +5786,35 @@ render();
 // Scoring mirrors the league flow: one match at a time, SCORE button,
 // dedicated score screen, finished matches below.
 let rrScoreMatchId = null;
+// Round robin scoring rule, shared by match cards and score screens.
+// Side-out is "First to 11, win by 1"; rally is "Rally scoring — first
+// to 15/21, win by 2" (a point on every rally, win by 2, no freeze).
+// The event carries scoring + game_target (migration 030); a match's
+// target_score is the night's target.
+function rrRuleLine(event, target) {
+  const t = target || (event && event.game_target) || 11;
+  return event && event.scoring === 'rally'
+    ? `Rally scoring — first to ${t}, win by 2`
+    : `First to ${t}, win by 1`;
+}
+
+// Client mirror of scoreError in server/lib/roundrobin.js: returns the
+// error message when the score cannot stand, else null. Side-out is
+// first to the target exactly; rally needs at least the target AND a
+// lead of 2 (the game runs past the target until someone leads by 2).
+function rrScoreError(n1, n2, target, scoring) {
+  if (n1 == null || n2 == null) return 'Enter both scores.';
+  if (n1 === n2) return 'Scores cannot tie.';
+  const hi = Math.max(n1, n2);
+  const lo = Math.min(n1, n2);
+  if (hi < target) return `One side must reach ${target} (games to ${target}).`;
+  if (scoring === 'rally') {
+    if (hi - lo < 2) return 'Win by 2 — the game continues until one side leads by 2.';
+    return null;
+  }
+  if (hi > target) return `First to ${target} — the game ends at ${target}.`;
+  return null;
+}
 // Partner picked in the join box (survives the 30s refresh), and the first
 // solo picked for Admin pairing. Both carry the event id they belong to,
 // so a stale pick from another night is ignored.
@@ -5965,7 +6035,7 @@ async function renderRRList() {
           const joinOpen = ev.published && ev.status === 'setup' && !me.admin;
           return `<div class="card">
         <strong>${esc(ev.name)}</strong><br>
-        <span class="muted">${esc(rrWhen(ev))} · ${ev.format === 'rotating' ? 'Rotating partners · ' : ''}${rrKindLabel(ev.kind)} · ${rrStatusLabel(ev.status)}${ev.published && ev.status === 'setup' ? ' · Sign-ups open' : ''} · ${rrFillLabel(ev)}${ev.kind === 'money' ? ` · ${rrMoney(ev.fee_cents)} per person` : ''}${ev.match_count ? ` · ${ev.scored_count}/${ev.match_count} scored` : ''}</span>
+        <span class="muted">${esc(rrWhen(ev))} · ${ev.format === 'rotating' ? 'Rotating partners · ' : ''}${ev.scoring === 'rally' ? `Rally to ${ev.game_target} · ` : ''}${rrKindLabel(ev.kind)} · ${rrStatusLabel(ev.status)}${ev.published && ev.status === 'setup' ? ' · Sign-ups open' : ''} · ${rrFillLabel(ev)}${ev.kind === 'money' ? ` · ${rrMoney(ev.fee_cents)} per person` : ''}${ev.match_count ? ` · ${ev.scored_count}/${ev.match_count} scored` : ''}</span>
         <div class="btnrow"><a class="btn ${joinOpen ? 'green ' : ''}small" href="#/roundrobin/${ev.id}">${joinOpen ? 'Join' : 'Open'}</a></div>
       </div>`;
         })
@@ -6170,7 +6240,7 @@ async function renderRREvent(id, opts = {}) {
   const finished = event.status === 'completed';
   if (rrScoreMatchId) {
     const open = matches.find((m) => m.id === rrScoreMatchId);
-    if (open) { renderRRScoreView(id, open, byId, numOf.get(open.id)); return; }
+    if (open) { renderRRScoreView(id, open, byId, numOf.get(open.id), event); return; }
     rrScoreMatchId = null;
   }
   let html = `${archived ? finBackBar('rr', id, data.state || 'finished') : ''}
@@ -6301,7 +6371,7 @@ async function renderRREvent(id, opts = {}) {
       const canEdit = !finished && scored && showAdmin;
       return `<div class="match-card">
         <div class="teams">Match ${numOf.get(m.id)}</div>
-        <p class="muted">First to ${m.target_score}, win by 1</p>
+        <p class="muted">${rrRuleLine(event, m.target_score)}</p>
         <div class="muted">Court ${m.court} · Round ${m.round}</div>
         ${teamRow(byId.get(m.team1_id)?.label || '', t1Win, t2Win, m.score1)}
         <div class="vs">VS</div>
@@ -6612,14 +6682,15 @@ async function renderRREvent(id, opts = {}) {
 
 // Dedicated one-match score screen, mirroring the league flow: stacked
 // names, plain score boxes, white card.
-function renderRRScoreView(id, m, byId, num) {
+function renderRRScoreView(id, m, byId, num, event) {
   const t1 = esc(byId.get(m.team1_id)?.label || '');
   const t2 = esc(byId.get(m.team2_id)?.label || '');
   const scored = m.score1 != null;
   app.innerHTML = `
     <div class="match-card">
       <h3>Match ${num} · Court ${m.court} · Round ${m.round}</h3>
-      <p class="muted">Games to ${m.target_score}</p>
+      <p class="muted">${rrRuleLine(event, m.target_score)}</p>
+      ${event && event.scoring === 'rally' ? '<p class="muted">Point on every rally.</p>' : ''}
       <div class="teams">${t1}</div>
       <div class="score-row">
         <input type="text" inputmode="numeric" id="rr-s1" value="${scored ? m.score1 : ''}" placeholder="—" aria-label="Team 1 score">
@@ -6643,9 +6714,8 @@ function renderRRScoreView(id, m, byId, num) {
     const n2 = s2 === '' ? null : +s2;
     if (n1 == null || n2 == null) { toast('Enter both scores.'); return; }
     if (!Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 0 || n2 < 0 || n1 > 30 || n2 > 30) { toast('Scores must be whole numbers from 0 to 30.'); return; }
-    if (n1 === n2) { toast('Scores cannot tie.'); return; }
-    if (Math.max(n1, n2) < m.target_score) { toast(`One side must reach ${m.target_score} (games to ${m.target_score}).`); return; }
-    if (Math.max(n1, n2) > m.target_score) { toast(`First to ${m.target_score} — the game ends at ${m.target_score}.`); return; }
+    const err = rrScoreError(n1, n2, m.target_score, event && event.scoring);
+    if (err) { toast(err); return; }
     try {
       await post(`/api/round-robin/events/${id}/matches/${m.id}/score`, { score1: n1, score2: n2 });
       toast('Score saved.');
@@ -6710,7 +6780,7 @@ async function renderRotEvent(id, data, opts = {}) {
   const rule = event.winner_rule || 'ep';
   if (rrScoreMatchId) {
     const open = matches.find((m) => m.id === rrScoreMatchId);
-    if (open) { renderRotScoreView(id, open, playersById, numOf.get(open.id)); return; }
+    if (open) { renderRotScoreView(id, open, playersById, numOf.get(open.id), event); return; }
     rrScoreMatchId = null;
   }
   const mainPlayer = mainPlayerId ? playersById.get(mainPlayerId) : null;
@@ -6809,7 +6879,7 @@ async function renderRotEvent(id, data, opts = {}) {
       const canEdit = !finished && scored && showAdmin;
       return `<div class="match-card">
         <div class="teams">Match ${numOf.get(m.id)}</div>
-        <p class="muted">First to ${m.target_score}, win by 1</p>
+        <p class="muted">${rrRuleLine(event, m.target_score)}</p>
         <div class="muted">Court ${m.court} · Round ${m.round}</div>
         ${teamRow(sideLabel(m.p1_id, m.p2_id), s1Win, s2Win, m.score1)}
         <div class="vs">VS</div>
@@ -7087,14 +7157,15 @@ async function renderRotEvent(id, data, opts = {}) {
 
 // Dedicated one-match score screen for a rotating night: stacked pairs,
 // plain score boxes, white card — same shape as the fixed-team screen.
-function renderRotScoreView(id, m, playersById, num) {
+function renderRotScoreView(id, m, playersById, num, event) {
   const s1 = `${esc(playersById.get(m.p1_id)?.name || '')} & ${esc(playersById.get(m.p2_id)?.name || '')}`;
   const s2 = `${esc(playersById.get(m.p3_id)?.name || '')} & ${esc(playersById.get(m.p4_id)?.name || '')}`;
   const scored = m.score1 != null;
   app.innerHTML = `
     <div class="match-card">
       <h3>Match ${num} · Court ${m.court} · Round ${m.round}</h3>
-      <p class="muted">Games to ${m.target_score}</p>
+      <p class="muted">${rrRuleLine(event, m.target_score)}</p>
+      ${event && event.scoring === 'rally' ? '<p class="muted">Point on every rally.</p>' : ''}
       <div class="teams">${s1}</div>
       <div class="score-row">
         <input type="text" inputmode="numeric" id="rr-s1" value="${scored ? m.score1 : ''}" placeholder="—" aria-label="Side 1 score">
@@ -7118,9 +7189,8 @@ function renderRotScoreView(id, m, playersById, num) {
     const n1 = +s1v;
     const n2 = +s2v;
     if (!Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 0 || n2 < 0) { toast('Scores must be whole numbers.'); return; }
-    if (n1 === n2) { toast('No tie — one side wins.'); return; }
-    const win = Math.max(n1, n2);
-    if (win !== m.target_score) { toast(`The winner must reach ${m.target_score} exactly.`); return; }
+    const err = rrScoreError(n1, n2, m.target_score, event && event.scoring);
+    if (err) { toast(err); return; }
     try {
       await post(`/api/round-robin/events/${id}/matches/${m.id}/score`, { score1: n1, score2: n2 });
       toast('Score saved.');

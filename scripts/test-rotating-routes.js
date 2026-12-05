@@ -107,10 +107,11 @@ const pool = {
       return { rows };
     }
     if (sql.startsWith('INSERT INTO rr_events')) {
-      const [name, event_date, kind, fee_cents, payout, start_time, max_teams, signup_close, published, format, winner_rule, max_players] = params;
+      const [name, event_date, kind, fee_cents, payout, start_time, max_teams, signup_close, published, format, winner_rule, max_players, scoring, game_target] = params;
       const e = {
         id: nextEventId++, name, event_date, kind, fee_cents, payout, start_time,
-        max_teams, signup_close, published, format, winner_rule, max_players, status: 'setup',
+        max_teams, signup_close, published, format, winner_rule, max_players,
+        scoring: scoring || 'sideout', game_target: game_target || 11, status: 'setup',
       };
       events.set(e.id, e);
       return { rows: [e] };
@@ -665,6 +666,98 @@ async function main() {
     assert(/showAdmin && \(event\.status === 'setup' \|\| event\.status === 'playing'\)/.test(appJs),
       'member list is fetched for the picker in setup and while playing');
   }
+
+  // 16. Rally scoring (migration 030): a point on every rally, games to
+  // 15 or 21, win by 2, no freeze. Create stores scoring + target and
+  // rejects invalid combinations; the build writes the target into
+  // target_score; the score endpoint enforces win-by-2.
+  // (a) Create validation.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Rally Bad 11', event_date: '2026-12-14', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true, scoring: 'rally', game_target: 11,
+  });
+  assert(r.status === 400, `rally with target 11 should be 400, got ${r.status}`);
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Sideout Bad 15', event_date: '2026-12-14', kind: 'charity', format: 'fixed',
+    start_time: '18:30', max_teams: 6, signup_close: 'day-3h', published: true,
+    scoring: 'sideout', game_target: 15,
+  });
+  assert(r.status === 400, `side-out with target 15 should be 400, got ${r.status}`);
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Rally Bad 17', event_date: '2026-12-14', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true, scoring: 'rally', game_target: 17,
+  });
+  assert(r.status === 400, `rally with target 17 should be 400, got ${r.status}`);
+
+  // (b) A rally rotating night to 15: build writes target_score 15.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Rally 15', event_date: '2026-12-14', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true, scoring: 'rally', game_target: 15,
+  });
+  assert(r.status === 200, `create rally 15 should be 200, got ${r.status}: ${r.text}`);
+  assert(r.json.event.scoring === 'rally', 'created event scoring is rally');
+  assert(r.json.event.game_target === 15, 'created event game_target is 15');
+  const evR = r.json.event.id;
+  for (let i = 1; i <= 8; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${evR}/players`, { personId: i });
+    assert(r.status === 200, `rally add player ${i} should be 200, got ${r.status}`);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${evR}/build`, {});
+  assert(r.status === 200, `rally build should be 200, got ${r.status}: ${r.text}`);
+  r = await req('GET', `/api/round-robin/events/${evR}?viewer=1`);
+  assert(r.json.matches.every((m) => m.target_score === 15), 'every rally match has target_score 15');
+  assert(r.json.event.scoring === 'rally', 'detail event scoring is rally');
+
+  // (c) Win-by-2 on the score endpoint.
+  const rmid = r.json.matches[0].id;
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 15, score2: 13 });
+  assert(r.status === 200, `rally 15-13 should be 200, got ${r.status}: ${r.text}`);
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 15, score2: 14 });
+  assert(r.status === 400, `rally 15-14 should be 400, got ${r.status}`);
+  assert(/win by 2/i.test(r.text), `15-14 error should say win by 2, got ${r.text}`);
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 16, score2: 14 });
+  assert(r.status === 200, `rally 16-14 should be 200, got ${r.status}: ${r.text}`);
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 14, score2: 14 });
+  assert(r.status === 400, `rally 14-14 tie should be 400, got ${r.status}`);
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 13, score2: 15 });
+  assert(r.status === 200, `rally 13-15 (receiving side wins) should be 200, got ${r.status}: ${r.text}`);
+
+  // (d) Standings: a rally game that runs past target counts its
+  // winning score as possible, so E/P never exceeds 100%.
+  r = await req('POST', `/api/round-robin/events/${evR}/matches/${rmid}/score`, { score1: 16, score2: 14 });
+  assert(r.status === 200, `rally re-score 16-14 should be 200, got ${r.status}`);
+  r = await req('GET', `/api/round-robin/events/${evR}?viewer=1`);
+  const rallyWinners = r.json.standings.filter((s) => s.w === 1);
+  assert(rallyWinners.length === 2, 'two players have a win after the rally match');
+  assert(rallyWinners.every((s) => s.earned === 16 && s.possible === 16), 'rally winners banked 16 with possible 16');
+  assert(r.json.standings.every((s) => s.ep == null || s.ep <= 1), 'no rally E/P exceeds 100%');
+
+  // (e) A rally night to 21: create stores it and the build writes 21.
+  r = await req('POST', '/api/admin/round-robin/events', {
+    name: 'Rally 21', event_date: '2026-12-15', kind: 'charity', format: 'rotating',
+    winner_rule: 'ep', max_players: 12, start_time: '18:30', max_teams: 6,
+    signup_close: 'day-3h', published: true, scoring: 'rally', game_target: 21,
+  });
+  assert(r.status === 200, `create rally 21 should be 200, got ${r.status}: ${r.text}`);
+  const evR21 = r.json.event.id;
+  for (let i = 1; i <= 8; i++) {
+    r = await req('POST', `/api/admin/round-robin/events/${evR21}/players`, { personId: i });
+    assert(r.status === 200, `rally 21 add player ${i} should be 200, got ${r.status}`);
+  }
+  r = await req('POST', `/api/admin/round-robin/events/${evR21}/build`, {});
+  assert(r.status === 200, `rally 21 build should be 200, got ${r.status}: ${r.text}`);
+  r = await req('GET', `/api/round-robin/events/${evR21}?viewer=1`);
+  assert(r.json.matches.every((m) => m.target_score === 21), 'every rally-21 match has target_score 21');
+  const r21mid = r.json.matches[0].id;
+  r = await req('POST', `/api/round-robin/events/${evR21}/matches/${r21mid}/score`, { score1: 21, score2: 19 });
+  assert(r.status === 200, `rally 21-19 should be 200, got ${r.status}: ${r.text}`);
+  r = await req('POST', `/api/round-robin/events/${evR21}/matches/${r21mid}/score`, { score1: 21, score2: 20 });
+  assert(r.status === 400, `rally 21-20 should be 400, got ${r.status}`);
+  r = await req('POST', `/api/round-robin/events/${evR21}/matches/${r21mid}/score`, { score1: 22, score2: 20 });
+  assert(r.status === 200, `rally 22-20 should be 200, got ${r.status}: ${r.text}`);
 
   console.log(`\nAll rotating route tests passed (${passed} assertions).`);
 }

@@ -40,8 +40,8 @@
 // plain line naming the level that decided its rank against the adjacent
 // player it was tied with (null when no tiebreaker was needed), and
 // `tied` for a genuine tie.
-// "Possible" is 11 per game played — the winner always reaches exactly
-// 11, so E/P never exceeds 100%.
+// "Possible" is the winning score of each game played — the winner
+// always reaches at least the target, so E/P never exceeds 100%.
 
 const ROUNDS = 5;
 const TARGET = 11;
@@ -174,7 +174,9 @@ function historyFromMatches(keptMatches, playerIds) {
 //   - joiningPlayerId (default null): a player who just joined and must
 //     not sit out the joining round (round fromRound) — they just arrived,
 //     they play.
-// Returns { matches: [{ round, court, p1Id, p2Id, p3Id, p4Id, target: 11 }],
+//   - target (default 11): the game target the night plays to (11
+//     side-out, 15 or 21 rally) — every match built carries it.
+// Returns { matches: [{ round, court, p1Id, p2Id, p3Id, p4Id, target }],
 //           byes: [{ round, playerId }] }.
 // A doubles round needs a multiple of 4 players, so the number sitting out
 // each round is players.length % 4 (0 for the usual 12-player night, 1 for
@@ -184,6 +186,7 @@ function buildRotationSchedule(playerIds, opts = {}) {
   const players = [...playerIds];
   const rounds = opts.rounds || ROUNDS;
   const fromRound = opts.fromRound || 1;
+  const target = opts.target || TARGET;
   if (players.length < 4 || rounds < 1 || fromRound > rounds) return { matches: [], byes: [] };
   const mainIdx = opts.mainId != null ? players.indexOf(opts.mainId) : -1;
   const rotators = (opts.rotatorIds || []).filter((id) => players.includes(id));
@@ -254,7 +257,7 @@ function buildRotationSchedule(playerIds, opts = {}) {
         p2Id: a[1],
         p3Id: b[0],
         p4Id: b[1],
-        target: TARGET,
+        target,
       });
     });
     // Record what happened this round so later rounds avoid repeats.
@@ -328,15 +331,21 @@ function computePlayerStandings(players, matches, winnerRule = 'ep') {
     if (!a1 || !a2 || !b1 || !b2) continue;
     const sideA = [a1, a2];
     const sideB = [b1, b2];
+    // "Possible" is the winning score of that game — the same rule as the
+    // fixed-team standings. A rally game can run past its target
+    // (16-14), so the target would let E/P exceed 100%; the winning
+    // score keeps it at or below 100%. Side-out games end exactly at
+    // target, so this is unchanged for them.
+    const possible = Math.max(m.score1, m.score2);
     for (const p of sideA) {
       p.played += 1;
-      p.possible += TARGET;
+      p.possible += possible;
       p.earned += m.score1;
       p.against += m.score2;
     }
     for (const p of sideB) {
       p.played += 1;
-      p.possible += TARGET;
+      p.possible += possible;
       p.earned += m.score2;
       p.against += m.score1;
     }

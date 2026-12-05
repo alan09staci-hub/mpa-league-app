@@ -351,7 +351,7 @@ router.post('/round-robin/events/:id/matches/:mid/score', (req, res) =>
     if (score1 == null || score2 == null || score1 < 0 || score2 < 0 || score1 > 30 || score2 > 30) {
       return bad(res, 400, 'Scores must be whole numbers from 0 to 30.');
     }
-    const err = scoreError(score1, score2, match.target_score);
+    const err = scoreError(score1, score2, match.target_score, event.scoring || 'sideout');
     if (err) return bad(res, 400, err);
     await pool.query(`UPDATE ${matchTable} SET score1 = $1, score2 = $2 WHERE id = $3`, [score1, score2, match.id]);
     res.json({ ok: true, score1, score2 });
@@ -587,6 +587,21 @@ router.post('/admin/round-robin/events', auth.requireAdmin, (req, res) =>
       return bad(res, 400, 'Max players must be between 2 and 24.');
     }
     const payout = payoutById(req.body.payout).id;
+    // Rally scoring (migration 030): a point on every rally, games to 15
+    // or 21, win by 2. Side-out is the default — games to 11, win by 1.
+    // The combination is enforced here as well as by the DB check.
+    const scoring = req.body.scoring === 'rally' ? 'rally' : 'sideout';
+    let gameTarget = req.body.game_target != null ? asInt(req.body.game_target) : null;
+    if (scoring === 'sideout') {
+      if (gameTarget != null && gameTarget !== 11) {
+        return bad(res, 400, 'Side-out games go to 11.');
+      }
+      gameTarget = 11;
+    } else if (gameTarget == null) {
+      gameTarget = 15;
+    } else if (gameTarget !== 15 && gameTarget !== 21) {
+      return bad(res, 400, 'Rally games go to 15 or 21.');
+    }
     let startTime = '18:30';
     if (req.body.start_time != null) {
       if (!validTime(req.body.start_time)) return bad(res, 400, 'Pick a valid start time.');
@@ -601,9 +616,9 @@ router.post('/admin/round-robin/events', auth.requireAdmin, (req, res) =>
     // members see the night as soon as it is created.
     const published = req.body.published != null ? Boolean(req.body.published) : true;
     const { rows } = await pool.query(
-      `INSERT INTO rr_events (name, event_date, kind, fee_cents, payout, start_time, max_teams, signup_close, published, format, winner_rule, max_players)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-      [name, req.body.event_date, kind, feeCents || 0, payout, startTime, maxTeams, signupClose, published, format, winnerRule, maxPlayers]
+      `INSERT INTO rr_events (name, event_date, kind, fee_cents, payout, start_time, max_teams, signup_close, published, format, winner_rule, max_players, scoring, game_target)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [name, req.body.event_date, kind, feeCents || 0, payout, startTime, maxTeams, signupClose, published, format, winnerRule, maxPlayers, scoring, gameTarget]
     );
     res.json({ ok: true, event: rows[0] });
   }, req, res)
@@ -813,6 +828,7 @@ router.post('/admin/round-robin/events/:id/players', auth.requireAdmin, (req, re
         fromRound: joinsFromRound,
         prior,
         joiningPlayerId: newPlayer.id,
+        target: event.game_target || 11,
       });
       await client.query('DELETE FROM rr_rot_matches WHERE event_id = $1 AND round >= $2', [event.id, joinsFromRound]);
       for (const m of schedule) {
@@ -981,7 +997,7 @@ router.post('/admin/round-robin/events/:id/build', auth.requireAdmin, (req, res)
       const { main, rotators } = rotMainAndRotators(players);
       const { matches: schedule, byes } = buildRotationSchedule(
         players.map((p) => p.id),
-        { mainId: main ? main.id : null, rotatorIds: rotators.map((p) => p.id) }
+        { mainId: main ? main.id : null, rotatorIds: rotators.map((p) => p.id), target: event.game_target || 11 }
       );
       await pool.query('BEGIN');
       try {
@@ -1009,7 +1025,7 @@ router.post('/admin/round-robin/events/:id/build', auth.requireAdmin, (req, res)
     if (matches.some((m) => m.score1 != null)) {
       return bad(res, 409, 'Scores have already been entered — the night can’t be rebuilt.');
     }
-    const schedule = buildSchedule(teams.map((t) => t.id));
+    const schedule = buildSchedule(teams.map((t) => t.id), event.game_target || 11);
     await pool.query('BEGIN');
     try {
       await pool.query('DELETE FROM rr_matches WHERE event_id = $1', [event.id]);
