@@ -1106,8 +1106,18 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
-    if (effectiveStatus(session) !== 'upcoming') {
-      return res.status(409).json({ error: 'Only an upcoming game day can be moved.' });
+    const status = effectiveStatus(session);
+    if (status === 'completed') {
+      return res.status(409).json({ error: 'This game day is already finished and can\'t be moved.' });
+    }
+    if (status === 'in_progress') {
+      // A night that started but never played (rained out) can still be
+      // moved — but only while no game on it has a score.
+      const matches = await getMatches(pool, session.id);
+      const scored = matches.filter((m) => m.kind === 'match' && m.score1 != null).length;
+      if (scored > 0) {
+        return res.status(409).json({ error: 'This night already has scores and can\'t be moved.' });
+      }
     }
     const gameDate = typeof req.body.gameDate === 'string' ? req.body.gameDate.trim() : '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(gameDate)) {

@@ -3221,7 +3221,7 @@ async function renderAdminBody(leagues, league, me) {
         <input type="number" step="0.5" min="0" class="adj-input" id="adj-${s.person_id}" value="${Number(s.penalty - s.missPenalty).toFixed(1)}">
         <button class="btn small" data-adj-save="${s.person_id}">Save</button></span></div>`).join('') || '<p class="muted">No players yet.</p>';
 
-    const upcomingSessions = l.sessions.filter((s) => s.status === 'upcoming');
+    const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed');
     const curSession = l.sessions.find((s) => s.status !== 'completed') || l.sessions[l.sessions.length - 1];
     const moveHtml = upcomingSessions.length ? `
       <label>Game day to move</label>
