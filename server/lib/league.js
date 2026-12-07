@@ -2,7 +2,7 @@
 // Shared helpers for leagues / sessions / standings / schedules.
 const { pool } = require('../db');
 const { TZ, addHours, zonedToUtc } = require('./time');
-const { generateSchedule, matchKey } = require('./schedule');
+const { generateSchedule, matchKey, validateCourtSizes } = require('./schedule');
 const { computeStandings, seedOrder } = require('./standings');
 
 function effectiveStatus(session, now = new Date()) {
@@ -232,6 +232,10 @@ async function insertMatches(client, sessionId, generated) {
 // Generate the schedule for a session from its opted-in players.
 // preserveScores: when rebuilding, carry scores over to any new match
 // with the same court and same four players.
+// sizes: explicit court sizes (e.g. [5,5,6,6,6]) typed by the organizer
+// in Game Day Tools — the opted-in players fill the courts in standings
+// order by those sizes instead of the automatic split. Validated here
+// (it knows the opted-in count); a bad split is a 400, not a build.
 async function generateForSession(client, session, opts = {}) {
   const attendees = await getAttendees(client, session.id);
   const data = await loadStandingsData(client, session.league_id);
@@ -239,7 +243,15 @@ async function generateForSession(client, session, opts = {}) {
   // Only opted-in players, in standings order.
   const optedIn = new Set(attendees.map((a) => a.person_id));
   const playersInOrder = order.filter((id) => optedIn.has(id));
-  const { matches, warnings } = generateSchedule(playersInOrder);
+  if (opts.sizes != null) {
+    const errMsg = validateCourtSizes(opts.sizes, playersInOrder.length);
+    if (errMsg) {
+      const err = new Error(errMsg);
+      err.status = 400;
+      throw err;
+    }
+  }
+  const { matches, warnings } = generateSchedule(playersInOrder, opts.sizes || null);
 
   let oldByKey = new Map();
   if (opts.preserveScores) {

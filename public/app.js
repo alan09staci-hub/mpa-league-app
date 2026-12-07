@@ -257,6 +257,66 @@ async function syncAdminLink() {
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// ---------- court sizes ----------
+// Court sizes — manual split (Alan, 2026-12-07): the organizer types the
+// court sizes (e.g. 5-5-6-6-6) and the opted-in players fill the courts
+// in standings order, best players on Court 1 first. No player is moved
+// by name; only the sizes are set. The messages mirror
+// server/lib/schedule.js validateCourtSizes — keep them identical.
+// Extracted by scripts/test-court-sizes.js — keep the markers.
+// [court-sizes-start]
+function parseCourtSizes(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  if (!/^\d+([-\s,]+\d+)*$/.test(t)) return null;
+  return t.split(/[-\s,]+/).map((x) => parseInt(x, 10));
+}
+// The automatic split, exactly as the server's partitionCourts: Court 1
+// is exactly the top 5 when the rest can form courts of 4–6 (extras on
+// the LAST courts); otherwise the even split (extras on the first courts).
+function autoCourtSizes(n) {
+  if (n < 4) return [];
+  const courtCount = Math.ceil(n / 6);
+  let sizes = [];
+  if (courtCount > 1) {
+    const rest = n - 5;
+    const restCourts = courtCount - 1;
+    if (rest >= 4 * restCourts && rest <= 6 * restCourts) {
+      sizes.push(5);
+      const base = Math.floor(rest / restCourts);
+      const rem = rest % restCourts;
+      for (let c = 0; c < restCourts; c++) sizes.push(base + (c >= restCourts - rem ? 1 : 0));
+    }
+  }
+  if (!sizes.length) {
+    const base = Math.floor(n / courtCount);
+    const rem = n % courtCount;
+    for (let c = 0; c < courtCount; c++) sizes.push(base + (c < rem ? 1 : 0));
+  }
+  return sizes;
+}
+function courtSizesError(sizes, playerCount) {
+  if (!sizes || !sizes.length) return 'Enter the court sizes, e.g. 5-5-6-6-6.';
+  if (sizes.length > 6) return 'At most 6 courts.';
+  for (let i = 0; i < sizes.length; i++) {
+    if (sizes[i] < 4) return `Court ${i + 1} has only ${sizes[i]} player(s) — courts need 4–6.`;
+    if (sizes[i] > 6) return `Court ${i + 1} has ${sizes[i]} players — courts hold at most 6.`;
+  }
+  const total = sizes.reduce((a, b) => a + b, 0);
+  if (total < playerCount) return `The sizes add up to ${total} but ${playerCount} players are opted in — ${playerCount - total} short.`;
+  if (total > playerCount) return `The sizes add up to ${total} but only ${playerCount} players are opted in — ${total - playerCount} over.`;
+  return null;
+}
+// Slice players in order by each size. Court 1 gets the first (best)
+// players, then Court 2, and so on.
+function sliceCourtsBySizes(players, sizes) {
+  const courts = [];
+  let i = 0;
+  for (const size of sizes) { courts.push(players.slice(i, i + size)); i += size; }
+  return courts;
+}
+// [court-sizes-end]
 function fmtDateTime(iso) {
   const d = new Date(iso);
   return d.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -2490,6 +2550,10 @@ let adminSections = {};
 // uncompleted night (toolsSessionId null = that default).
 let toolsTab = 'gameday';
 let toolsSessionId = null;
+// Court sizes draft (Admin → Game day tools → Courts & scores): what the
+// organizer typed for each game day, kept across Admin re-renders within
+// the page session so a re-render never wipes a half-typed split.
+let courtSizesDraft = {};
 async function renderAdmin() {
   clearInterval(refreshTimer);
   const me = await api('/api/admin/me').catch(() => ({ admin: false, passcodeConfigured: false }));
@@ -3422,6 +3486,16 @@ async function renderAdminBody(leagues, league, me) {
           <button class="btn secondary" id="gt-sheet">Print Court Sheet</button>
         </div>
         <p class="fineprint">Rebuilding keeps scores where the same four players stay together. The Court Sheet prints the check-in sheet — each court with its players and a check-off box by every name, no games or scores — print it before the night.</p>
+        <h3>Court sizes</h3>
+        <p class="fineprint">Set the courts up by size — type the sizes and the best players fill Court 1 first, then Court 2, and so on. The sizes must add up to the number opted in, and every court needs 4–6 players.</p>
+        <label for="gt-sizes">Court sizes</label>
+        <input type="text" id="gt-sizes" inputmode="numeric" placeholder="e.g. 5-5-6-6-6" autocomplete="off">
+        <p class="fineprint" id="gt-sizes-msg"></p>
+        <div id="gt-sizes-preview"></div>
+        <div class="btnrow">
+          <button class="btn" id="gt-sizes-save" disabled>Save courts &amp; build schedule</button>
+          <button class="btn secondary" id="gt-sizes-reset">Reset to auto split</button>
+        </div>
       </div>
       <div id="gt-panel-announce"${toolsTab === 'announce' ? '' : ' hidden'}>
         ${announcementToolsHtml(league, toolsSession)}
@@ -4887,6 +4961,80 @@ async function renderAdminBody(leagues, league, me) {
     document.getElementById('gt-sheet').onclick = () => {
       window.open(`/check-in-sheet.html?league=${league.id}&session=${sid()}`, '_blank');
     };
+    // ---- court sizes: set the courts up by size (Alan, 2026-12-07) ----
+    // Type the sizes (e.g. 5-5-6-6-6); the opted-in players for the
+    // picked game day fill the courts in standings order, best players
+    // on Court 1 first. Saving builds the schedule from those courts.
+    // No player is moved by name — only the sizes are set.
+    const sizesInput = document.getElementById('gt-sizes');
+    if (sizesInput) {
+      let csPlayers = null; // opted-in players for the picked session, rank order
+      const csMsg = () => document.getElementById('gt-sizes-msg');
+      const csPreview = () => document.getElementById('gt-sizes-preview');
+      const csSave = () => document.getElementById('gt-sizes-save');
+      const renderCs = () => {
+        const input = document.getElementById('gt-sizes');
+        const msgEl = csMsg();
+        const prevEl = csPreview();
+        const saveEl = csSave();
+        if (!input || !msgEl || !prevEl || !saveEl) return;
+        if (!csPlayers) { msgEl.textContent = 'Loading the opted-in players…'; prevEl.innerHTML = ''; saveEl.disabled = true; return; }
+        if (!csPlayers.length) { msgEl.textContent = 'Nobody is opted in for this game day yet.'; prevEl.innerHTML = ''; saveEl.disabled = true; return; }
+        const raw = input.value;
+        const sizes = parseCourtSizes(raw);
+        const err = raw.trim() && !sizes ? 'Use numbers separated by dashes, e.g. 5-5-6-6-6.' : courtSizesError(sizes, csPlayers.length);
+        msgEl.textContent = err || `${csPlayers.length} opted in — sizes add up to ${sizes.reduce((a, b) => a + b, 0)}.`;
+        saveEl.disabled = !!err;
+        if (err || !sizes) { prevEl.innerHTML = ''; return; }
+        const courts = sliceCourtsBySizes(csPlayers, sizes);
+        prevEl.innerHTML = courts.map((members, ci) => {
+          const best = ci === 0 ? ' · Best play' : '';
+          return `<div class="cs-court"><h4>Court ${ci + 1} · ${members.length} players${best}</h4>` +
+            members.map((p) => `<div class="cs-player"><span class="cs-rank">${p.rank ?? ''}</span> ${esc(p.name)}</div>`).join('') + '</div>';
+        }).join('');
+      };
+      const loadCs = async () => {
+        csPlayers = null;
+        renderCs();
+        try {
+          const data = await api(`/api/leagues/${league.id}/sessions/${sid()}`);
+          csPlayers = (data.playing || []).slice().sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
+          const input = document.getElementById('gt-sizes');
+          if (input) {
+            const draft = courtSizesDraft[sid()];
+            input.value = draft != null ? draft : autoCourtSizes(csPlayers.length).join('-');
+          }
+          renderCs();
+        } catch (e) {
+          const msgEl = csMsg();
+          if (msgEl) msgEl.textContent = e.message;
+        }
+      };
+      sizesInput.oninput = () => { courtSizesDraft[sid()] = sizesInput.value; renderCs(); };
+      const csSaveBtn = document.getElementById('gt-sizes-save');
+      if (csSaveBtn) {
+        csSaveBtn.onclick = async () => {
+          const msg = document.getElementById('gt-msg');
+          const sizes = parseCourtSizes(sizesInput.value);
+          if (!sizes) return;
+          try {
+            const r = await post(`/api/admin/leagues/${league.id}/sessions/${sid()}/build`, { sizes });
+            msg.textContent = `Schedule built from your courts (${sizes.join('-')}): ${r.matches.filter((m) => m.kind === 'match').length} games for ${r.playerCount} players.` + (r.warnings.length ? ' ' + r.warnings.join(' ') : '');
+            toast('Courts saved.');
+          } catch (e) { msg.textContent = e.message; }
+        };
+      }
+      const csResetBtn = document.getElementById('gt-sizes-reset');
+      if (csResetBtn) {
+        csResetBtn.onclick = () => {
+          if (!csPlayers) return;
+          delete courtSizesDraft[sid()];
+          sizesInput.value = autoCourtSizes(csPlayers.length).join('-');
+          renderCs();
+        };
+      }
+      loadCs();
+    }
     document.getElementById('gt-alldays').onclick = async () => {
       const l = await api(`/api/leagues/${league.id}`);
       openAllDays(l.league, l.sessions);

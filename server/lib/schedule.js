@@ -161,9 +161,43 @@ function greedySix(players, court, out) {
   }
 }
 
+// Court sizes — manual split (Alan, 2026-12-07): the organizer types the
+// court sizes (e.g. 5-5-6-6-6) and the opted-in players fill the courts
+// in standings order, best players on Court 1 first. No player is moved
+// by name; only the sizes are set. Shared by the build endpoint and the
+// client preview — keep the messages identical in both.
+function validateCourtSizes(sizes, playerCount) {
+  if (!Array.isArray(sizes) || sizes.length === 0) return 'Enter the court sizes, e.g. 5-5-6-6-6.';
+  if (sizes.length > 6) return 'At most 6 courts.';
+  for (let i = 0; i < sizes.length; i++) {
+    const s = sizes[i];
+    if (!Number.isInteger(s)) return 'Court sizes must be whole numbers.';
+    if (s < 4) return `Court ${i + 1} has only ${s} player(s) — courts need 4–6.`;
+    if (s > 6) return `Court ${i + 1} has ${s} players — courts hold at most 6.`;
+  }
+  const total = sizes.reduce((a, b) => a + b, 0);
+  if (total < playerCount) return `The sizes add up to ${total} but ${playerCount} players are opted in — ${playerCount - total} short.`;
+  if (total > playerCount) return `The sizes add up to ${total} but only ${playerCount} players are opted in — ${total - playerCount} over.`;
+  return null;
+}
+
+// Partition by explicit sizes: players in order, sliced by each size.
+// Court 1 gets the first (best) players, then Court 2, and so on.
+function partitionBySizes(playersInOrder, sizes) {
+  const courts = [];
+  let i = 0;
+  for (const size of sizes) {
+    courts.push(playersInOrder.slice(i, i + size));
+    i += size;
+  }
+  return { courts, warnings: [] };
+}
+
 // playersInOrder: array of person ids in standings (or DUPR seeding) order.
-function generateSchedule(playersInOrder) {
-  const { courts, warnings } = partitionCourts(playersInOrder);
+// sizes (optional): explicit court sizes; when given, the players are
+// sliced by those sizes instead of the automatic partitionCourts.
+function generateSchedule(playersInOrder, sizes) {
+  const { courts, warnings } = sizes ? partitionBySizes(playersInOrder, sizes) : partitionCourts(playersInOrder);
   const matches = [];
   for (let c = 0; c < courts.length; c++) {
     const members = courts[c];
@@ -183,4 +217,4 @@ function matchKey(m) {
   return `${m.court}|match|${ids.join(',')}`;
 }
 
-module.exports = { partitionCourts, courtMatches, generateSchedule, matchKey };
+module.exports = { partitionCourts, partitionBySizes, validateCourtSizes, courtMatches, generateSchedule, matchKey };

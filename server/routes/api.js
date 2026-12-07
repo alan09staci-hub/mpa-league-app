@@ -1033,7 +1033,13 @@ router.post('/admin/leagues/:id/sessions/:sid/build', auth.requireAdmin, (req, r
     if (effectiveStatus(session) === 'completed') {
       return res.status(409).json({ error: 'This game day is finished.' });
     }
-    const gen = await generateForSession(pool, session, { preserveScores: true });
+    // Court sizes (Alan, 2026-12-07): when the organizer typed sizes in
+    // Game Day Tools, build from those courts instead of the automatic
+    // split. generateForSession validates them against the opted-in
+    // count and rejects a bad split with a 400. Absent sizes = the
+    // automatic split, exactly as before.
+    const sizes = req.body && req.body.sizes != null ? req.body.sizes : null;
+    const gen = await generateForSession(pool, session, { preserveScores: true, sizes });
     res.json({ ok: true, ...gen });
   }, req, res)
 );

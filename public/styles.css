@@ -94,6 +94,14 @@ label { display: block; font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
 }
 .tabs button.active { background: var(--black); color: #fff; border-color: var(--black); }
 
+/* ---------- court sizes (Game day tools → Courts & scores) ---------- */
+#gt-sizes-preview { display: grid; gap: 10px; margin: 10px 0; }
+@media (min-width: 640px) { #gt-sizes-preview { grid-template-columns: 1fr 1fr; } }
+.cs-court { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.cs-court h4 { margin: 0 0 6px; font-size: 14px; }
+.cs-player { font-size: 14px; padding: 2px 0; }
+.cs-rank { display: inline-block; min-width: 26px; color: var(--grey); font-size: 12px; }
+
 /* ---------- league cards ---------- */
 .league-card { display: flex; gap: 12px; align-items: center; }
 .league-card .mark { width: 54px; height: 54px; flex: none; border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
