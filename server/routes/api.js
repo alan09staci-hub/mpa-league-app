@@ -31,6 +31,12 @@ const {
   dateOnly,
   normalizeLeague,
 } = require('../lib/league');
+const {
+  announcementJson,
+  getAnnouncements,
+  saveAnnouncement,
+  validateAnnouncement,
+} = require('../lib/announcement');
 
 const router = express.Router();
 
@@ -140,6 +146,12 @@ router.get('/leagues', (req, res) =>
       );
       optedInSessions = new Set(ins.map((r) => r.session_id));
     }
+    // Announcement banner for the next game day, when one is switched on
+    // for it: the landing page shows the box in the "You're in" slot and
+    // wraps the page in the striped border. Only enabled ones are public.
+    const annBySession = nextByLeague.size
+      ? await getAnnouncements(pool, [...nextByLeague.values()].map((n) => n.sessionId))
+      : new Map();
     res.json({ leagues: rows.map((l) => {
       const nl = normalizeLeague(l);
       const f = filledByLeague.get(l.id);
@@ -147,6 +159,8 @@ router.get('/leagues', (req, res) =>
       const n = nextByLeague.get(l.id) || null;
       nl.nextOptIn = n;
       nl.optedIn = Boolean(n && optedInSessions.has(n.sessionId));
+      const ann = n ? annBySession.get(n.sessionId) : null;
+      nl.announcement = ann && ann.enabled ? announcementJson(ann) : null;
       return nl;
     }) });
   }, req, res)
@@ -175,6 +189,10 @@ router.get('/leagues/:id', (req, res) =>
       );
       optedIn = ins.length > 0;
     }
+    // Saved announcements for these nights, if any were ever set — so
+    // Admin → Game day tools can prefill the form with the switched-off
+    // wording instead of the defaults.
+    const annBySession = await getAnnouncements(pool, sessions.map((s) => s.id));
     res.json({
       league: normalizeLeague(league),
       registrationOpen: settings[0] ? settings[0].registration_open : true,
@@ -190,6 +208,7 @@ router.get('/leagues/:id', (req, res) =>
         label: s.label,
         auto_filled: Boolean(s.auto_filled),
         schedule_generated: Boolean(s.schedule_generated_at),
+        announcement: announcementJson(annBySession.get(s.id)) || null,
       })),
     });
   }, req, res)
@@ -1099,7 +1118,12 @@ router.post('/admin/leagues/:id/sessions/:sid/reopen', auth.requireAdmin, (req, 
 // starts_at moves with the date, so the opt-in deadline (3 hours before
 // game time) and the Groups/Matches reveal (at the deadline) move too —
 // both are derived from starts_at in optInWindow (server/lib/league.js).
-// Matches and opt-ins are keyed by session, so they move with the night.
+// Matches are keyed by session, so they move with the night — but opt-ins
+// do NOT carry over: a player who could make the old date may not be able
+// to make the new one, so the move clears every opt-in on the moved night
+// and on every later night that shifts with it, and players opt in again
+// for the new dates. The Admin walk-in path (Admin can opt anyone in from
+// Organizer view) is unchanged, so the organizer can re-add people.
 router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
@@ -1166,6 +1190,13 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
           [d, zonedToUtc(d, league.time), `${weekday(d)} Night`, s.id]
         );
       }
+      // Opt-ins do not carry over to the new dates (see the comment above
+      // the endpoint): clear them on the moved night and on every later
+      // night that shifted with it. An earlier night keeps its opt-ins.
+      await client.query(
+        'DELETE FROM session_players WHERE session_id = ANY($1)',
+        [[session.id, ...later.map((s) => s.id)]]
+      );
       const lastDate = shift(dateOnly(later.length ? later[later.length - 1].date : session.date), deltaDays);
       if (lastDate > dateOnly(league.stop_date)) {
         await client.query('UPDATE leagues SET stop_date = $1 WHERE id = $2', [lastDate, league.id]);
@@ -1199,6 +1230,23 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
     } finally {
       client.release();
     }
+  }, req, res)
+);
+
+// Save the announcement banner for one game day (Admin-only). The
+// setting lives with the night (session_announcements, one row per
+// session); saving with enabled=false keeps the wording so flipping it
+// back on restores it. The landing page shows it when enabled.
+router.post('/admin/leagues/:id/sessions/:sid/announcement', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const league = await getLeague(pool, req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const session = await getSession(pool, league.id, req.params.sid);
+    if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    const { value, error } = validateAnnouncement(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const saved = await saveAnnouncement(pool, session.id, value);
+    res.json({ ok: true, announcement: announcementJson(saved) });
   }, req, res)
 );
 

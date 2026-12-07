@@ -678,3 +678,73 @@ button.stat { cursor: pointer; font: inherit; }
 .fin-dark .br-tree-match { background: #1e1e23; border-color: #2e2e36; color: #f5f4ef; }
 .fin-dark .br-tree-match::before, .fin-dark .br-tree-match::after, .fin-dark .br-tree-elbow { background: #3a3a44; }
 .fin-dark .badge.completed, .fin-dark .badge.upcoming { background: #26262d; color: #a8a8b1; }
+
+/* ---------- Announcement banner (Admin → Game day tools → Announcement) ----------
+   A striped frame around the whole landing page plus a message box in the
+   "You're in" slot, with the organizer's own words. The frame wraps the
+   landing view; the view gets a solid page background inside it so the
+   stripe reads as a border (the fixed logo watermark hides while the
+   frame is on, and returns when the announcement is switched off). */
+.ann-frame { border-radius: 18px; padding: 14px; }
+.ann-frame[data-ann-border="redwhite"] { background: repeating-linear-gradient(45deg, #d32f2f 0 26px, #ffffff 26px 52px); }
+.ann-frame[data-ann-border="yellowblack"] { background: repeating-linear-gradient(45deg, #f9a825 0 26px, #1c1c1c 26px 52px); }
+.ann-frame[data-ann-border="greengold"] { background: repeating-linear-gradient(45deg, #2e7d32 0 26px, #e9b949 26px 52px); }
+.ann-frame[data-ann-border="bluewhite"] { background: repeating-linear-gradient(45deg, #1565c0 0 26px, #ffffff 26px 52px); }
+.ann-frame[data-ann-border="orangeblack"] { background: repeating-linear-gradient(45deg, #ef6c00 0 26px, #1c1c1c 26px 52px); }
+.ann-frame[data-ann-border="purplegold"] { background: repeating-linear-gradient(45deg, #6a1b9a 0 26px, #e9b949 26px 52px); }
+.ann-frame[data-ann-border="solidred"] { background: #c62828; }
+.ann-frame > .landing-view { background: var(--grey-bg); border-radius: 10px; padding: 12px 6px 20px; }
+/* The announcement box — same slot as the green "You're in" card. */
+.announce { margin: 16px 0; border-radius: 12px; padding: 18px 18px 16px; border: 3px solid transparent; }
+.announce .ann-kicker { font-size: 13px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+.announce h3 { margin: 5px 0 0; font-size: 24px; line-height: 1.15; font-weight: 900; }
+.announce p { margin: 7px 0 0; font-size: 15.5px; line-height: 1.4; font-weight: 600; }
+.announce .btnrow { margin-top: 13px; }
+.announce .ann-btn { font-weight: 800; font-size: 16px; padding: 11px 20px; border-radius: 9px; border: 0; text-decoration: none; display: inline-block; }
+.announce[data-box="red"] { background: #fdecec; border-color: #c62828; color: #7f1414; }
+.announce[data-box="red"] .ann-btn { background: #c62828; color: #fff; }
+.announce[data-box="green"] { background: #e6f2e4; border-color: #2e7d32; color: #1b4d1e; }
+.announce[data-box="green"] .ann-btn { background: #2e7d32; color: #fff; }
+.announce[data-box="gold"] { background: #fdf3d3; border-color: #c9971c; color: #5f4703; }
+.announce[data-box="gold"] .ann-btn { background: #8a6d00; color: #fff; }
+.announce[data-box="blue"] { background: #e3edfb; border-color: #1565c0; color: #0d3f78; }
+.announce[data-box="blue"] .ann-btn { background: #1565c0; color: #fff; }
+.announce[data-box="dark"] { background: #26282c; border-color: #26282c; color: #f5f5f2; }
+.announce[data-box="dark"] .ann-btn { background: #e9b949; color: #1c1c1c; }
+.announce[data-box="purple"] { background: #f1e6f7; border-color: #6a1b9a; color: #45105f; }
+.announce[data-box="purple"] .ann-btn { background: #6a1b9a; color: #fff; }
+/* Announcement tab: the NEW badge on the tab, the on/off switch, the
+   template pills, and the border/box swatches. */
+.new-badge { font-size: 10.5px; background: #d92b2b; color: #fff; border-radius: 20px; padding: 2px 7px; vertical-align: 2px; margin-left: 5px; letter-spacing: .06em; font-weight: 800; }
+.ann-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #f6f7f4; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.ann-switchrow b { font-size: 16px; }
+.ann-switchrow small { display: block; color: var(--grey); font-weight: 600; font-size: 13.5px; margin-top: 1px; }
+.ann-switch { position: relative; width: 62px; height: 38px; flex: 0 0 auto; border: none; border-radius: 20px; background: #b9beb9; cursor: pointer; padding: 0; transition: background .2s; }
+.ann-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 30px; height: 30px; border-radius: 50%; background: #fff; transition: left .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.ann-switch[aria-checked="true"] { background: var(--green); }
+.ann-switch[aria-checked="true"]::after { left: 28px; }
+.ann-switch:focus-visible { outline: 3px solid #e9b949; outline-offset: 2px; }
+.ann-group { margin: 18px 0; }
+.ann-glabel { display: block; font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--grey); margin-bottom: 9px; }
+.ann-templates { display: flex; gap: 8px; flex-wrap: wrap; }
+.ann-tpl { border: 1.5px solid var(--line); background: #f6f7f4; color: var(--black); font-weight: 700; font-size: 14px; padding: 9px 13px; border-radius: 20px; cursor: pointer; min-height: 40px; }
+.ann-tpl:active { transform: scale(.97); }
+.ann-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 9px; }
+.ann-swatch { border: 2px solid var(--line); background: #fff; border-radius: 10px; padding: 7px; cursor: pointer; font-family: inherit; text-align: left; min-height: 64px; }
+.ann-swatch .ann-bar { display: block; height: 20px; border-radius: 5px; margin-bottom: 6px; border: 1px solid rgba(0,0,0,.12); }
+.ann-swatch span:last-child { font-size: 13px; font-weight: 800; line-height: 1.1; display: block; }
+.ann-swatch[aria-pressed="true"] { border-color: var(--green); box-shadow: 0 0 0 2px rgba(26,127,55,.25); }
+.ann-bar-redwhite { background: repeating-linear-gradient(45deg, #d32f2f 0 8px, #fff 8px 16px); }
+.ann-bar-yellowblack { background: repeating-linear-gradient(45deg, #f9a825 0 8px, #1c1c1c 8px 16px); }
+.ann-bar-greengold { background: repeating-linear-gradient(45deg, #2e7d32 0 8px, #e9b949 8px 16px); }
+.ann-bar-bluewhite { background: repeating-linear-gradient(45deg, #1565c0 0 8px, #fff 8px 16px); }
+.ann-bar-orangeblack { background: repeating-linear-gradient(45deg, #ef6c00 0 8px, #1c1c1c 8px 16px); }
+.ann-bar-purplegold { background: repeating-linear-gradient(45deg, #6a1b9a 0 8px, #e9b949 8px 16px); }
+.ann-bar-solidred { background: #c62828; }
+.ann-bar-none { background: #f6f7f4; }
+.ann-bar-box-red { background: #fdecec; border-color: #c62828; }
+.ann-bar-box-green { background: #e6f2e4; border-color: #2e7d32; }
+.ann-bar-box-gold { background: #fdf3d3; border-color: #c9971c; }
+.ann-bar-box-blue { background: #e3edfb; border-color: #1565c0; }
+.ann-bar-box-dark { background: #26282c; }
+.ann-bar-box-purple { background: #f1e6f7; border-color: #6a1b9a; }

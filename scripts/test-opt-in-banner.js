@@ -228,6 +228,11 @@ const pool = {
       const found = sessionPlayers.filter((sp) => sp.session_id === +params[0] && sp.person_id === +params[1] && sp.opted_in);
       return { rows: found, rowCount: found.length };
     }
+    if (sql === 'SELECT * FROM session_announcements WHERE session_id = ANY($1)') {
+      // Announcement banner (migration 031): this suite's world has no
+      // announcements set, so the landing page never carries one.
+      return { rows: [], rowCount: 0 };
+    }
     throw new Error('unhandled SQL in stub pool: ' + sql);
   },
 };
@@ -335,7 +340,7 @@ async function req(path) {
     'league page: banner sits under the Next Game Day line, above the Registration card');
   check(appJs.includes("api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`)"),
     'league page: detail fetch carries the viewer personId for optedIn');
-  check(appJs.includes('${optInCards}\n      <div id="myLeagueCards">'),
+  check(appJs.includes('${slotCards}\n      <div id="myLeagueCards">'),
     'front page: reminder cards sit above the league cards');
   check(appJs.includes('api(`/api/leagues?personId=${id.personId}`)'),
     'front page: leagues fetch carries the viewer personId for optedIn');

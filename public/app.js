@@ -561,6 +561,154 @@ function optInBannerHtml({ leagueId, nextOptIn, state, leagueName }) {
     <div class="btnrow"><a class="btn optin-btn" href="${url}">Opt in now</a></div></div>`;
 }
 // ---------- /Opt-in reminder banner ----------
+// ---------- Announcement banner ----------
+// Admin → Game day tools → Announcement (Alan, 2026-12-06): a striped
+// border around the whole landing page plus a message box in the "You're
+// in" slot, with the organizer's own words — e.g. "Night 2 is cancelled
+// due to rain". One setting per game day (session); the server sends the
+// enabled one on the league as `announcement` (GET /leagues) and every
+// saved one on the session (GET /leagues/:id). The templates are the
+// preview's ready-made ones — tapping one fills border + box + headline +
+// details + button, never the kicker — and they live here and in
+// server/lib/announcement.js; the test pins the two copies together.
+// Extracted by scripts/test-announcement.js — keep the markers.
+const ANNOUNCEMENT_BORDERS = [
+  { value: 'redwhite', label: 'Red & white' },
+  { value: 'yellowblack', label: 'Yellow & black' },
+  { value: 'greengold', label: 'Green & gold' },
+  { value: 'bluewhite', label: 'Blue & white' },
+  { value: 'orangeblack', label: 'Orange & black' },
+  { value: 'purplegold', label: 'Purple & gold' },
+  { value: 'solidred', label: 'Solid red' },
+  { value: 'none', label: 'No border' },
+];
+const ANNOUNCEMENT_BOXES = [
+  { value: 'red', label: 'Red — urgent' },
+  { value: 'green', label: 'Green — good' },
+  { value: 'gold', label: 'Gold — heads-up' },
+  { value: 'blue', label: 'Blue — info' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'purple', label: 'Purple' },
+];
+const ANNOUNCEMENT_LIMITS = { kicker: 60, headline: 90, details: 220, buttonText: 30 };
+const ANNOUNCEMENT_TEMPLATES = {
+  rain: { border: 'redwhite', box: 'red', headline: '🌧 Night 2 is cancelled due to rain', details: 'No games Monday, Dec 7. Night 2 moves to the next scheduled night — watch here for the new date.', buttonText: 'View game day' },
+  delay: { border: 'yellowblack', box: 'gold', headline: '⏰ Delayed start — games begin at 7:30 PM', details: 'Courts need extra time to dry. Please arrive by 7:15 PM so we can start on time.', buttonText: 'View game day' },
+  moved: { border: 'bluewhite', box: 'blue', headline: '📅 Night 3 has moved to Thursday', details: "The opt-in has been cleared — you'll need to opt in again for the new date. Same time, 6:30 PM, same courts at the YMCA.", buttonText: 'View game day' },
+  reminder: { border: 'greengold', box: 'green', headline: '✅ Opt-in for Night 2 closes at 3:30 PM', details: 'Tap your name on the game day page to get in. Groups and courts are set once the deadline passes.', buttonText: 'Opt in now' },
+  good: { border: 'greengold', box: 'green', headline: '🎉 We are playing tonight — see you at 6:30 PM', details: 'Weather cleared up and the courts are dry. Night 2 is on as scheduled at the YMCA.', buttonText: 'View game day' },
+};
+// The form's starting point for a night that never had an announcement:
+// ON, red & white border, red box, the rain-cancellation wording. The
+// kicker is the league's name.
+function announcementDefaults(leagueName) {
+  const t = ANNOUNCEMENT_TEMPLATES.rain;
+  return { enabled: true, border: t.border, boxColor: t.box, kicker: leagueName || '', headline: t.headline, details: t.details, buttonText: t.buttonText, showButton: true };
+}
+// The enabled announcement for a league's next game day, or null. The
+// server only sends `announcement` when one is switched on for the
+// nextOptIn session, so no nextOptIn means no announcement.
+function announcementForLeague(league) {
+  if (!league || !league.nextOptIn || !league.announcement || !league.announcement.enabled) return null;
+  return league.announcement;
+}
+// The box itself, in the slot the "You're in" card occupies. The button
+// goes to the game day for that session.
+function announcementBoxHtml({ announcement, gameUrl }) {
+  const a = announcement;
+  return `<div class="announce" data-box="${esc(a.boxColor)}">
+    ${a.kicker ? `<div class="ann-kicker">${esc(a.kicker)}</div>` : ''}
+    <h3>${esc(a.headline)}</h3>
+    ${a.details ? `<p>${esc(a.details)}</p>` : ''}
+    ${a.showButton ? `<div class="btnrow"><a class="btn ann-btn" href="${esc(gameUrl)}">${esc(a.buttonText || 'View game day')}</a></div>` : ''}
+  </div>`;
+}
+// Which card goes in the slot under the stats row for one rostered league:
+// an enabled announcement for the next night REPLACES the opt-in card
+// there, so a cancellation never sits beside a "see you Monday" card;
+// otherwise the opt-in card as before (or nothing, when the front page
+// stays quiet for that state).
+function landingSlotCard(league, now) {
+  const ann = announcementForLeague(league);
+  if (ann) {
+    return announcementBoxHtml({ announcement: ann, gameUrl: `#/league/${league.id}/game/${league.nextOptIn.sessionId}` });
+  }
+  const st = optInBannerState({ now, nextOptIn: league.nextOptIn, optedIn: Boolean(league.optedIn) });
+  if (!st || st === 'closed') return '';
+  return optInBannerHtml({ leagueId: league.id, nextOptIn: league.nextOptIn, state: st, leagueName: league.name });
+}
+// ---------- Announcement draft (unsaved typing survives re-renders) ----------
+// Same idea as the Custom message box: the Admin body re-renders when a
+// section toggles or a game-day action finishes, which would wipe unsaved
+// typing. The draft is kept in localStorage per game day and cleared on
+// a successful Save; the saved server value is the fallback.
+// Extracted by scripts/test-announcement.js — keep the markers.
+function announcementDraftKey(sessionId) { return `mpa_announcement_draft_${sessionId}`; }
+function loadAnnouncementDraft(sessionId) {
+  try {
+    const raw = localStorage.getItem(announcementDraftKey(sessionId));
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function saveAnnouncementDraft(sessionId, value) {
+  try { localStorage.setItem(announcementDraftKey(sessionId), JSON.stringify(value)); } catch {}
+}
+function clearAnnouncementDraft(sessionId) {
+  try { localStorage.removeItem(announcementDraftKey(sessionId)); } catch {}
+}
+// ---------- /Announcement draft ----------
+// The Announcement tab in Game day tools. `saved` is the night's saved
+// announcement from GET /leagues/:id (null when never set); an unsaved
+// draft wins over it, and the rain template is the starting point when
+// neither exists. The kicker prefills with the league's name.
+function announcementToolsHtml(league, session) {
+  if (!session) return '<p class="muted">Pick a game day above.</p>';
+  const saved = session.announcement || null;
+  const cur = loadAnnouncementDraft(session.id) || saved || announcementDefaults(league ? league.name : '');
+  const on = cur.enabled !== false;
+  return `
+  <div class="ann-tools">
+    <div class="ann-switchrow">
+      <div><b>Announcement</b><small>Shows the box + striped border to every player</small></div>
+      <button type="button" class="ann-switch" id="ann-onoff" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="Turn announcement on or off"></button>
+    </div>
+    <p class="fineprint" id="ann-state">Announcement is ${on ? 'ON' : 'OFF'} for Session ${session.session_number} — ${fmtDateShort(session.starts_at)}.</p>
+    <div class="ann-group"><span class="ann-glabel">Start from a ready-made one</span>
+      <div class="ann-templates">
+        <button type="button" class="ann-tpl" data-ann-tpl="rain">🌧 Cancelled — rain</button>
+        <button type="button" class="ann-tpl" data-ann-tpl="delay">⏰ Delayed start</button>
+        <button type="button" class="ann-tpl" data-ann-tpl="moved">📅 Night moved</button>
+        <button type="button" class="ann-tpl" data-ann-tpl="reminder">✅ Opt-in reminder</button>
+        <button type="button" class="ann-tpl" data-ann-tpl="good">🎉 Good news</button>
+      </div>
+    </div>
+    <div class="ann-group"><span class="ann-glabel">1 · Border stripe — around the whole page</span>
+      <div class="ann-swatches">
+        ${ANNOUNCEMENT_BORDERS.map((b) => `<button type="button" class="ann-swatch" data-ann-border="${b.value}" aria-pressed="${cur.border === b.value ? 'true' : 'false'}"><span class="ann-bar ann-bar-${b.value}"></span><span>${b.label}</span></button>`).join('')}
+      </div>
+    </div>
+    <div class="ann-group"><span class="ann-glabel">2 · Box color</span>
+      <div class="ann-swatches">
+        ${ANNOUNCEMENT_BOXES.map((b) => `<button type="button" class="ann-swatch" data-ann-box="${b.value}" aria-pressed="${cur.boxColor === b.value ? 'true' : 'false'}"><span class="ann-bar ann-bar-box-${b.value}"></span><span>${b.label}</span></button>`).join('')}
+      </div>
+    </div>
+    <div class="ann-group"><span class="ann-glabel">3 · Your words</span>
+      <label>Small line on top</label>
+      <input type="text" id="ann-kicker" value="${esc(cur.kicker)}" maxlength="${ANNOUNCEMENT_LIMITS.kicker}">
+      <label>Big headline</label>
+      <input type="text" id="ann-headline" value="${esc(cur.headline)}" maxlength="${ANNOUNCEMENT_LIMITS.headline}">
+      <label>Details under it</label>
+      <textarea id="ann-details" rows="3" maxlength="${ANNOUNCEMENT_LIMITS.details}">${esc(cur.details)}</textarea>
+      <label>Button text</label>
+      <input type="text" id="ann-button" value="${esc(cur.buttonText)}" maxlength="${ANNOUNCEMENT_LIMITS.buttonText}">
+      <label class="checkline"><input type="checkbox" id="ann-show-button"${cur.showButton ? ' checked' : ''}> Show the button in the box</label>
+    </div>
+    <div class="btnrow"><button class="btn green" id="ann-save">Save announcement</button></div>
+    <p class="fineprint" id="ann-msg">${saved ? (saved.enabled ? 'This announcement is live on the landing page.' : 'Saved, but switched off — players see the normal page.') : 'Not saved yet — save to show it to players.'}</p>
+    <p class="fineprint">Saves with this night. Every player opening the league sees it right away. Flip it off here when the news is old.</p>
+  </div>`;
+}
+// ---------- /Announcement banner ----------
 // ---------- saved-links grouping ----------
 // Groups the "Links to send out" tab: "MPA tools" first, then
 // "Announcement links", then any other category alphabetically. Within a
@@ -1134,11 +1282,14 @@ async function renderLanding(id, mine) {
     // stays on the league page only — the front page stays quiet once
     // the deadline has passed for a viewer who is not in; an opted-in
     // viewer still sees their card, now with an "Opt-in closed" line.
-    const optInCards = mineFull.map((l) => {
-      const st = optInBannerState({ now: new Date(), nextOptIn: l.nextOptIn, optedIn: Boolean(l.optedIn) });
-      if (!st || st === 'closed') return '';
-      return optInBannerHtml({ leagueId: l.id, nextOptIn: l.nextOptIn, state: st, leagueName: l.name });
-    }).join('');
+    // One card per rostered league in the slot under the stats row — see
+    // landingSlotCard: an enabled announcement replaces the opt-in card.
+    const slotCards = mineFull.map((l) => landingSlotCard(l, new Date())).join('');
+    // The striped frame wraps the whole landing page when any rostered
+    // league has an announcement on — the first one's border wins. A
+    // "No border" pick shows the box with no frame.
+    const frameAnn = mineFull.map(announcementForLeague).find(Boolean) || null;
+    const frameBorder = frameAnn && frameAnn.border && frameAnn.border !== 'none' ? frameAnn.border : null;
     // Pending signups: signed up but not yet on the roster — show the
     // signup instead of a duplicate Join card for the same league.
     const pending = await myPendingRegistrations(id.personId).catch(() => []);
@@ -1148,6 +1299,7 @@ async function renderLanding(id, mine) {
     const openBrackets = (brEvents || []).filter((e) => e.published && e.status === 'setup');
     app.innerHTML = `
       <div class="landing-watermark" aria-hidden="true"></div>
+      ${frameBorder ? `<div class="ann-frame" data-ann-border="${esc(frameBorder)}">` : ''}
       <div class="landing-view">
       <h1>Your league</h1>
       <p class="muted">Hi ${esc(first)} — here are the leagues you are part of.</p>
@@ -1157,7 +1309,7 @@ async function renderLanding(id, mine) {
         <span class="stat stat-leagues"><strong>${leagues.length}</strong> Leagues</span>
         <span class="stat stat-teams"><strong>0</strong> Team Leagues</span>
       </div>
-      ${optInCards}
+      ${slotCards}
       <div id="myLeagueCards">${mineFull.map(leagueCardHtml).join('') || '<p class="muted">You are not in a league yet.</p>'}</div>
       ${pending.length ? pending.map((r) => `<div class="card"><strong>You're signed up for ${esc(r.name)}</strong><br><span class="muted small">The organizer will add you to the roster.</span></div>`).join('') : ''}
       ${myNights.length ? `<h2>Your nights</h2>
@@ -1257,7 +1409,7 @@ async function renderLanding(id, mine) {
             <li><strong>Sample:</strong> email and phone are never shown here — only the admin sees them.</li>
           </ul>
         </div>
-      </div>` : ''}</div>`;
+      </div>` : ''}</div>${frameBorder ? '</div>' : ''}`;
     bindFavButtons();
   } catch (e) {
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`;
@@ -2331,6 +2483,13 @@ function renderScoreView(leagueId, sessionId, id, m, rosterMap, opts = {}) {
 // ---------- admin ----------
 let adminLeagueId = null;
 let adminSections = {};
+// Game day tools tabs (Admin → Game day tools): which of Game day /
+// Courts & scores / Announcement is open, and which game day the picker
+// has selected. Module state so both survive Admin re-renders within the
+// page session; the tab defaults to Game day, the picker to the first
+// uncompleted night (toolsSessionId null = that default).
+let toolsTab = 'gameday';
+let toolsSessionId = null;
 async function renderAdmin() {
   clearInterval(refreshTimer);
   const me = await api('/api/admin/me').catch(() => ({ admin: false, passcodeConfigured: false }));
@@ -3223,6 +3382,12 @@ async function renderAdminBody(leagues, league, me) {
 
     const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed');
     const curSession = l.sessions.find((s) => s.status !== 'completed') || l.sessions[l.sessions.length - 1];
+    // The Game day picker is the shared context for all three tabs — it
+    // stays above the tabs. toolsSessionId keeps the pick across
+    // re-renders (a re-render used to jump it back to the first
+    // uncompleted night).
+    const toolsSession = (toolsSessionId && l.sessions.some((s) => s.id === toolsSessionId))
+      ? l.sessions.find((s) => s.id === toolsSessionId) : curSession;
     const moveHtml = upcomingSessions.length ? `
       <label>Game day to move</label>
       <select id="gt-move-session">${upcomingSessions.map((s) => `<option value="${s.id}">Week ${s.session_number} — ${fmtDateShort(s.date)}${s.auto_filled ? ' · filled in automatically' : ''}</option>`).join('')}</select>
@@ -3232,20 +3397,35 @@ async function renderAdminBody(leagues, league, me) {
       <p class="fineprint" id="gt-move-msg"></p>` : '<p class="muted">No upcoming game days to move.</p>';
     toolsHtml = `
       <label>Game day</label>
-      <select id="gt-session">${l.sessions.map((s) => `<option value="${s.id}" ${curSession && s.id === curSession.id ? 'selected' : ''}>Session ${s.session_number} — ${fmtDateShort(s.starts_at)} (${s.status}${s.auto_filled ? ' · filled in automatically' : ''})</option>`).join('')}</select>
-      <div class="btnrow">
-        <button class="btn" id="gt-build">Build / Rebuild schedule</button>
-        <button class="btn green" id="gt-finish">Finish game day</button>
-        <button class="btn secondary" id="gt-reopen">Reopen game day</button>
-        <button class="btn secondary" id="gt-view">View as Organizer</button>
-        <button class="btn secondary" id="gt-sheet">Print Court Sheet</button>
-        <button class="btn secondary" id="gt-alldays">All Game Days</button>
-      </div>
+      <select id="gt-session">${l.sessions.map((s) => `<option value="${s.id}" ${toolsSession && s.id === toolsSession.id ? 'selected' : ''}>Session ${s.session_number} — ${fmtDateShort(s.starts_at)} (${s.status}${s.auto_filled ? ' · filled in automatically' : ''})</option>`).join('')}</select>
       <p class="fineprint" id="gt-msg"></p>
-      <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Rebuilding keeps scores where the same four players stay together. Reopen removes the rank snapshot so a finished night can be corrected and finished again. The Court Sheet prints the check-in sheet — each court with its players and a check-off box by every name, no games or scores — print it before the night.</p>
-      <h3>Move a game day</h3>
-      ${moveHtml}
-      <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week.</p>`;
+      <div class="tabs" role="tablist" aria-label="Game day tools">
+        <button type="button" data-gt-tab="gameday" class="${toolsTab === 'gameday' ? 'active' : ''}">Game day</button>
+        <button type="button" data-gt-tab="courts" class="${toolsTab === 'courts' ? 'active' : ''}">Courts &amp; scores</button>
+        <button type="button" data-gt-tab="announce" class="${toolsTab === 'announce' ? 'active' : ''}">Announcement<span class="new-badge">NEW</span></button>
+      </div>
+      <div id="gt-panel-gameday"${toolsTab === 'gameday' ? '' : ' hidden'}>
+        <div class="btnrow">
+          <button class="btn green" id="gt-finish">Finish game day</button>
+          <button class="btn secondary" id="gt-reopen">Reopen game day</button>
+          <button class="btn secondary" id="gt-view">View as Organizer</button>
+          <button class="btn secondary" id="gt-alldays">All Game Days</button>
+        </div>
+        <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Reopen removes the rank snapshot so a finished night can be corrected and finished again.</p>
+        <h3>Move a game day</h3>
+        ${moveHtml}
+        <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week. Opt-ins do not carry over: the move clears every opt-in on the moved night and on every night that shifts with it, so players opt in again for the new dates.</p>
+      </div>
+      <div id="gt-panel-courts"${toolsTab === 'courts' ? '' : ' hidden'}>
+        <div class="btnrow">
+          <button class="btn" id="gt-build">Build / Rebuild schedule</button>
+          <button class="btn secondary" id="gt-sheet">Print Court Sheet</button>
+        </div>
+        <p class="fineprint">Rebuilding keeps scores where the same four players stay together. The Court Sheet prints the check-in sheet — each court with its players and a check-off box by every name, no games or scores — print it before the night.</p>
+      </div>
+      <div id="gt-panel-announce"${toolsTab === 'announce' ? '' : ' hidden'}>
+        ${announcementToolsHtml(league, toolsSession)}
+      </div>`;
   }
 
   // ---------- Custom message remembered text ----------
@@ -3428,7 +3608,7 @@ async function renderAdminBody(leagues, league, me) {
     section('registrations', 'Registrations', 'People who signed up: confirm them, waive a fee, or add them to a league.', regsHtml, regsBadgeHtml(regsWaiting) + regsTotalBadgeHtml(registrations.length), stripes.registrations) +
     section('players', 'Players', 'The league roster: add, edit, or remove players.', playersHtml, playersTotalBadgeHtml(roster.length)) +
     section('members', 'Members', 'Free MPA member directory, with DUPR ratings and an Edit button per member.', membersHtml, membersBadgeHtml(membersWaitingN) + membersNewBadgeHtml(alerts.newMembers) + membersTotalBadgeHtml(members.length), stripes.members) +
-    section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, and move a game day.', toolsHtml) +
+    section('tools', 'Game day tools', 'Finish a game day, build the schedule, print the court sheet, move a game day, and set a banner for the next night.', toolsHtml) +
     section('penalties', 'Standings penalties', 'Miss penalties and Admin adjustments per player.', penaltiesHtml) +
     section('roundrobin', 'Round Robin', 'Create a one-off round robin night — members join themselves once it is published.', rrCreateHtml, rrNewBadgeHtml(alerts.rrNew)) +
     section('bracket', 'Bracket', 'Create a one-off double-elimination bracket night — members join themselves once it is published.', brCreateHtml) +
@@ -4723,11 +4903,118 @@ async function renderAdminBody(leagues, league, me) {
           const moved = r.sessions.find((s) => s.id === sid);
           const later = r.sessions.filter((s) => s.session_number > moved.session_number);
           const summary = `Week ${moved.session_number} moved to ${fmtDateShort(moved.date)}.` +
-            (later.length ? ` Weeks ${later[0].session_number}–${later[later.length - 1].session_number} shifted to ${later.map((s) => fmtDateShort(s.date)).join(', ')}.` : '');
+            (later.length ? ` Weeks ${later[0].session_number}–${later[later.length - 1].session_number} shifted to ${later.map((s) => fmtDateShort(s.date)).join(', ')}.` : '') +
+            ` Opt-ins were cleared for the moved night${later.length ? ' and every night that shifted' : ''} — players opt in again for the new dates.`;
           toast('Game day moved.');
           await renderAdmin();
           const m2 = document.getElementById('gt-move-msg');
           if (m2) m2.textContent = summary;
+        } catch (e) { msg.textContent = e.message; }
+      };
+    }
+
+    // ---- game day tools tabs: Game day / Courts & scores / Announcement ----
+    // Tab clicks only swap which panel shows — no re-render, so anything
+    // typed in the Announcement form stays put.
+    document.querySelectorAll('[data-gt-tab]').forEach((b) => {
+      b.onclick = () => {
+        toolsTab = b.dataset.gtTab;
+        document.querySelectorAll('[data-gt-tab]').forEach((x) => x.classList.toggle('active', x === b));
+        for (const k of ['gameday', 'courts', 'announce']) {
+          const p = document.getElementById(`gt-panel-${k}`);
+          if (p) p.hidden = k !== toolsTab;
+        }
+      };
+    });
+    // The Game day picker is shared by all three tabs — changing it
+    // re-renders the tools so the Announcement form shows that night's
+    // saved wording (or the defaults). The pick sticks via toolsSessionId.
+    const gtSession = document.getElementById('gt-session');
+    if (gtSession) {
+      gtSession.onchange = () => {
+        toolsSessionId = +gtSession.value;
+        renderAdminBody(leagues, league, me);
+      };
+    }
+
+    // ---- announcement banner (Game day tools → Announcement) ----
+    const annSave = document.getElementById('ann-save');
+    if (annSave) {
+      const annSid = () => +document.getElementById('gt-session').value;
+      const annSessionNow = () => l.sessions.find((s) => s.id === annSid());
+      const annStateLine = (on) => {
+        const s = annSessionNow();
+        return s ? `Announcement is ${on ? 'ON' : 'OFF'} for Session ${s.session_number} — ${fmtDateShort(s.starts_at)}.` : '';
+      };
+      const readAnnForm = () => {
+        const borderBtn = document.querySelector('[data-ann-border][aria-pressed="true"]');
+        const boxBtn = document.querySelector('[data-ann-box][aria-pressed="true"]');
+        return {
+          enabled: document.getElementById('ann-onoff').getAttribute('aria-checked') === 'true',
+          border: borderBtn ? borderBtn.dataset.annBorder : 'redwhite',
+          boxColor: boxBtn ? boxBtn.dataset.annBox : 'red',
+          kicker: document.getElementById('ann-kicker').value,
+          headline: document.getElementById('ann-headline').value,
+          details: document.getElementById('ann-details').value,
+          buttonText: document.getElementById('ann-button').value,
+          showButton: document.getElementById('ann-show-button').checked,
+        };
+      };
+      const saveAnnDraft = () => saveAnnouncementDraft(annSid(), readAnnForm());
+      const annOnOff = document.getElementById('ann-onoff');
+      const annState = document.getElementById('ann-state');
+      annOnOff.onclick = () => {
+        const on = annOnOff.getAttribute('aria-checked') !== 'true';
+        annOnOff.setAttribute('aria-checked', on ? 'true' : 'false');
+        if (annState) annState.textContent = annStateLine(on);
+        saveAnnDraft();
+      };
+      document.querySelectorAll('[data-ann-tpl]').forEach((b) => {
+        b.onclick = () => {
+          const t = ANNOUNCEMENT_TEMPLATES[b.dataset.annTpl];
+          if (!t) return;
+          document.querySelectorAll('[data-ann-border]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBorder === t.border ? 'true' : 'false'));
+          document.querySelectorAll('[data-ann-box]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBox === t.box ? 'true' : 'false'));
+          document.getElementById('ann-headline').value = t.headline;
+          document.getElementById('ann-details').value = t.details;
+          document.getElementById('ann-button').value = t.buttonText;
+          // A template turns the announcement on; the kicker is never changed.
+          if (annOnOff.getAttribute('aria-checked') !== 'true') {
+            annOnOff.setAttribute('aria-checked', 'true');
+            if (annState) annState.textContent = annStateLine(true);
+          }
+          saveAnnDraft();
+        };
+      });
+      document.querySelectorAll('[data-ann-border]').forEach((b) => {
+        b.onclick = () => {
+          document.querySelectorAll('[data-ann-border]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+          saveAnnDraft();
+        };
+      });
+      document.querySelectorAll('[data-ann-box]').forEach((b) => {
+        b.onclick = () => {
+          document.querySelectorAll('[data-ann-box]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+          saveAnnDraft();
+        };
+      });
+      ['ann-kicker', 'ann-headline', 'ann-details', 'ann-button'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', saveAnnDraft);
+      });
+      document.getElementById('ann-show-button').addEventListener('change', saveAnnDraft);
+      annSave.onclick = async () => {
+        const msg = document.getElementById('ann-msg');
+        try {
+          const r = await post(`/api/admin/leagues/${league.id}/sessions/${annSid()}/announcement`, readAnnForm());
+          clearAnnouncementDraft(annSid());
+          const savedText = r.announcement.enabled
+            ? 'Saved — players see it on the landing page now.'
+            : 'Saved, but switched off — players see the normal page.';
+          msg.textContent = savedText;
+          // Refresh the saved value the form shows, without losing the tab.
+          await renderAdminBody(leagues, league, me);
+          const m2 = document.getElementById('ann-msg');
+          if (m2) m2.textContent = savedText;
         } catch (e) { msg.textContent = e.message; }
       };
     }

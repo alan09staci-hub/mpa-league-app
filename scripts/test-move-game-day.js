@@ -40,6 +40,7 @@ const fmtDay = (d) => d; // dates are already YYYY-MM-DD
 const leagues = new Map();
 const sessions = [];
 const matches = [];
+const sessionPlayers = []; // { session_id, person_id, opted_in }
 let nextSessionId = 100;
 let nextMatchId = 1000;
 
@@ -104,6 +105,19 @@ const l9s2 = sessions.find((s) => s.id === L9[1]);
 l9s2.date = addDays(T, -1);
 l9s2.starts_at = zonedToUtc(l9s2.date, '18:30').toISOString();
 
+// League 10: all upcoming, for the opt-in rule (Alan, 2026-12-06) — a
+// move clears the opt-ins on the moved night and on every later night
+// that shifts with it, because a player who could make the old date may
+// not make the new one. An earlier night keeps its opt-ins, and another
+// league is untouched.
+const L10 = makeLeague(10, addDays(T, 6));
+const optIn = (sessionId, personId) => sessionPlayers.push({ session_id: sessionId, person_id: personId, opted_in: true });
+optIn(L10[0], 1); optIn(L10[0], 2); // Night 1 (earlier) — must survive
+optIn(L10[1], 1); optIn(L10[1], 2); optIn(L10[1], 3); // Night 2 (moved) — cleared
+optIn(L10[2], 1); optIn(L10[2], 2); // Night 3 (shifts) — cleared
+optIn(L10[3], 1); // Night 4 (shifts) — cleared
+optIn(L7[0], 9); // another league, never moved — untouched
+
 // ---- stubbed db + auth -----------------------------------------------------
 function norm(text) {
   return String(text).replace(/\s+/g, ' ').trim();
@@ -161,6 +175,14 @@ const pool = {
       const l = leagues.get(+params[1]);
       if (l) l.game_dates = params[0];
       return { rows: [], rowCount: l ? 1 : 0 };
+    }
+    if (sql === 'DELETE FROM session_players WHERE session_id = ANY($1)') {
+      const ids = new Set(params[0] || []);
+      const before = sessionPlayers.length;
+      for (let i = sessionPlayers.length - 1; i >= 0; i--) {
+        if (ids.has(sessionPlayers[i].session_id)) sessionPlayers.splice(i, 1);
+      }
+      return { rows: [], rowCount: before - sessionPlayers.length };
     }
     throw new Error('unhandled SQL in stub pool: ' + sql);
   },
@@ -291,6 +313,25 @@ const sessionByNumber = (leagueId, n) =>
   check(JSON.stringify(sessionDates(8)) === JSON.stringify(before8.map((d) => addDays(d, 1))),
     'upcoming move shifts every night by the same 1 day, got ' + JSON.stringify(sessionDates(8)));
 
+  // --- (f) a move clears the opt-ins on the moved night and every later
+  // night that shifts with it (Alan, 2026-12-06) -------------------------
+  // The opt-in does NOT carry over to a new date: a player who could make
+  // the old date may not make the new one, so they opt in again. An
+  // earlier night keeps its opt-ins, and another league is untouched.
+  const before10 = sessionDates(10);
+  const optedIn10 = (n) => sessionPlayers.filter((p) => p.session_id === L10[n - 1]).length;
+  check(optedIn10(1) === 2 && optedIn10(2) === 3 && optedIn10(3) === 2 && optedIn10(4) === 1,
+    'League 10 starts with opt-ins on Nights 1–4, got ' + [1, 2, 3, 4].map(optedIn10).join(','));
+  r = await req('PATCH', `/api/admin/leagues/10/sessions/${L10[1]}/date`, { gameDate: addDays(T, 14) });
+  check(r.status === 200, 'League 10 move succeeds, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(JSON.stringify(sessionDates(10)) === JSON.stringify([before10[0], ...before10.slice(1).map((d) => addDays(d, 1))]),
+    'League 10 move still shifts the moved night and every later night by 1 day, got ' + JSON.stringify(sessionDates(10)));
+  check(optedIn10(1) === 2, 'the earlier night (Night 1) keeps its 2 opt-ins, got ' + optedIn10(1));
+  check(optedIn10(2) === 0, 'the moved night (Night 2) has its opt-ins cleared, got ' + optedIn10(2));
+  check(optedIn10(3) === 0 && optedIn10(4) === 0, 'later nights that shifted (Nights 3–4) have their opt-ins cleared, got ' + optedIn10(3) + '/' + optedIn10(4));
+  check(sessionPlayers.filter((p) => p.session_id === L7[0]).length === 1,
+    'another league keeps its opt-ins');
+
   server.close();
 
   // --- server: the guard pins the new rule -------------------------------------
@@ -305,6 +346,10 @@ const sessionByNumber = (leagueId, n) =>
     'server checks the in_progress case explicitly');
   check(apiJs.includes('getMatches(pool, session.id)') && apiJs.includes("m.kind === 'match' && m.score1 != null"),
     'server decides "has scores" from getMatches, scored = match with a non-null score1');
+  check(apiJs.includes('DELETE FROM session_players WHERE session_id = ANY($1)'),
+    'server clears opt-ins for the moved and shifted nights on a move');
+  check(!apiJs.includes('Matches and opt-ins are keyed by session, so they move with the night.'),
+    'the old "opt-ins move with the night" comment is gone');
 
   // --- (e) client: the move dropdown includes in_progress, excludes completed --
   const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
@@ -316,6 +361,10 @@ const sessionByNumber = (leagueId, n) =>
     'move dropdown still renders from upcomingSessions with the Week/date label');
   check(appJs.includes('No upcoming game days to move.'),
     'the empty-list fallback stays as is');
+  check(appJs.includes('Opt-ins do not carry over: the move clears every opt-in on the moved night'),
+    'the move fine print tells Alan the opt-ins do not carry over');
+  check(appJs.includes('Opt-ins were cleared for the moved night'),
+    'the move summary tells Alan the opt-ins were cleared');
 
   console.log(`\n${count} MOVE-GAME-DAY CHECKS PASSED`);
   process.exit(0);
