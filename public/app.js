@@ -2066,6 +2066,7 @@ async function renderStandingsTab(league, sessions, currentSessionId, id) {
     <div class="rule-box">This league has a <strong>20%</strong> Max Movement Rule.<br>
       Max Movement per player this week is <strong>${mm}</strong>.<br>
       Absent players <strong>CANNOT</strong> move up.<br>
+      A player who misses and carries a miss penalty drops the full Max Movement places.<br>
       <span class="muted">Miss penalty: 1st miss free, 2nd miss 2.5 points off E/P Diff%, 3rd 5.0, each further miss +2.5.
       Only sessions after joining the roster count.</span></div>
     <div class="footer-box">

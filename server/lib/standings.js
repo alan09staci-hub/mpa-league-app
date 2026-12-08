@@ -17,20 +17,27 @@
 //   player's rank without stranding someone). A player who played
 //   takes a rank inside [previous - maxMove, previous + maxMove]. A
 //   player who sat out takes a rank inside [previous, previous +
-//   maxMove] — absent players CANNOT move up. A newcomer with no
-//   previous rank starts at the bottom (roster size n): if they played,
-//   they take a rank inside [n - maxMove, n] — at most maxMove spots
-//   up from the bottom in their first night, widened only so every
-//   played newcomer fits when there are more of them than the window
-//   holds; if they sat out, their window is unconstrained and they
-//   land at the bottom naturally.
+//   maxMove] — absent players CANNOT move up — unless they carry a
+//   miss penalty (missed 2 or more nights), in which case they take a
+//   rank inside [previous + maxMove, n]: the enforced drop, at least
+//   maxMove places down, on top of the points penalty. A first miss
+//   (missed 1, no points penalty) keeps [previous, previous +
+//   maxMove] and stays free. A newcomer with no previous rank starts
+//   at the bottom (roster size n): if they played, they take a rank
+//   inside [n - maxMove, n] — at most maxMove spots up from the bottom
+//   in their first night, widened only so every played newcomer fits
+//   when there are more of them than the window holds; if they sat
+//   out, their window is unconstrained and they land at the bottom
+//   naturally.
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
-//   spots, otherwise N — absent players, blocked players, and
-//   newcomers who did not move the max are all N. A newcomer who
-//   played is measured from the bottom (n): moved exactly maxMove
-//   spots up from the bottom is Y, otherwise N. With fewer than 5
-//   opted in, maxMove is 0 and the standings are exactly the previous
-//   ranking.
+//   spots from their previous rank, otherwise N. A player who played
+//   and an absent player who was enforced-dropped (missed 2 or more)
+//   are both measured that way — an absent player who drops the full
+//   maxMove shows Y. A first-miss absent player is N, as is a
+//   newcomer who sat out. A newcomer who played is measured from the
+//   bottom (n): moved exactly maxMove spots up from the bottom is Y,
+//   otherwise N. With fewer than 5 opted in, maxMove is 0 and the
+//   standings are exactly the previous ranking.
 //   First game night seeding: by DUPR rating, highest to lowest, until
 //   the first session is completed; then E/P governs. The seed order is
 //   also the "Previous" rank for the first completed night (there is no
@@ -232,11 +239,15 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // the players after them (Kuhn feasibility over the remaining
   // windows). Played players window [previous - maxMove, previous +
   // maxMove]; sat-out players window [previous, previous + maxMove] —
-  // absent players CANNOT move up. A newcomer with no previous rank
-  // (mid-season joiner with no starting rank) starts at the bottom:
-  // if they played, their window is [n - maxMove, n] — at most maxMove
-  // spots up from the bottom in their first night; if they sat out,
-  // their window is unconstrained and they land at the bottom
+  // absent players CANNOT move up — unless they carry a miss penalty
+  // (missed 2 or more), in which case the window is [previous +
+  // maxMove, n]: the enforced drop, at least maxMove places down, on
+  // top of the points penalty (a first miss keeps [previous,
+  // previous + maxMove] and stays free). A newcomer with no previous
+  // rank (mid-season joiner with no starting rank) starts at the
+  // bottom: if they played, their window is [n - maxMove, n] — at most
+  // maxMove spots up from the bottom in their first night; if they
+  // sat out, their window is unconstrained and they land at the bottom
   // naturally (a narrow bottom window shared by several sat-out
   // newcomers would break the complete matching). A joiner placed by
   // hand has a previous rank (their start rank), so their window
@@ -273,6 +284,22 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       }
       const cands = [];
       for (let x = newcomerLo; x <= n; x++) cands.push(x);
+      return cands;
+    }
+    if (!played && r.missed >= 2) {
+      // Enforced drop: an absent player carrying a miss penalty
+      // (2nd miss or later, so missPenalty > 0) drops at least
+      // maxMove places — window [previous + maxMove, n], the lower
+      // bound capped at the roster bottom so a player near the
+      // bottom still has a rank to take. The greedy assignment
+      // takes the smallest available rank in the window, so in
+      // practice they land at previous + maxMove unless that rank
+      // is already taken, in which case they take the next
+      // available lower rank. They can never stay at their
+      // previous rank and never move up.
+      const lo = Math.min(n, r.previous + maxMove);
+      const cands = [];
+      for (let x = lo; x <= n; x++) cands.push(x);
       return cands;
     }
     const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
@@ -324,22 +351,35 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     }
   }
   // Max Mvmt flag — Yes or No only. 'Y' when the player moved exactly
-  // maxMove spots from their previous rank; 'N' otherwise. Absent
-  // players, blocked players, and newcomers who did not move the max
-  // are all 'N' — nobody who did not move the maximum gets a Yes, and
-  // there is no asterisk and no blank. A newcomer with no previous
-  // rank is measured from the bottom (roster size n): a played
-  // newcomer who climbed exactly maxMove spots up from the bottom is
-  // 'Y', otherwise 'N'; a newcomer who did not play is 'N'.
+  // maxMove spots from their previous rank; 'N' otherwise. A player
+  // who played and an absent player who was enforced-dropped (missed
+  // 2 or more) are both measured that way — an absent player who
+  // drops the full maxMove shows Y. A first-miss absent player is
+  // always N (the enforced drop does not apply and a coincidental
+  // full-maxMove drift is not credited), as is a newcomer who sat
+  // out. A newcomer with no previous rank who played is measured
+  // from the bottom (roster size n): climbed exactly maxMove spots
+  // up from the bottom is 'Y', otherwise 'N'. There is no asterisk
+  // and no blank.
   for (const r of rows) {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    if (!played) {
+    if (r.previous == null) {
+      // Newcomer: played -> measured from the bottom (n); sat out -> N.
+      if (!played) {
+        r.maxMvmt = 'N';
+        continue;
+      }
+      r.maxMvmt = Math.abs(r.rank - n) === maxMove ? 'Y' : 'N';
+      continue;
+    }
+    if (!played && r.missed < 2) {
+      // First miss (free): absent players are N, as before.
       r.maxMvmt = 'N';
       continue;
     }
-    const anchor = r.previous == null ? n : r.previous;
-    const finalMove = r.rank - anchor;
-    r.maxMvmt = Math.abs(finalMove) === maxMove ? 'Y' : 'N';
+    // Played, or absent with an enforced drop (missed >= 2): Y when
+    // the rank moved exactly maxMove spots from the previous rank.
+    r.maxMvmt = Math.abs(r.rank - r.previous) === maxMove ? 'Y' : 'N';
   }
 
   rows.sort((a, b) => a.rank - b.rank);

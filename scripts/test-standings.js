@@ -11,17 +11,23 @@
 //   the windows force it. A player who played has the ranks inside
 //   [previous - maxMove, previous + maxMove]; a player who sat out has
 //   the ranks inside [previous, previous + maxMove] — absent players
-//   CANNOT move up. A newcomer with no previous rank starts at the
-//   bottom (roster size n): if they played, their window is
+//   CANNOT move up — unless they carry a miss penalty (missed 2 or
+//   more), in which case their window is [previous + maxMove, n]:
+//   the enforced drop, at least maxMove places down, on top of the
+//   2.5-point penalty (a first miss keeps [previous, previous +
+//   maxMove] and stays free). A newcomer with no previous rank starts
+//   at the bottom (roster size n): if they played, their window is
 //   [n - maxMove, n] — at most maxMove spots up from the bottom in
 //   their first night; if they sat out, their window is unconstrained
 //   and they land at the bottom naturally. Raw order is E/P Diff% -
 //   Penalty desc, wins desc, previous rank asc, DUPR desc, name asc.
 //   The Max Mvmt flag is 'Y' for a player who moved exactly maxMove
-//   spots, otherwise 'N' — absent players, blocked players, and
-//   newcomers who did not move the max are all 'N'; a newcomer who
-//   played is measured from the bottom (n). No '*' and no null after
-//   a night completes.
+//   spots from their previous rank, otherwise 'N' — a player who
+//   played and an absent player who was enforced-dropped are both
+//   measured that way (an absent player who drops the full maxMove
+//   shows Y); a first-miss absent player is N, as is a newcomer who
+//   sat out; a newcomer who played is measured from the bottom (n).
+//   No '*' and no null after a night completes.
 //   Night 1 fixture is the real Night 1 (Thu Dec 3, league 5, Session 9):
 //   44 on the roster, 27 played, 33 scored games, snapshot empty so the
 //   seed order (DUPR desc, name asc) is the Previous baseline.
@@ -819,6 +825,13 @@ function night1Rows(opts) {
   const windowOf = (r) => {
     if (r.previous == null) return Array.from({ length: N }, (_, i) => i + 1);
     const played = NIGHT1_ATTENDEES.has(r.person_id);
+    if (!played && r.missed >= 2) {
+      // Enforced drop (missed 2+): window [previous + MAXMOVE, N].
+      const lo = Math.min(N, r.previous + MAXMOVE);
+      const out = [];
+      for (let x = lo; x <= N; x++) out.push(x);
+      return out;
+    }
     const lo = played ? Math.max(1, r.previous - MAXMOVE) : r.previous;
     const hi = Math.min(N, r.previous + MAXMOVE);
     const out = [];
@@ -951,6 +964,162 @@ function night1Rows(opts) {
     `seed-36 player with start_rank 14 reads Previous 14, got ${lauraPam.previous}`);
   check(lauraPam.rank >= 14 && lauraPam.rank <= 16,
     `seed-36 player placed at 14 ranks inside sitter window [14,16], got ${lauraPam.rank}`);
+}
+
+// ---- (k) Enforced drop: a 2nd miss costs 2.5 points AND a 4-place drop -
+// Alan, 2026-12-07: missing should cost the 2.5 points AND an enforced
+// rank drop. An absent player carrying a miss penalty (missed 2 or
+// more) drops at least maxMove places — window [previous + maxMove, n]
+// — on top of the points penalty. A first miss stays free (window
+// [previous, previous + maxMove], no enforced drop). A player who
+// PLAYED the latest night keeps [previous - maxMove, previous +
+// maxMove] even with missed >= 2 from earlier nights.
+{
+  const mk = (id, name, dupr) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  // Fixture 1 (maxMove 4): 24 players, 3 completed sessions, latest
+  // has 20 attendees -> maxMove is 4. Sitter2 (prev 10) played
+  // session 1 (4 wins, 15-0, E/P 100%) and missed sessions 2 and 3
+  // — missed 2, absent in the latest night, so the enforced drop
+  // applies: window [14, 24]. Her raw score (97.5) is the best in
+  // the room, so without the enforced drop she would take rank 10;
+  // with it she takes 14. Sitter1 (prev 12) played sessions 1 and 2
+  // and missed only session 3 — missed 1, first miss free, window
+  // [12, 16], NOT forced to 16.
+  const roster = [];
+  for (let i = 1; i <= 24; i++) {
+    roster.push(mk(i, i === 10 ? 'Sitter2' : i === 12 ? 'Sitter1' : `F${i}`, null));
+  }
+  const s1 = {
+    id: 1, date: '2026-12-03', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
+    matches: [
+      match(10, 1, 15, 0), match(10, 2, 15, 0), match(10, 3, 15, 0), match(10, 4, 15, 0),
+    ],
+  };
+  const s2 = {
+    id: 2, date: '2026-12-07', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
+    matches: [],
+  };
+  const s3 = {
+    id: 3, date: '2026-12-10', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24]),
+    matches: [],
+  };
+  const prev = new Map();
+  for (let i = 1; i <= 24; i++) prev.set(i, i);
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3],
+    prevSnapshot: prev, latestCompleted: s3, latestCompletedAttendees: null,
+  });
+  const by = byName(rows);
+  // (a) Sitter2: 2nd miss, absent, prev 10 -> rank 14 (prev + maxMove).
+  const s2r = by['Sitter2'];
+  check(s2r.missed === 2, `Sitter2 missed ${s2r.missed}, want 2`);
+  check(s2r.missPenalty === 2.5, `Sitter2 missPenalty ${s2r.missPenalty}, want 2.5`);
+  check(s2r.score === 97.5, `Sitter2 score ${s2r.score}, want 97.5 (100 E/P - 2.5 penalty)`);
+  check(s2r.rank === 14, `Sitter2 rank ${s2r.rank}, want 14 (prev 10 + maxMove 4, enforced drop)`);
+  check(s2r.maxMvmt === 'Y', `Sitter2 dropped exactly 4, flagged ${s2r.maxMvmt}, want Y`);
+  // (b) Sitter1: 1st miss, free, prev 12 -> stays at 12, NOT forced to 16.
+  const s1r = by['Sitter1'];
+  check(s1r.missed === 1, `Sitter1 missed ${s1r.missed}, want 1`);
+  check(s1r.missPenalty === 0, `Sitter1 missPenalty ${s1r.missPenalty}, want 0 (first miss free)`);
+  check(s1r.rank === 12, `Sitter1 rank ${s1r.rank}, want 12 (first miss, NOT forced to 16)`);
+  check(s1r.maxMvmt === 'N', `Sitter1 stayed put, flagged ${s1r.maxMvmt}, want N`);
+  // (e) Every flag is Y or N.
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
+{
+  // (c) A player who PLAYED the latest night keeps the played window
+  // even with missed >= 2 from earlier nights — no enforced drop.
+  // 12 players, 3 completed sessions, latest has 10 attendees ->
+  // maxMove is 2. Played2 (prev 8) missed sessions 1 and 2 and
+  // played session 3 (4 wins, 15-0, E/P 100%, score 97.5 after the
+  // 2.5 penalty). His window is [6, 10]; the enforced window would
+  // have been [10, 12]. He takes rank 6 — he moved UP, which the
+  // enforced drop forbids — proving no enforced drop applied.
+  const mk = (id, name) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const roster = [];
+  for (let i = 1; i <= 12; i++) {
+    roster.push(mk(i, i === 8 ? 'Played2' : `F${i}`));
+  }
+  const s1 = {
+    id: 1, date: '2026-12-03', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]),
+    matches: [],
+  };
+  const s2 = {
+    id: 2, date: '2026-12-07', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]),
+    matches: [],
+  };
+  const s3 = {
+    id: 3, date: '2026-12-10', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    matches: [
+      match(8, 1, 15, 0), match(8, 2, 15, 0), match(8, 3, 15, 0), match(8, 4, 15, 0),
+    ],
+  };
+  const prev = new Map();
+  for (let i = 1; i <= 12; i++) prev.set(i, i);
+  const rows = computeStandings({
+    league: { id: 1, max_players: 36 }, roster, sessions: [s1, s2, s3],
+    prevSnapshot: prev, latestCompleted: s3, latestCompletedAttendees: null,
+  });
+  const by = byName(rows);
+  const p2 = by['Played2'];
+  check(p2.missed === 2, `Played2 missed ${p2.missed}, want 2`);
+  check(p2.missPenalty === 2.5, `Played2 missPenalty ${p2.missPenalty}, want 2.5`);
+  check(p2.score === 97.5, `Played2 score ${p2.score}, want 97.5 (100 E/P - 2.5 penalty)`);
+  check(p2.rank >= 6 && p2.rank <= 10,
+    `Played2 rank ${p2.rank} is inside the played window [6,10]`);
+  check(p2.rank < 10,
+    `Played2 rank ${p2.rank} is below the enforced floor 10 — no enforced drop (he moved up)`);
+  check(p2.maxMvmt === 'Y', `Played2 moved exactly 2, flagged ${p2.maxMvmt}, want Y`);
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
+{
+  // (d) Night 1 is unchanged for players who played. Night 1 has a
+  // single completed session, so no player can have missed >= 2 and
+  // the enforced drop cannot fire — the table is provably unchanged.
+  // Section (a) already asserts the full Night 1 table; here we
+  // spot-check the played players' ranks against it.
+  const rows = night1Rows();
+  const by = byName(rows);
+  for (const r of rows) {
+    check(r.missed <= 1, `${r.name} missed ${r.missed}, want <= 1 (Night 1, one session)`);
+  }
+  const playedRanks = {
+    'Wilson Hulett': 1, 'Zell Ellerson': 2, 'Oscar Godinez': 3, 'Justin Johnson': 4,
+    'Parker Goss': 5, 'Sydnee Dalton': 6, 'Karl Benzio': 7, 'Ryley McCoy': 8,
+    'Dawn Smith': 9, 'Stew Merdian': 10, 'Alan Cortez': 12, 'Bryan Pantoja': 13,
+    'Lisa Demott': 17, 'Michael Lane Wear': 19, 'Kimberly Johnson': 21,
+    'Jamie Lowery': 22, 'JJ Collins': 24, 'Griffin Dunn': 37,
+  };
+  for (const [name, rank] of Object.entries(playedRanks)) {
+    check(by[name].rank === rank,
+      `Night 1 ${name} rank ${by[name].rank}, want ${rank} (fix did not move a played player)`);
+  }
 }
 
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
