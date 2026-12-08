@@ -1099,6 +1099,66 @@ function night1Rows(opts) {
   }
 }
 {
+  // (k2) Low-score enforced drop: the drop is EXACTLY maxMove even
+  // when the absent player carries the lowest raw score and the
+  // greedy would process them last. Regression for Night 2 live
+  // (2026-12-07): a wide window [previous + maxMove, n] let Seth
+  // Berl (prev 11, E/P 0, score -2.5) fall to 40th instead of 15th,
+  // because the greedy processes the lowest score last and the
+  // smallest free rank in that wide window was the bottom of the
+  // table. The enforced drop is placed FIRST, at exactly previous +
+  // maxMove, so a low score cannot drag it down. LowSitter (prev 10)
+  // has no matches at all (E/P 0, score -2.5, processed last) and
+  // must still land at 14 — not the bottom. Without the first pass
+  // she would land near the bottom (a filler with prev 18 takes
+  // rank 14 before she is processed).
+  const mk = (id, name) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const roster = [];
+  for (let i = 1; i <= 24; i++) {
+    roster.push(mk(i, i === 10 ? 'LowSitter' : `F${i}`));
+  }
+  const s1 = {
+    id: 1, date: '2026-12-03', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
+    matches: [],
+  };
+  const s2 = {
+    id: 2, date: '2026-12-07', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
+    matches: [],
+  };
+  const s3 = {
+    id: 3, date: '2026-12-10', status: 'completed',
+    attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24]),
+    matches: [],
+  };
+  const prev = new Map();
+  for (let i = 1; i <= 24; i++) prev.set(i, i);
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3],
+    prevSnapshot: prev, latestCompleted: s3, latestCompletedAttendees: null,
+  });
+  const by = byName(rows);
+  const low = by['LowSitter'];
+  check(low.missed === 2, `LowSitter missed ${low.missed}, want 2`);
+  check(low.missPenalty === 2.5, `LowSitter missPenalty ${low.missPenalty}, want 2.5`);
+  check(low.score === -2.5, `LowSitter score ${low.score}, want -2.5 (E/P 0 - 2.5 penalty)`);
+  check(low.rank === 14, `LowSitter rank ${low.rank}, want 14 (prev 10 + maxMove 4, exact drop — not the bottom)`);
+  check(low.maxMvmt === 'Y', `LowSitter dropped exactly 4, flagged ${low.maxMvmt}, want Y`);
+  check(
+    rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+      Array.from({ length: 24 }, (_, i) => i + 1).join(','),
+    'ranks are a permutation of 1..24'
+  );
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
+{
   // (d) Night 1 is unchanged for players who played. Night 1 has a
   // single completed session, so no player can have missed >= 2 and
   // the enforced drop cannot fire — the table is provably unchanged.

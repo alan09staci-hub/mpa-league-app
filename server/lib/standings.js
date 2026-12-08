@@ -18,14 +18,16 @@
 //   takes a rank inside [previous - maxMove, previous + maxMove]. A
 //   player who sat out takes a rank inside [previous, previous +
 //   maxMove] — absent players CANNOT move up — unless they carry a
-//   miss penalty (missed 2 or more nights), in which case they take a
-//   rank inside [previous + maxMove, n]: the enforced drop, at least
-//   maxMove places down, on top of the points penalty. A first miss
-//   (missed 1, no points penalty) keeps [previous, previous +
-//   maxMove] and stays free. A newcomer with no previous rank starts
-//   at the bottom (roster size n): if they played, they take a rank
-//   inside [n - maxMove, n] — at most maxMove spots up from the bottom
-//   in their first night, widened only so every played newcomer fits
+//   miss penalty (missed 2 or more nights), in which case the
+//   enforced drop applies: they are placed first, each at exactly
+//   previous + maxMove (capped at the roster bottom n), before the
+//   greedy loop runs for everyone else — the drop is exactly maxMove
+//   places, on top of the points penalty. A first miss (missed 1, no
+//   points penalty) keeps [previous, previous + maxMove] and stays
+//   free. A newcomer with no previous rank starts at the bottom
+//   (roster size n): if they played, they take a rank inside
+//   [n - maxMove, n] — at most maxMove spots up from the bottom in
+//   their first night, widened only so every played newcomer fits
 //   when there are more of them than the window holds; if they sat
 //   out, their window is unconstrained and they land at the bottom
 //   naturally.
@@ -240,10 +242,17 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // windows). Played players window [previous - maxMove, previous +
   // maxMove]; sat-out players window [previous, previous + maxMove] —
   // absent players CANNOT move up — unless they carry a miss penalty
-  // (missed 2 or more), in which case the window is [previous +
-  // maxMove, n]: the enforced drop, at least maxMove places down, on
-  // top of the points penalty (a first miss keeps [previous,
-  // previous + maxMove] and stays free). A newcomer with no previous
+  // (missed 2 or more), in which case the enforced drop applies: they
+  // are placed FIRST, each at exactly previous + maxMove (capped at
+  // the roster bottom n), before the greedy loop runs for everyone
+  // else. The drop is exactly maxMove places — not "at least maxMove,
+  // possibly to the bottom." A wide window [previous + maxMove, n]
+  // does NOT do this: an absent player carries the lowest raw score
+  // (E/P 0 minus the penalty), so the greedy processes them last and
+  // the smallest free rank in that wide window is the bottom of the
+  // table, not previous + maxMove (Seth Berl, prev 11, landed 40th
+  // instead of 15th on Night 2). A first miss keeps [previous,
+  // previous + maxMove] and stays free. A newcomer with no previous
   // rank (mid-season joiner with no starting rank) starts at the
   // bottom: if they played, their window is [n - maxMove, n] — at most
   // maxMove spots up from the bottom in their first night; if they
@@ -288,19 +297,13 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     }
     if (!played && r.missed >= 2) {
       // Enforced drop: an absent player carrying a miss penalty
-      // (2nd miss or later, so missPenalty > 0) drops at least
-      // maxMove places — window [previous + maxMove, n], the lower
-      // bound capped at the roster bottom so a player near the
-      // bottom still has a rank to take. The greedy assignment
-      // takes the smallest available rank in the window, so in
-      // practice they land at previous + maxMove unless that rank
-      // is already taken, in which case they take the next
-      // available lower rank. They can never stay at their
-      // previous rank and never move up.
-      const lo = Math.min(n, r.previous + maxMove);
-      const cands = [];
-      for (let x = lo; x <= n; x++) cands.push(x);
-      return cands;
+      // (2nd miss or later, so missPenalty > 0) drops exactly
+      // maxMove places — their rank is exactly previous + maxMove
+      // (capped at the roster bottom). They are placed in a first
+      // pass before the greedy loop (see below); this window is
+      // the single target rank so the feasibility check treats it
+      // as fixed.
+      return [Math.min(n, r.previous + maxMove)];
     }
     const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
     const hi = Math.min(n, r.previous + maxMove);
@@ -328,10 +331,39 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     return true;
   };
   const taken = new Set();
+  // Pass 1 — enforced drop. An absent player carrying a miss penalty
+  // (missed 2 or more) is placed FIRST, each at exactly previous +
+  // maxMove (capped at the roster bottom), before the greedy loop.
+  // Previous ranks are unique, so the targets are unique too —
+  // except when two players both cap at the bottom rank n, in which
+  // case the later one takes the next free rank below the target.
+  // Reserving these ranks up front keeps higher-raw players from
+  // taking them, which is what the wide window could not do: an
+  // absent player carries the lowest raw score, so the greedy
+  // processes them last and the smallest free rank in [previous +
+  // maxMove, n] is the bottom of the table.
+  const isEnforced = (r) => {
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    return r.previous != null && !played && r.missed >= 2;
+  };
+  for (const r of rows) {
+    if (!isEnforced(r)) continue;
+    let target = Math.min(n, r.previous + maxMove);
+    while (target <= n && taken.has(target)) target++;
+    if (target > n) {
+      throw new Error(
+        `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+      );
+    }
+    r.rank = target;
+    taken.add(target);
+  }
+  // Pass 2 — greedy in raw order for everyone else.
   for (let i = 0; i < rows.length; i++) {
     // rows are in raw order here.
     const r = rows[i];
-    const rest = rows.slice(i + 1);
+    if (r.rank != null) continue; // placed in Pass 1
+    const rest = rows.slice(i + 1).filter((x) => x.rank == null);
     let placed = false;
     for (const rank of windowOf(r)) {
       if (taken.has(rank)) continue;
