@@ -667,6 +667,70 @@ const ANNOUNCEMENT_TEMPLATES = {
   reminder: { border: 'greengold', box: 'green', headline: '✅ Opt-in for Night 2 closes at 3:30 PM', details: 'Tap your name on the game day page to get in. Groups and courts are set once the deadline passes.', buttonText: 'Opt in now' },
   good: { border: 'greengold', box: 'green', headline: '🎉 We are playing tonight — see you at 6:30 PM', details: 'Weather cleared up and the courts are dry. Night 2 is on as scheduled at the YMCA.', buttonText: 'View game day' },
 };
+// Wording variations per template — the "Wording" dropdown in the
+// Announcement tool. The first entry of each list is "Standard" and is
+// exactly the template's own words (tapping a pill fills Standard), so
+// a pill and its Standard wording always agree. Picking another
+// variation fills headline + details + button (never the kicker) and
+// applies the template's border + box. The night numbers are the
+// templates' own hardcoded ones — Alan edits the night by hand, as
+// with the templates themselves.
+const ANNOUNCEMENT_WORDINGS = {
+  rain: [
+    { label: 'Standard', headline: ANNOUNCEMENT_TEMPLATES.rain.headline, details: ANNOUNCEMENT_TEMPLATES.rain.details, buttonText: ANNOUNCEMENT_TEMPLATES.rain.buttonText },
+    { label: 'Short', headline: '🌧 Tonight is cancelled — rain', details: 'No games tonight. Watch here for the new date.', buttonText: 'View game day' },
+    { label: 'Friendly', headline: '🌧 Rained out tonight — sorry, folks', details: "Courts are too wet to play. We'll post the new date here as soon as it's set.", buttonText: 'View game day' },
+  ],
+  delay: [
+    { label: 'Standard', headline: ANNOUNCEMENT_TEMPLATES.delay.headline, details: ANNOUNCEMENT_TEMPLATES.delay.details, buttonText: ANNOUNCEMENT_TEMPLATES.delay.buttonText },
+    { label: 'Short', headline: '⏰ Delayed start — 7:30 PM', details: 'Courts are drying. Arrive by 7:15 PM.', buttonText: 'View game day' },
+    { label: 'Friendly', headline: "⏰ We're starting late tonight", details: 'Games begin at 7:30 PM so the courts can dry. Please arrive by 7:15 PM.', buttonText: 'View game day' },
+  ],
+  moved: [
+    { label: 'Standard', headline: ANNOUNCEMENT_TEMPLATES.moved.headline, details: ANNOUNCEMENT_TEMPLATES.moved.details, buttonText: ANNOUNCEMENT_TEMPLATES.moved.buttonText },
+    { label: 'Short', headline: '📅 Night 3 moved to Thursday', details: 'Opt-in is cleared — sign up again for the new date. Same time, 6:30 PM.', buttonText: 'View game day' },
+    { label: 'Friendly', headline: '📅 New date for Night 3 — Thursday', details: "You'll need to opt in again for Thursday. Same time and place.", buttonText: 'View game day' },
+  ],
+  reminder: [
+    { label: 'Standard', headline: ANNOUNCEMENT_TEMPLATES.reminder.headline, details: ANNOUNCEMENT_TEMPLATES.reminder.details, buttonText: ANNOUNCEMENT_TEMPLATES.reminder.buttonText },
+    { label: 'Last call', headline: '⏰ Last call — opt-in closes at 3:30 PM', details: "Get in now for tonight at 6:30, or you'll miss it.", buttonText: 'Opt in now' },
+    { label: 'Friendly', headline: '🎉 Night 3 is tonight — are you in?', details: 'Opt in by 3:30 PM to play at 6:30. Tap your name on the game day page.', buttonText: 'Count me in' },
+    { label: 'Simple', headline: 'Night 3 opt-in is open', details: 'Tap your name to get in for tonight. Closes at 3:30 PM.', buttonText: 'Opt in' },
+  ],
+  good: [
+    { label: 'Standard', headline: ANNOUNCEMENT_TEMPLATES.good.headline, details: ANNOUNCEMENT_TEMPLATES.good.details, buttonText: ANNOUNCEMENT_TEMPLATES.good.buttonText },
+    { label: 'Short', headline: "🎉 We're playing tonight!", details: 'Courts are dry. See you at 6:30 PM.', buttonText: 'View game day' },
+    { label: 'Friendly', headline: '🎉 Game on tonight — see you at 6:30', details: 'Weather cleared and the courts are dry. Night 2 is on as scheduled.', buttonText: 'View game day' },
+  ],
+};
+// Which template a form state belongs to: the one the draft remembers,
+// else the template whose words it matches exactly, else the one whose
+// border + box it matches, else rain. Used to set the Wording dropdown
+// when the form is rendered from a saved announcement or the defaults.
+function announcementTemplateKeyFor(state) {
+  if (!state) return 'rain';
+  if (state.template && ANNOUNCEMENT_TEMPLATES[state.template]) return state.template;
+  for (const key of Object.keys(ANNOUNCEMENT_TEMPLATES)) {
+    const t = ANNOUNCEMENT_TEMPLATES[key];
+    if (state.headline === t.headline && state.details === t.details && state.buttonText === t.buttonText) return key;
+  }
+  for (const key of Object.keys(ANNOUNCEMENT_TEMPLATES)) {
+    const t = ANNOUNCEMENT_TEMPLATES[key];
+    if (state.border === t.border && state.boxColor === t.box) return key;
+  }
+  return 'rain';
+}
+// Apply one wording variation to a form state (the shape readAnnForm
+// returns). Border + box come from the template; the kicker is never
+// touched. An unknown template or label falls back to that template's
+// Standard wording. Returns a new object.
+function announcementWithWording(state, tplKey, wordingLabel) {
+  const t = ANNOUNCEMENT_TEMPLATES[tplKey];
+  const list = ANNOUNCEMENT_WORDINGS[tplKey] || [];
+  const w = list.find((x) => x.label === wordingLabel) || list[0];
+  if (!t || !w) return state;
+  return { ...state, template: tplKey, wording: w.label, border: t.border, boxColor: t.box, headline: w.headline, details: w.details, buttonText: w.buttonText };
+}
 // The form's starting point for a night that never had an announcement:
 // ON, red & white border, red box, the rain-cancellation wording. The
 // kicker is the league's name.
@@ -735,6 +799,9 @@ function announcementToolsHtml(league, session) {
   const saved = session.announcement || null;
   const cur = loadAnnouncementDraft(session.id) || saved || announcementDefaults(league ? league.name : '');
   const on = cur.enabled !== false;
+  const curTpl = announcementTemplateKeyFor(cur);
+  const curWordings = ANNOUNCEMENT_WORDINGS[curTpl] || [];
+  const curWording = (cur.wording && curWordings.some((w) => w.label === cur.wording)) ? cur.wording : (curWordings[0] ? curWordings[0].label : 'Standard');
   return `
   <div class="ann-tools">
     <div class="ann-switchrow">
@@ -750,6 +817,10 @@ function announcementToolsHtml(league, session) {
         <button type="button" class="ann-tpl" data-ann-tpl="reminder">✅ Opt-in reminder</button>
         <button type="button" class="ann-tpl" data-ann-tpl="good">🎉 Good news</button>
       </div>
+      <label class="ann-wording-label" for="ann-wording">Wording</label>
+      <select id="ann-wording" data-ann-tpl="${curTpl}">
+        ${curWordings.map((w) => `<option value="${esc(w.label)}"${w.label === curWording ? ' selected' : ''}>${esc(w.label)}</option>`).join('')}
+      </select>
     </div>
     <div class="ann-group"><span class="ann-glabel">1 · Border stripe — around the whole page</span>
       <div class="ann-swatches">
@@ -5113,6 +5184,7 @@ async function renderAdminBody(leagues, league, me) {
         const s = annSessionNow();
         return s ? `Announcement is ${on ? 'ON' : 'OFF'} for Session ${s.session_number} — ${fmtDateShort(s.starts_at)}.` : '';
       };
+      const annWordingSel = document.getElementById('ann-wording');
       const readAnnForm = () => {
         const borderBtn = document.querySelector('[data-ann-border][aria-pressed="true"]');
         const boxBtn = document.querySelector('[data-ann-box][aria-pressed="true"]');
@@ -5125,6 +5197,11 @@ async function renderAdminBody(leagues, league, me) {
           details: document.getElementById('ann-details').value,
           buttonText: document.getElementById('ann-button').value,
           showButton: document.getElementById('ann-show-button').checked,
+          // Which template + wording the form is on. Saved into the
+          // draft so a re-render keeps the dropdown in place; the save
+          // endpoint ignores these two fields.
+          template: annWordingSel && annWordingSel.dataset.annTpl ? annWordingSel.dataset.annTpl : undefined,
+          wording: annWordingSel ? annWordingSel.value : undefined,
         };
       };
       const saveAnnDraft = () => saveAnnouncementDraft(annSid(), readAnnForm());
@@ -5136,23 +5213,51 @@ async function renderAdminBody(leagues, league, me) {
         if (annState) annState.textContent = annStateLine(on);
         saveAnnDraft();
       };
+      // Wording dropdown: one set of wordings per template. Picking a
+      // variation fills headline + details + button and the template's
+      // border + box; the kicker is never touched. The pick is saved in
+      // the draft (via readAnnForm's template/wording) so a re-render
+      // keeps the dropdown on the same template + wording. Hand-editing
+      // the words after picking a variation leaves the dropdown alone.
+      const annPopulateWording = (tplKey, label) => {
+        if (!annWordingSel) return;
+        const list = ANNOUNCEMENT_WORDINGS[tplKey] || [];
+        annWordingSel.innerHTML = list.map((w) => `<option value="${esc(w.label)}">${esc(w.label)}</option>`).join('');
+        annWordingSel.dataset.annTpl = tplKey;
+        const pick = list.find((w) => w.label === label) || list[0];
+        if (pick) annWordingSel.value = pick.label;
+      };
+      const annFillWording = (tplKey, label) => {
+        const next = announcementWithWording(readAnnForm(), tplKey, label);
+        document.querySelectorAll('[data-ann-border]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBorder === next.border ? 'true' : 'false'));
+        document.querySelectorAll('[data-ann-box]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBox === next.box ? 'true' : 'false'));
+        document.getElementById('ann-headline').value = next.headline;
+        document.getElementById('ann-details').value = next.details;
+        document.getElementById('ann-button').value = next.buttonText;
+        if (annWordingSel) {
+          annWordingSel.dataset.annTpl = tplKey;
+          annWordingSel.value = next.wording;
+        }
+        // A template turns the announcement on; the kicker is never changed.
+        if (annOnOff.getAttribute('aria-checked') !== 'true') {
+          annOnOff.setAttribute('aria-checked', 'true');
+          if (annState) annState.textContent = annStateLine(true);
+        }
+        saveAnnDraft();
+      };
       document.querySelectorAll('[data-ann-tpl]').forEach((b) => {
         b.onclick = () => {
-          const t = ANNOUNCEMENT_TEMPLATES[b.dataset.annTpl];
-          if (!t) return;
-          document.querySelectorAll('[data-ann-border]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBorder === t.border ? 'true' : 'false'));
-          document.querySelectorAll('[data-ann-box]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.annBox === t.box ? 'true' : 'false'));
-          document.getElementById('ann-headline').value = t.headline;
-          document.getElementById('ann-details').value = t.details;
-          document.getElementById('ann-button').value = t.buttonText;
-          // A template turns the announcement on; the kicker is never changed.
-          if (annOnOff.getAttribute('aria-checked') !== 'true') {
-            annOnOff.setAttribute('aria-checked', 'true');
-            if (annState) annState.textContent = annStateLine(true);
-          }
-          saveAnnDraft();
+          const key = b.dataset.annTpl;
+          if (!ANNOUNCEMENT_TEMPLATES[key]) return;
+          annPopulateWording(key, null);
+          annFillWording(key, null);
         };
       });
+      if (annWordingSel) {
+        annWordingSel.addEventListener('change', () => {
+          annFillWording(annWordingSel.dataset.annTpl, annWordingSel.value);
+        });
+      }
       document.querySelectorAll('[data-ann-border]').forEach((b) => {
         b.onclick = () => {
           document.querySelectorAll('[data-ann-border]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));

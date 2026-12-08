@@ -108,7 +108,7 @@ const clientFns = eval(`(function () {
   const localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   ${optinBlock[0]}
   ${annBlock[0]}
-  return { announcementForLeague, announcementBoxHtml, landingSlotCard, ANNOUNCEMENT_TEMPLATES, ANNOUNCEMENT_BORDERS, ANNOUNCEMENT_BOXES, ANNOUNCEMENT_LIMITS, announcementDefaults, announcementToolsHtml, optInBannerState, optInBannerHtml };
+  return { announcementForLeague, announcementBoxHtml, landingSlotCard, ANNOUNCEMENT_TEMPLATES, ANNOUNCEMENT_BORDERS, ANNOUNCEMENT_BOXES, ANNOUNCEMENT_LIMITS, ANNOUNCEMENT_WORDINGS, announcementTemplateKeyFor, announcementWithWording, announcementDefaults, announcementToolsHtml, optInBannerState, optInBannerHtml };
 })()`);
 eq(clientFns.ANNOUNCEMENT_TEMPLATES, EXPECTED_TEMPLATES, 'client templates match the server map exactly');
 eq(clientFns.ANNOUNCEMENT_BORDERS.map((b) => b.value), serverAnn.ANNOUNCEMENT_BORDERS, 'client border list matches server');
@@ -122,6 +122,73 @@ eq(clientFns.ANNOUNCEMENT_LIMITS, serverAnn.ANNOUNCEMENT_LIMITS, 'client max len
     details: 'No games Monday, Dec 7. Night 2 moves to the next scheduled night — watch here for the new date.',
     buttonText: 'View game day', showButton: true,
   }, 'defaults are ON, red & white, red box, rain wording, league name as kicker');
+}
+
+// ---- (f) wording variations (the Wording dropdown) ------------------------
+// One set of wordings per template; picking one fills headline +
+// details + button (never the kicker) and the template's border + box.
+{
+  // (a) each of the 5 templates has 3–4 wording variations.
+  eq(Object.keys(clientFns.ANNOUNCEMENT_WORDINGS).sort().join(','), 'delay,good,moved,rain,reminder', 'wordings exist for exactly the 5 templates');
+  const WORDING_COUNTS = { rain: 3, delay: 3, moved: 3, reminder: 4, good: 3 };
+  for (const [key, n] of Object.entries(WORDING_COUNTS)) {
+    eq(clientFns.ANNOUNCEMENT_WORDINGS[key].length, n, `${key} has ${n} wording variations`);
+    check(clientFns.ANNOUNCEMENT_WORDINGS[key].every((w) => w.label && w.headline && w.details && w.buttonText), `${key}: every variation has label/headline/details/button`);
+  }
+  // (b) every variation fits the server max lengths.
+  for (const [key, list] of Object.entries(clientFns.ANNOUNCEMENT_WORDINGS)) {
+    for (const w of list) {
+      check(w.headline.length <= clientFns.ANNOUNCEMENT_LIMITS.headline, `${key}/${w.label}: headline fits 90`);
+      check(w.details.length <= clientFns.ANNOUNCEMENT_LIMITS.details, `${key}/${w.label}: details fit 220`);
+      check(w.buttonText.length <= clientFns.ANNOUNCEMENT_LIMITS.buttonText, `${key}/${w.label}: button fits 30`);
+    }
+  }
+  // (c) picking a variation fills the words and never touches the kicker.
+  const base = { enabled: true, border: 'redwhite', boxColor: 'red', kicker: "Test League Night's", headline: '', details: '', buttonText: '', showButton: true };
+  const picked = clientFns.announcementWithWording(base, 'reminder', 'Last call');
+  eq(picked.headline, '⏰ Last call — opt-in closes at 3:30 PM', 'picking Last call fills the headline');
+  eq(picked.details, "Get in now for tonight at 6:30, or you'll miss it.", 'picking Last call fills the details');
+  eq(picked.buttonText, 'Opt in now', 'picking Last call fills the button');
+  eq(picked.kicker, "Test League Night's", 'picking a wording never touches the kicker');
+  eq(picked.border, 'greengold', 'picking a wording applies the template border');
+  eq(picked.boxColor, 'green', 'picking a wording applies the template box');
+  eq(picked.template, 'reminder', 'picked state remembers the template');
+  eq(picked.wording, 'Last call', 'picked state remembers the wording');
+  eq(clientFns.announcementWithWording(base, 'reminder', 'Friendly').buttonText, 'Count me in', 'Friendly reminder uses its own button text');
+  eq(clientFns.announcementWithWording(base, 'reminder', 'No such wording').headline, clientFns.ANNOUNCEMENT_TEMPLATES.reminder.headline, 'unknown wording falls back to Standard');
+  eq(clientFns.announcementWithWording(base, 'nope', 'Standard'), base, 'unknown template returns the state unchanged');
+  // (d) the dropdown options follow the template.
+  eq(clientFns.ANNOUNCEMENT_WORDINGS.rain.map((w) => w.label), ['Standard', 'Short', 'Friendly'], 'rain wordings are Standard/Short/Friendly');
+  eq(clientFns.ANNOUNCEMENT_WORDINGS.reminder.map((w) => w.label), ['Standard', 'Last call', 'Friendly', 'Simple'], 'reminder wordings are Standard/Last call/Friendly/Simple');
+  check(clientFns.ANNOUNCEMENT_WORDINGS.reminder.some((w) => w.label === 'Last call') && !clientFns.ANNOUNCEMENT_WORDINGS.rain.some((w) => w.label === 'Last call'), 'each template has its own wording set');
+  eq(clientFns.announcementTemplateKeyFor({ ...base, headline: '🌧 Night 2 is cancelled due to rain', details: 'No games Monday, Dec 7. Night 2 moves to the next scheduled night — watch here for the new date.', buttonText: 'View game day' }), 'rain', 'a rain-worded state derives template rain');
+  eq(clientFns.announcementTemplateKeyFor({ template: 'moved', headline: 'edited by hand', details: '', buttonText: '' }), 'moved', 'a draft that remembers its template keeps it');
+  eq(clientFns.announcementTemplateKeyFor({ headline: 'something else', details: '', buttonText: '', border: 'bluewhite', boxColor: 'blue' }), 'moved', 'border + box alone derive the template');
+  eq(clientFns.announcementTemplateKeyFor(null), 'rain', 'no state falls back to rain');
+  // (e) Standard is exactly the template — tapping a pill still fills it.
+  for (const key of Object.keys(clientFns.ANNOUNCEMENT_TEMPLATES)) {
+    const t = clientFns.ANNOUNCEMENT_TEMPLATES[key];
+    const std = clientFns.ANNOUNCEMENT_WORDINGS[key][0];
+    eq(std.label, 'Standard', `${key}: first wording is Standard`);
+    eq(std.headline, t.headline, `${key}: Standard headline matches the template`);
+    eq(std.details, t.details, `${key}: Standard details match the template`);
+    eq(std.buttonText, t.buttonText, `${key}: Standard button matches the template`);
+    const applied = clientFns.announcementWithWording(base, key, 'Standard');
+    eq(applied.border, t.border, `${key}: Standard applies the template border`);
+    eq(applied.boxColor, t.box, `${key}: Standard applies the template box`);
+  }
+  // The rendered form carries the dropdown with the right options.
+  const toolsLeague = { id: 5, name: "Test League Night's" };
+  const toolsSession = { id: 10, session_number: 2, starts_at: '2026-12-09T18:30:00.000Z', announcement: null };
+  const toolsHtml = clientFns.announcementToolsHtml(toolsLeague, toolsSession);
+  check(toolsHtml.includes('id="ann-wording"'), 'tools render a Wording dropdown');
+  check(toolsHtml.includes('data-ann-tpl="rain"'), 'defaults render the rain wordings');
+  check(toolsHtml.includes('>Standard<') && toolsHtml.includes('>Short<') && toolsHtml.includes('>Friendly<'), 'rain dropdown lists its wordings');
+  check(!toolsHtml.includes('>Last call<'), "rain dropdown does not list another template's wordings");
+  const reminderSaved = { enabled: true, border: clientFns.ANNOUNCEMENT_TEMPLATES.reminder.border, boxColor: clientFns.ANNOUNCEMENT_TEMPLATES.reminder.box, kicker: "Test League Night's", headline: clientFns.ANNOUNCEMENT_TEMPLATES.reminder.headline, details: clientFns.ANNOUNCEMENT_TEMPLATES.reminder.details, buttonText: clientFns.ANNOUNCEMENT_TEMPLATES.reminder.buttonText, showButton: true };
+  const reminderHtml = clientFns.announcementToolsHtml(toolsLeague, { ...toolsSession, announcement: reminderSaved });
+  check(reminderHtml.includes('data-ann-tpl="reminder"'), 'a saved reminder announcement renders the reminder wordings');
+  check(reminderHtml.includes('>Last call<') && reminderHtml.includes('>Simple<'), 'reminder dropdown lists Last call and Simple');
 }
 
 // ---- (c) swap behaviour (extracted client functions) -----------------------

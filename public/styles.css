@@ -737,6 +737,8 @@ button.stat { cursor: pointer; font: inherit; }
 .ann-templates { display: flex; gap: 8px; flex-wrap: wrap; }
 .ann-tpl { border: 1.5px solid var(--line); background: #f6f7f4; color: var(--black); font-weight: 700; font-size: 14px; padding: 9px 13px; border-radius: 20px; cursor: pointer; min-height: 40px; }
 .ann-tpl:active { transform: scale(.97); }
+.ann-wording-label { display: block; margin: 12px 0 6px; font-weight: 700; font-size: 14px; }
+#ann-wording { width: 100%; }
 .ann-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 9px; }
 .ann-swatch { border: 2px solid var(--line); background: #fff; border-radius: 10px; padding: 7px; cursor: pointer; font-family: inherit; text-align: left; min-height: 64px; }
 .ann-swatch .ann-bar { display: block; height: 20px; border-radius: 5px; margin-bottom: 6px; border: 1px solid rgba(0,0,0,.12); }
