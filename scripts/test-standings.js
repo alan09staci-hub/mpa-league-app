@@ -11,15 +11,17 @@
 //   the windows force it. A player who played has the ranks inside
 //   [previous - maxMove, previous + maxMove]; a player who sat out has
 //   the ranks inside [previous, previous + maxMove] — absent players
-//   CANNOT move up. Players with no previous rank (mid-season joiners)
-//   have no window: every rank. Raw order is E/P Diff% - Penalty
-//   desc, wins desc, previous rank asc, DUPR desc, name asc. The Max
-//   Mvmt flag is '*' for a player who did not play the latest night,
-//   'Y' for a player who moved exactly maxMove spots, '*' for a player
-//   whose raw rank was blocked short of the max by other players' caps
-//   (raw rank further than the final rank in the same direction, raw
-//   movement >= maxMove, final movement < maxMove), otherwise 'N';
-//   null when there is no previous rank.
+//   CANNOT move up. A newcomer with no previous rank starts at the
+//   bottom (roster size n): if they played, their window is
+//   [n - maxMove, n] — at most maxMove spots up from the bottom in
+//   their first night; if they sat out, their window is unconstrained
+//   and they land at the bottom naturally. Raw order is E/P Diff% -
+//   Penalty desc, wins desc, previous rank asc, DUPR desc, name asc.
+//   The Max Mvmt flag is 'Y' for a player who moved exactly maxMove
+//   spots, otherwise 'N' — absent players, blocked players, and
+//   newcomers who did not move the max are all 'N'; a newcomer who
+//   played is measured from the bottom (n). No '*' and no null after
+//   a night completes.
 //   Night 1 fixture is the real Night 1 (Thu Dec 3, league 5, Session 9):
 //   44 on the roster, 27 played, 33 scored games, snapshot empty so the
 //   seed order (DUPR desc, name asc) is the Previous baseline.
@@ -147,36 +149,35 @@ function night1Rows(opts) {
 // Expected table (Alan, 2026-12-03): Wilson 1, Zell 2, Oscar 3,
 // Justin 4, Parker 5, Sydnee 6*, Karl 7 Y, Ryley 8 Y, Dawn 9*,
 // Stew 10 Y, Seth 11* (sat out), Alan 12 Y, Bryan 13 Y, Shana 14*
-// (sat out), Chris 15* (sat out), Cindy 16* (sat out), Lisa 17 Y,
-// Kari 18* (sat out), Michael 19 Y, Caroline 20* (sat out),
-// Kimberly 21 Y, Jamie 22, Melissa 23* (sat out), JJ Collins 24 Y,
-// Griffin Dunn 37 Y. Flag counts: 19 '*', 7 'N', 18 'Y' — more Y's
-// than the old matching, because more players now sit exactly at the
-// cap edge. Sydnee (raw 12, 80%) finishes ahead of Dawn (raw 19,
-// 63.3%) — same court, Sydnee outscored Dawn — and Dawn finishes
-// behind Zell, Justin, Oscar, Parker, Sydnee and Ryley. (Dawn ahead
-// of Stew is forced by the windows: Dawn's window caps at 10 and
-// Stew's floor is 10, so no feasible assignment puts Stew ahead of
-// Dawn — see section (i).)
+// (sat out), Chris 15 N (sat out), Cindy 16 N (sat out), Lisa 17 Y,
+// Kari 18 N (sat out), Michael 19 Y, Caroline 20 N (sat out),
+// Kimberly 21 Y, Jamie 22, Melissa 23 N (sat out), JJ Collins 24 Y,
+// Griffin Dunn 37 Y. Flag counts: 0 '*', 26 'N', 18 'Y' — the flag is
+// Yes or No only; absent and blocked players are N, not '*'. Sydnee
+// (raw 12, 80%) finishes ahead of Dawn (raw 19, 63.3%) — same court,
+// Sydnee outscored Dawn — and Dawn finishes behind Zell, Justin,
+// Oscar, Parker, Sydnee and Ryley. (Dawn ahead of Stew is forced by
+// the windows: Dawn's window caps at 10 and Stew's floor is 10, so no
+// feasible assignment puts Stew ahead of Dawn — see section (i).)
 {
   const rows = night1Rows();
   const by = byName(rows);
   const expected = [
     ['Wilson Hulett', 1, 'N'], ['Zell Ellerson', 2, 'Y'], ['Oscar Godinez', 3, 'N'],
-    ['Justin Johnson', 4, 'Y'], ['Parker Goss', 5, 'Y'], ['Sydnee Dalton', 6, '*'],
-    ['Karl Benzio', 7, 'Y'], ['Ryley McCoy', 8, 'Y'], ['Dawn Smith', 9, '*'],
-    ['Stew Merdian', 10, 'Y'], ['Seth Berl', 11, '*'], ['Alan Cortez', 12, 'Y'],
-    ['Bryan Pantoja', 13, 'Y'], ['Shana Murphy', 14, '*'], ['Chris Phillips', 15, '*'],
-    ['Cindy Spurlin', 16, '*'], ['Lisa Demott', 17, 'Y'], ['Kari Neal', 18, '*'],
-    ['Michael Lane Wear', 19, 'Y'], ['Caroline Horne', 20, '*'], ['Kimberly Johnson', 21, 'Y'],
-    ['Jamie Lowery', 22, 'N'], ['Melissa Miller', 23, '*'], ['JJ Collins', 24, 'Y'],
-    ['Linda Berl', 25, 'Y'], ['Jason Cox', 26, '*'], ['Jana Wear', 27, 'Y'],
-    ['Wanda Oliver', 28, '*'], ['Jackson Edwards', 29, 'N'], ['Jessie Guerrero', 30, '*'],
+    ['Justin Johnson', 4, 'Y'], ['Parker Goss', 5, 'Y'], ['Sydnee Dalton', 6, 'N'],
+    ['Karl Benzio', 7, 'Y'], ['Ryley McCoy', 8, 'Y'], ['Dawn Smith', 9, 'N'],
+    ['Stew Merdian', 10, 'Y'], ['Seth Berl', 11, 'N'], ['Alan Cortez', 12, 'Y'],
+    ['Bryan Pantoja', 13, 'Y'], ['Shana Murphy', 14, 'N'], ['Chris Phillips', 15, 'N'],
+    ['Cindy Spurlin', 16, 'N'], ['Lisa Demott', 17, 'Y'], ['Kari Neal', 18, 'N'],
+    ['Michael Lane Wear', 19, 'Y'], ['Caroline Horne', 20, 'N'], ['Kimberly Johnson', 21, 'Y'],
+    ['Jamie Lowery', 22, 'N'], ['Melissa Miller', 23, 'N'], ['JJ Collins', 24, 'Y'],
+    ['Linda Berl', 25, 'Y'], ['Jason Cox', 26, 'N'], ['Jana Wear', 27, 'Y'],
+    ['Wanda Oliver', 28, 'N'], ['Jackson Edwards', 29, 'N'], ['Jessie Guerrero', 30, 'N'],
     ['Erubey Rosario', 31, 'N'], ['Lacey Herndon', 32, 'Y'], ['Alma Reyes', 33, 'N'],
     ['Angela Kiminas', 34, 'Y'], ['David Walden', 35, 'Y'], ['Ciera Avera', 36, 'N'],
-    ['Griffin Dunn', 37, 'Y'], ['Bryan Gibson', 38, '*'], ['Karen Susan Womble', 39, '*'],
-    ['Laura Bryson', 40, '*'], ['Michele Rumbaugh', 41, '*'], ['Donna Bennett', 42, '*'],
-    ['Jessica Mothershed', 43, '*'], ['Tom Mothershed', 44, '*'],
+    ['Griffin Dunn', 37, 'Y'], ['Bryan Gibson', 38, 'N'], ['Karen Susan Womble', 39, 'N'],
+    ['Laura Bryson', 40, 'N'], ['Michele Rumbaugh', 41, 'N'], ['Donna Bennett', 42, 'N'],
+    ['Jessica Mothershed', 43, 'N'], ['Tom Mothershed', 44, 'N'],
   ];
   for (const [name, rank, flag] of expected) {
     check(by[name].rank === rank, `${name} rank ${by[name].rank}, want ${rank}`);
@@ -202,20 +203,12 @@ function night1Rows(opts) {
       check(r.rank >= r.previous, `sitter ${r.name} moved up (${r.previous} -> ${r.rank})`);
     }
   }
-  // Flags follow the rule-box definition exactly: '*' for absent,
-  // 'Y' for moved exactly 5, '*' for blocked (raw rank further than
-  // the final rank in the direction the player would have moved —
-  // same direction, or no final move at all — raw movement >= 5,
-  // final movement < 5), otherwise 'N'.
+  // Flags are Yes or No only: 'Y' for moved exactly 5, 'N' otherwise.
+  // Absent players and blocked players are 'N', not '*'.
   const flagOf = (r) => {
-    if (!NIGHT1_ATTENDEES.has(r.person_id)) return '*';
-    const rawRank = LIVE_UNCAPPED_RANK[r.person_id];
+    if (!NIGHT1_ATTENDEES.has(r.person_id)) return 'N';
     const finalMove = r.rank - r.previous;
     if (Math.abs(finalMove) === 5) return 'Y';
-    const rawMove = rawRank - r.previous;
-    if (rawMove !== 0 && (finalMove === 0 || Math.sign(rawMove) === Math.sign(finalMove))
-      && Math.abs(rawMove) > Math.abs(finalMove)
-      && Math.abs(rawMove) >= 5 && Math.abs(finalMove) < 5) return '*';
     return 'N';
   };
   for (const r of rows) {
@@ -224,8 +217,8 @@ function night1Rows(opts) {
   }
   const counts = { '*': 0, N: 0, Y: 0 };
   for (const r of rows) counts[r.maxMvmt]++;
-  check(counts['*'] === 19 && counts.N === 7 && counts.Y === 18,
-    `flag counts ${JSON.stringify(counts)}, want {"*":19,"N":7,"Y":18}`);
+  check(counts['*'] === 0 && counts.N === 26 && counts.Y === 18,
+    `flag counts ${JSON.stringify(counts)}, want {"*":0,"N":26,"Y":18}`);
   // Spot checks on the three kinds of flag.
   check(by['Alan Cortez'].maxMvmt === 'Y', 'Alan moved exactly 5, flagged Y');
   check(by['Wilson Hulett'].maxMvmt === 'N', 'Wilson moved 0, flagged N');
@@ -234,9 +227,9 @@ function night1Rows(opts) {
   check(by['Karl Benzio'].maxMvmt === 'Y', 'Karl moved exactly 5 (2 -> 7), flagged Y');
   check(by['Michael Lane Wear'].maxMvmt === 'Y', 'Michael moved exactly 5 (24 -> 19), flagged Y');
   check(by['Kimberly Johnson'].maxMvmt === 'Y', 'Kimberly moved exactly 5 (26 -> 21), flagged Y');
-  check(by['Dawn Smith'].maxMvmt === '*', 'Dawn blocked (raw 19, final 9, seed 5), flagged *');
+  check(by['Dawn Smith'].maxMvmt === 'N', 'Dawn blocked (raw 19, final 9, seed 5), flagged N');
   check(by['Ciera Avera'].maxMvmt === 'N', 'Ciera raw down / final up, not blocked, flagged N');
-  check(by['Seth Berl'].maxMvmt === '*', 'Seth sat out, flagged *');
+  check(by['Seth Berl'].maxMvmt === 'N', 'Seth sat out, flagged N');
   // Sitters are windowed [previous, previous + 5] and cannot move up:
   // Seth (seed 8, sat out) lands 11th, Shana (seed 11) lands 14th.
   check(by['Seth Berl'].rank === 11, 'sitter Seth lands rank 11');
@@ -310,29 +303,29 @@ function night1Rows(opts) {
   for (const r of rows) {
     check(Math.abs(r.rank - r.previous) <= 2, `${r.name} moved ${r.rank - r.previous}`);
   }
-  // Flags follow the rule-box definition: 'Y' for moved exactly 2,
-  // '*' for blocked — raw rank further than the final rank in the
-  // direction the player would have moved (same direction, or no final
-  // move at all), raw movement >= 2, final movement < 2 — otherwise
+  // Flags are Yes or No only: 'Y' for moved exactly 2, otherwise
   // 'N'. P1..P7 would each have dropped 2 but stayed put because
-  // P11/P12 were capped below them, so they are '*'.
-  const rawPosB = { P12: 1, P11: 2, P1: 3, P2: 4, P3: 5, P4: 6, P5: 7, P6: 8, P7: 9, P8: 10, P9: 11, P10: 12 };
+  // P11/P12 were capped below them, so they are 'N'.
   for (const r of rows) {
-    const rawMove = rawPosB[r.name] - r.previous;
     const finalMove = r.rank - r.previous;
-    const want = Math.abs(finalMove) === 2 ? 'Y'
-      : rawMove !== 0 && (finalMove === 0 || Math.sign(rawMove) === Math.sign(finalMove))
-        && Math.abs(rawMove) > Math.abs(finalMove)
-        && Math.abs(rawMove) >= 2 && Math.abs(finalMove) < 2 ? '*' : 'N';
+    const want = Math.abs(finalMove) === 2 ? 'Y' : 'N';
     check(r.maxMvmt === want, `${r.name} maxMvmt ${r.maxMvmt}, want ${want}`);
   }
   check(by['P12'].maxMvmt === 'Y', 'P12 moved exactly 2 (12 -> 10), flagged Y');
   check(by['P11'].maxMvmt === 'Y', 'P11 moved exactly 2, flagged Y');
-  check(by['P1'].maxMvmt === '*', 'P1 would have dropped 2 but stayed put, flagged *');
+  check(by['P1'].maxMvmt === 'N', 'P1 would have dropped 2 but stayed put, flagged N');
 }
 
-// ---- (c) Mid-season joiner: no previous rank, no window -----------------
-// Same 12 players plus a joiner (13 opted in -> maxMove is 2).
+// ---- (c) Mid-season joiner: capped to the bottom, not free --------
+// Same 12 players plus a joiner (13 opted in -> maxMove is 2). The
+// joiner played and scored 100%, so on raw order she is 3rd — but she
+// started at the bottom (no previous rank), so her window is
+// [n - maxMove, n] = [11, 13]: at most 2 spots up from the bottom in
+// her first night. She takes rank 13 — taking 11 or 12 would strand
+// P9/P10 (their windows floor at 7 and 8 and the low ranks are all
+// needed by capped players), so the feasibility check holds her at
+// the bottom. Her Previous stays null (shown as "—") and her flag is
+// measured from the bottom: she moved 0 spots from rank 13, so 'N'.
 {
   const mk = (id, name, dupr) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -362,20 +355,133 @@ function night1Rows(opts) {
   const by = byName(rows);
   const j = by['Joiner'];
   check(j.previous == null, 'joiner has no previous rank');
-  check(j.maxMvmt == null, 'joiner has no maxMvmt flag');
-  // The joiner has no window, so the greedy places every capped player
-  // first and the joiner takes the rank left over: here rank 13 — the
-  // low ranks are all needed by capped players (P8's window [6,10] is
-  // squeezed by P11 at 9 and P12 at 10, so no low rank keeps a complete
-  // matching). The joiner absorbs the displacement instead of a capped
-  // player being pushed outside their window.
-  check(j.rank === 13, `joiner takes rank 13 (the leftover rank), got ${j.rank}`);
+  check(j.maxMvmt === 'N', `joiner played but did not move the max from the bottom, flagged ${j.maxMvmt}`);
+  check(j.rank === 13, `joiner takes rank 13 (bottom window [11,13], feasibility holds her there), got ${j.rank}`);
   check(by['P12'].rank === 10, `P12 rank ${by['P12'].rank}, want 10 (in window [10,13])`);
   check(by['P11'].rank === 9, `P11 rank ${by['P11'].rank}, want 9 (in window [9,13])`);
   for (const r of rows) {
     if (r.previous != null) {
       check(Math.abs(r.rank - r.previous) <= 2, `${r.name} moved ${r.rank - r.previous}`);
     }
+  }
+  // The joiner did NOT jump to the top on her 100%: her rank is inside
+  // [11, 13] — at most maxMove spots up from the bottom (13).
+  check(j.rank >= 11 && j.rank <= 13, `joiner rank ${j.rank} is inside the bottom window [11,13]`);
+}
+
+// ---- (c2) Aholiba: a played newcomer who scores well is capped -----
+// Regression for Night 2 (Mon Dec 7, Session 10): Aholiba Dillard
+// played her first league night, scored 53/60 (88.333%), had no
+// previous rank and no starting rank — and the old code left her
+// unconstrained, so she landed 3rd. With the bottom cap she must land
+// in [n - maxMove, n]. 55 on the roster, 22 played on Night 2 ->
+// maxMove is 4, so her window is [51, 55]. She must NOT be in the
+// top 3, and her flag is measured from the bottom.
+{
+  const mk = (id, name, dupr) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  // 55 players: 54 with a snapshot rank (prev 1..54) plus Aholiba
+  // (no previous rank). Night 2: 23 opted in -> maxMove is 4.
+  // Aholiba beats everyone on E/P (53/60) but is capped to [51, 55].
+  const roster = [];
+  for (let i = 1; i <= 54; i++) roster.push(mk(i, `P${i}`, 5 - i * 0.05));
+  roster.push(mk(55, 'Aholiba Dillard', 3.0));
+  const attendees = new Set();
+  for (let i = 1; i <= 22; i++) attendees.add(i);
+  attendees.add(55); // Aholiba played Night 2
+  const matches = [];
+  // Aholiba wins 53-7 across her games; the other 21 players split
+  // low scores so their raw order stays behind hers on E/P.
+  matches.push(match(55, 1, 15, 2), match(55, 2, 15, 2), match(55, 3, 15, 2), match(55, 4, 8, 1));
+  for (let i = 5; i <= 21; i += 2) matches.push(match(i, i + 1, 10, 8));
+  const week2 = {
+    id: 10, date: '2026-12-07', status: 'completed',
+    attendees, matches,
+  };
+  const prev = new Map();
+  for (let i = 1; i <= 54; i++) prev.set(i, i);
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [week2],
+    prevSnapshot: prev, latestCompleted: week2, latestCompletedAttendees: null,
+  });
+  const by = byName(rows);
+  const a = by['Aholiba Dillard'];
+  check(a.previous == null, 'Aholiba has no previous rank');
+  check(a.rank >= 51 && a.rank <= 55,
+    `Aholiba rank ${a.rank} is inside the bottom window [51,55], not the top 3`);
+  check(a.rank !== 3, `Aholiba is not 3rd, got rank ${a.rank}`);
+  check(a.maxMvmt === 'N' || a.maxMvmt === 'Y',
+    `Aholiba flag is Y or N, got ${a.maxMvmt}`);
+  // She moved from the bottom (55) to her rank: moved exactly 4
+  // spots only if she landed on 51.
+  check(a.maxMvmt === (a.rank === 51 ? 'Y' : 'N'),
+    `Aholiba flag ${a.maxMvmt} matches her move from the bottom (rank ${a.rank})`);
+  // Nobody with a previous rank moved more than 4.
+  for (const r of rows) {
+    if (r.previous != null) {
+      check(Math.abs(r.rank - r.previous) <= 4, `${r.name} moved ${r.rank - r.previous}`);
+    }
+  }
+  // Every flag is Y or N — no '*' and no null after the night.
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
+
+// ---- (c3) Bottom window widens so every played newcomer fits -----
+// maxMove is 0 (2 opted in) and two newcomers played. A single-rank
+// window [n, n] cannot hold them both, so the bottom window widens
+// to [n - 1, n] and the matching completes instead of throwing. Two
+// completed sessions with an empty snapshot, so the seed baseline
+// does not apply and all three players have no previous rank.
+{
+  const mk = (id, name) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const roster = [mk(1, 'A'), mk(2, 'B'), mk(3, 'M')];
+  const sessions = [
+    {
+      id: 1, date: '2026-11-07', status: 'completed',
+      attendees: new Set([1, 2]),
+      matches: [match(1, 2, 15, 5)],
+    },
+    {
+      id: 2, date: '2026-11-14', status: 'completed',
+      attendees: new Set([1, 2]),
+      matches: [match(1, 2, 15, 5)],
+    },
+  ];
+  const rows = computeStandings({
+    league: { id: 1, max_players: 36 }, roster, sessions,
+    prevSnapshot: new Map(), latestCompleted: sessions[1],
+    latestCompletedAttendees: new Set([1, 2]),
+  });
+  const by = byName(rows);
+  check(by['A'].previous == null && by['B'].previous == null && by['M'].previous == null,
+    'all three have no previous rank (empty snapshot, no seed baseline)');
+  // No throw, ranks are a permutation of 1..3, and the two played
+  // newcomers sit in the widened bottom window [2, 3].
+  check(rows.map((r) => r.rank).sort().join(',') === '1,2,3',
+    `ranks are 1..3, got ${rows.map((r) => r.rank).sort().join(',')}`);
+  check(by['A'].rank >= 2 && by['A'].rank <= 3,
+    `played newcomer A rank ${by['A'].rank} is inside the widened bottom window [2,3]`);
+  check(by['B'].rank >= 2 && by['B'].rank <= 3,
+    `played newcomer B rank ${by['B'].rank} is inside the widened bottom window [2,3]`);
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
   }
 }
 
@@ -423,7 +529,7 @@ function night1Rows(opts) {
   check(by['F'].rank === 6, `F rank ${by['F'].rank}, want 6`);
   check(by['B'].maxMvmt === 'Y', 'B moved 1 with maxMove 1, flagged Y');
   check(by['C'].maxMvmt === 'Y', 'C moved 1 with maxMove 1, flagged Y');
-  check(by['A'].maxMvmt === '*', 'A sat out, flagged * (absent players CANNOT move up)');
+  check(by['A'].maxMvmt === 'N', 'A sat out, flagged N (absent players CANNOT move up)');
 }
 
 // ---- (e) Greedy + feasibility: a player only keeps their window rank
@@ -466,11 +572,11 @@ function night1Rows(opts) {
   check(by['B'].rank === 3, `B rank ${by['B'].rank}, want 3`);
   check(by['D'].rank === 4, `D rank ${by['D'].rank}, want 4`);
   check(by['E'].rank === 5, `E rank ${by['E'].rank}, want 5`);
-  check(by['A'].maxMvmt === '*', 'A blocked (raw 5, final 1, prev 1), flagged *');
+  check(by['A'].maxMvmt === 'N', 'A blocked (raw 5, final 1, prev 1), flagged N');
   check(by['C'].maxMvmt === 'Y', 'C moved 1 with maxMove 1, flagged Y');
   check(by['B'].maxMvmt === 'Y', 'B moved 1 with maxMove 1, flagged Y');
-  check(by['D'].maxMvmt === '*', 'D blocked (raw 2, final 4, prev 4), flagged *');
-  check(by['E'].maxMvmt === '*', 'E blocked (raw 3, final 5, prev 5), flagged *');
+  check(by['D'].maxMvmt === 'N', 'D blocked (raw 2, final 4, prev 4), flagged N');
+  check(by['E'].maxMvmt === 'N', 'E blocked (raw 3, final 5, prev 5), flagged N');
 }
 
 // ---- (f) Cap-0 edge: fewer than 5 opted in ---------------------------
@@ -639,15 +745,15 @@ function night1Rows(opts) {
     'frozen Alan is 12th, flagged Y');
   const frozenCounts = { '*': 0, N: 0, Y: 0 };
   for (const r of frozen) if (r.maxMvmt) frozenCounts[r.maxMvmt]++;
-  check(frozenCounts['*'] === 19 && frozenCounts.N === 7 && frozenCounts.Y === 18,
-    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":19,"N":7,"Y":18}`);
+  check(frozenCounts['*'] === 0 && frozenCounts.N === 27 && frozenCounts.Y === 18,
+    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":0,"N":27,"Y":18} (26 Night 1 + Jeff)`);
   // Jeff Dowell: joined after the night, not in the frozen seed — no
-  // previous, no flag, lowest rank, did not miss the night, 0 misses —
-  // and he shifts nobody else's rank.
+  // previous, flagged N (he did not play), lowest rank, did not miss
+  // the night, 0 misses — and he shifts nobody else's rank.
   const jeff = frozenBy['Jeff Dowell'];
   check(jeff.rank === 45, `Jeff rank ${jeff.rank}, want 45`);
   check(jeff.previous == null, 'Jeff has no previous rank');
-  check(jeff.maxMvmt == null, 'Jeff has no maxMvmt flag');
+  check(jeff.maxMvmt === 'N', 'Jeff did not play, flagged N');
   check(jeff.missCurGameDay === false, 'Jeff did not miss Night 1');
   check(jeff.missed === 0, 'Jeff has 0 misses');
   check(
@@ -799,8 +905,8 @@ function night1Rows(opts) {
   const pam = by['Placed Pam'], bob = by['Bottom Bob'];
   check(pam.previous === 4, `placed newcomer Previous is start_rank 4, got ${pam.previous}`);
   check(bob.previous == null, 'unplaced newcomer has no previous rank');
-  check(pam.maxMvmt === '*', 'placed newcomer sat out the latest night, flagged *');
-  check(bob.maxMvmt == null, 'unplaced newcomer has no maxMvmt flag');
+  check(pam.maxMvmt === 'N', 'placed newcomer sat out the latest night, flagged N');
+  check(bob.maxMvmt === 'N', 'unplaced newcomer did not play, flagged N');
   check(pam.rank >= 4 && pam.rank <= 6,
     `placed newcomer ranks inside sitter window [4,6], got ${pam.rank}`);
   check(pam.rank < bob.rank,

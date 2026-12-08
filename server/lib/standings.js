@@ -17,11 +17,20 @@
 //   player's rank without stranding someone). A player who played
 //   takes a rank inside [previous - maxMove, previous + maxMove]. A
 //   player who sat out takes a rank inside [previous, previous +
-//   maxMove] — absent players CANNOT move up. The Max Mvmt flag is Y
-//   for a player who moved exactly maxMove spots, '*' for a player who
-//   did not play that week or whose raw rank was blocked short of the
-//   max by other players' caps, otherwise N. With fewer than 5 opted
-//   in, maxMove is 0 and the standings are exactly the previous ranking.
+//   maxMove] — absent players CANNOT move up. A newcomer with no
+//   previous rank starts at the bottom (roster size n): if they played,
+//   they take a rank inside [n - maxMove, n] — at most maxMove spots
+//   up from the bottom in their first night, widened only so every
+//   played newcomer fits when there are more of them than the window
+//   holds; if they sat out, their window is unconstrained and they
+//   land at the bottom naturally.
+//   The Max Mvmt flag is Y for a player who moved exactly maxMove
+//   spots, otherwise N — absent players, blocked players, and
+//   newcomers who did not move the max are all N. A newcomer who
+//   played is measured from the bottom (n): moved exactly maxMove
+//   spots up from the bottom is Y, otherwise N. With fewer than 5
+//   opted in, maxMove is 0 and the standings are exactly the previous
+//   ranking.
 //   First game night seeding: by DUPR rating, highest to lowest, until
 //   the first session is completed; then E/P governs. The seed order is
 //   also the "Previous" rank for the first completed night (there is no
@@ -223,24 +232,49 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // the players after them (Kuhn feasibility over the remaining
   // windows). Played players window [previous - maxMove, previous +
   // maxMove]; sat-out players window [previous, previous + maxMove] —
-  // absent players CANNOT move up. Players with no previous rank
-  // (mid-season joiners with no starting rank) have no window: every
-  // rank. A joiner placed by hand has a previous rank (their start
-  // rank), so their window anchors there instead. Because each
+  // absent players CANNOT move up. A newcomer with no previous rank
+  // (mid-season joiner with no starting rank) starts at the bottom:
+  // if they played, their window is [n - maxMove, n] — at most maxMove
+  // spots up from the bottom in their first night; if they sat out,
+  // their window is unconstrained and they land at the bottom
+  // naturally (a narrow bottom window shared by several sat-out
+  // newcomers would break the complete matching). A joiner placed by
+  // hand has a previous rank (their start rank), so their window
+  // anchors there instead. Because each
   // choice is kept only when the rest can still be matched, the result
   // is always a complete matching — and an inversion of raw order
   // happens only when the windows force it. If no matching exists for
   // a player, that is reported, never silently placed outside the window.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
-  const rawPos = new Map(rows.map((r, i) => [r.person_id, i + 1]));
+  // Played newcomers all anchor at the bottom (rank n) and share the
+  // bottom window [n - maxMove, n]. That window holds maxMove + 1
+  // ranks, so when more newcomers played than it fits, widen it to
+  // hold them all — otherwise the matching cannot place them and
+  // throws. (maxMove is 0 with fewer than 5 opted in, so a 0-cap
+  // night with two played newcomers needs [n - 1, n], not [n, n].)
+  const playedNewcomers = rows.filter(
+    (r) => r.previous == null && playedLatest && playedLatest.has(r.person_id)
+  ).length;
+  const newcomerLo = Math.max(1, n - Math.max(maxMove, playedNewcomers - 1));
   const windowOf = (r) => {
-    if (r.previous == null) {
-      const all = [];
-      for (let x = 1; x <= n; x++) all.push(x);
-      return all;
-    }
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    if (r.previous == null) {
+      // Newcomer: starts at the bottom (rank n). Played -> window
+      // [newcomerLo, n] — at most maxMove spots up from the bottom,
+      // widened only so every played newcomer fits; sat out ->
+      // unconstrained (lands at the bottom naturally on E/P 0, and
+      // several sat-out newcomers sharing one bottom rank would
+      // break the matching).
+      if (!played) {
+        const all = [];
+        for (let x = 1; x <= n; x++) all.push(x);
+        return all;
+      }
+      const cands = [];
+      for (let x = newcomerLo; x <= n; x++) cands.push(x);
+      return cands;
+    }
     const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
     const hi = Math.min(n, r.previous + maxMove);
     const cands = [];
@@ -289,40 +323,23 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       );
     }
   }
-  // Max Mvmt flag, in precedence order: absent (did not play the latest
-  // night) -> '*'; moved exactly maxMove spots -> 'Y'; blocked — their
-  // raw rank lay further than their final rank in the same direction
-  // they would have moved (raw and final moves in the same direction,
-  // or no final move at all), their raw movement was >= maxMove and
-  // their final movement < maxMove -> '*'; otherwise 'N'.
-  // No previous rank (mid-season joiner) -> null, shown as '—'.
+  // Max Mvmt flag — Yes or No only. 'Y' when the player moved exactly
+  // maxMove spots from their previous rank; 'N' otherwise. Absent
+  // players, blocked players, and newcomers who did not move the max
+  // are all 'N' — nobody who did not move the maximum gets a Yes, and
+  // there is no asterisk and no blank. A newcomer with no previous
+  // rank is measured from the bottom (roster size n): a played
+  // newcomer who climbed exactly maxMove spots up from the bottom is
+  // 'Y', otherwise 'N'; a newcomer who did not play is 'N'.
   for (const r of rows) {
-    if (r.previous == null) {
-      r.maxMvmt = null;
-      continue;
-    }
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (!played) {
-      r.maxMvmt = '*';
+      r.maxMvmt = 'N';
       continue;
     }
-    const finalMove = r.rank - r.previous;
-    if (Math.abs(finalMove) === maxMove) {
-      r.maxMvmt = 'Y';
-      continue;
-    }
-    const rawMove = rawPos.get(r.person_id) - r.previous;
-    // Blocked: the raw rank lay further than the final rank in the
-    // direction the player would have moved — raw and final moves in
-    // the same direction, or no final move at all (the caps kept them
-    // from moving) — with raw movement >= maxMove and final < maxMove.
-    const blocked =
-      rawMove !== 0 &&
-      (finalMove === 0 || Math.sign(rawMove) === Math.sign(finalMove)) &&
-      Math.abs(rawMove) > Math.abs(finalMove) &&
-      Math.abs(rawMove) >= maxMove &&
-      Math.abs(finalMove) < maxMove;
-    r.maxMvmt = blocked ? '*' : 'N';
+    const anchor = r.previous == null ? n : r.previous;
+    const finalMove = r.rank - anchor;
+    r.maxMvmt = Math.abs(finalMove) === maxMove ? 'Y' : 'N';
   }
 
   rows.sort((a, b) => a.rank - b.rank);
