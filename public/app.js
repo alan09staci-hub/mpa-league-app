@@ -272,6 +272,15 @@ function parseCourtSizes(text) {
   if (!/^\d+([-\s,]+\d+)*$/.test(t)) return null;
   return t.split(/[-\s,]+/).map((x) => parseInt(x, 10));
 }
+// Auto-format as Alan types (2026-12-07): the iPhone keyboard has no dash
+// on its main layout, so Alan types digits only and the dashes appear
+// between them — typing 5566 becomes 5-5-6-6, with no dash after the last
+// digit. Pasting a dashed value normalizes the same way, and deleting a
+// digit re-formats what is left (no trailing dash).
+function formatCourtSizes(text) {
+  const digits = String(text || '').replace(/\D/g, '');
+  return digits.split('').join('-');
+}
 // The automatic split, exactly as the server's partitionCourts: Court 1
 // is exactly the top 5 when the rest can form courts of 4–6 (extras on
 // the LAST courts); otherwise the even split (extras on the first courts).
@@ -5002,7 +5011,7 @@ async function renderAdminBody(leagues, league, me) {
           const input = document.getElementById('gt-sizes');
           if (input) {
             const draft = courtSizesDraft[sid()];
-            input.value = draft != null ? draft : autoCourtSizes(csPlayers.length).join('-');
+            input.value = draft != null ? formatCourtSizes(draft) : autoCourtSizes(csPlayers.length).join('-');
           }
           renderCs();
         } catch (e) {
@@ -5010,7 +5019,16 @@ async function renderAdminBody(leagues, league, me) {
           if (msgEl) msgEl.textContent = e.message;
         }
       };
-      sizesInput.oninput = () => { courtSizesDraft[sid()] = sizesInput.value; renderCs(); };
+      sizesInput.oninput = () => {
+        // Auto-format as Alan types: digits only in, dashes between them.
+        const formatted = formatCourtSizes(sizesInput.value);
+        if (formatted !== sizesInput.value) {
+          sizesInput.value = formatted;
+          try { sizesInput.setSelectionRange(formatted.length, formatted.length); } catch (e) {}
+        }
+        courtSizesDraft[sid()] = sizesInput.value;
+        renderCs();
+      };
       const csSaveBtn = document.getElementById('gt-sizes-save');
       if (csSaveBtn) {
         csSaveBtn.onclick = async () => {

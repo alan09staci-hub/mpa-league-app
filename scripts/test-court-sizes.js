@@ -111,6 +111,8 @@ const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
 {
   check(appJs.includes('<h3>Court sizes</h3>'), 'Game Day Tools has a Court sizes heading');
   check(appJs.includes('id="gt-sizes"'), 'Court sizes input is present');
+  check(appJs.includes('id="gt-sizes" inputmode="numeric"'), 'Court sizes input shows the iPhone number keyboard (inputmode="numeric")');
+  check(appJs.includes('formatCourtSizes(sizesInput.value)'), 'the input handler auto-formats the typed sizes');
   check(appJs.includes('id="gt-sizes-save"'), 'Save courts & build schedule button is present');
   check(appJs.includes('Save courts &amp; build schedule'), 'save button has that label');
   check(appJs.includes('id="gt-sizes-reset"'), 'Reset to auto split button is present');
@@ -126,7 +128,7 @@ const startMark = appJs.indexOf('// [court-sizes-start]');
 const endMark = appJs.indexOf('// [court-sizes-end]');
 check(startMark >= 0 && endMark > startMark, 'court-sizes markers are present in app.js');
 const clientSrc = appJs.slice(startMark, endMark);
-const client = new Function(`${clientSrc}; return { parseCourtSizes, autoCourtSizes, courtSizesError, sliceCourtsBySizes };`)();
+const client = new Function(`${clientSrc}; return { parseCourtSizes, formatCourtSizes, autoCourtSizes, courtSizesError, sliceCourtsBySizes };`)();
 {
   const { parseCourtSizes, autoCourtSizes, courtSizesError, sliceCourtsBySizes } = client;
   eq(parseCourtSizes('5-5-6-6-6'), [5, 5, 6, 6, 6], 'client parses 5-5-6-6-6');
@@ -156,6 +158,29 @@ const client = new Function(`${clientSrc}; return { parseCourtSizes, autoCourtSi
   const courts = sliceCourtsBySizes(players, [5, 5, 6, 6, 6]);
   eq(courts.map((c) => c.length), [5, 5, 6, 6, 6], 'client slices by the typed sizes');
   eq(courts[0].map((p) => p.name), ['P1', 'P2', 'P3', 'P4', 'P5'], 'client Court 1 gets the best players');
+}
+
+// ---- (b2) auto-format: dashes appear as Alan types digits (iPhone) --------
+// The iPhone keyboard has no dash on its main layout, so Alan types digits
+// only and formatCourtSizes puts a dash after every digit except the last.
+{
+  const { formatCourtSizes, parseCourtSizes, courtSizesError } = client;
+  eq(formatCourtSizes('5566'), '5-5-6-6', 'typing 5566 formats to 5-5-6-6');
+  eq(formatCourtSizes('55544'), '5-5-5-4-4', 'typing 55544 formats to 5-5-5-4-4');
+  eq(formatCourtSizes('5-5-6-6'), '5-5-6-6', 'a pasted 5-5-6-6 normalizes to itself');
+  eq(formatCourtSizes('5-5-6-'), '5-5-6', 'deleting the last digit leaves 5-5-6, no trailing dash');
+  eq(formatCourtSizes('5'), '5', 'a single digit stays 5, no dash');
+  eq(formatCourtSizes(''), '', 'an empty box stays empty');
+  eq(formatCourtSizes('5 5,6'), '5-5-6', 'stray spaces and commas are stripped');
+  eq(formatCourtSizes(null), '', 'null formats to empty');
+  // The formatted value still parses and validates exactly as before.
+  eq(parseCourtSizes(formatCourtSizes('5566')), [5, 5, 6, 6], 'formatted 5566 parses to [5,5,6,6]');
+  eq(courtSizesError(parseCourtSizes(formatCourtSizes('5566')), 22), null,
+    'formatted 5-5-6-6 is valid for 22 opted in');
+  check(courtSizesError(parseCourtSizes(formatCourtSizes('556')), 22) != null,
+    'formatted 5-5-6 still fails for 22 opted in (wrong total)');
+  check(courtSizesError(parseCourtSizes(formatCourtSizes('5566')), 28) != null,
+    'formatted 5-5-6-6 still fails for 28 opted in (wrong total)');
 }
 
 // ---- (c) build endpoint with sizes (in-memory pool) -----------------------
