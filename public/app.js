@@ -443,10 +443,10 @@ function phoneTypeTag(phoneType) {
   if (t === 'android') return ' <span class="phone-type android">Android</span>';
   return '';
 }
-function phoneTypePickerHtml(id, selected) {
+function phoneTypePickerHtml(id, selected, required) {
   const sel = selected === 'iphone' || selected === 'android' ? selected : '';
-  return `<label>Phone type (optional)</label><select id="${id}">
-    <option value=""${sel === '' ? ' selected' : ''}>Not sure</option>
+  return `<label>Phone type${required ? ' <span class="req">*</span>' : ' (optional)'}</label><select id="${id}">
+    <option value=""${sel === '' ? ' selected' : ''}>${required ? 'Pick one' : 'Not sure'}</option>
     <option value="iphone"${sel === 'iphone' ? ' selected' : ''}>iPhone</option>
     <option value="android"${sel === 'android' ? ' selected' : ''}>Android</option>
   </select>`;
@@ -1620,7 +1620,7 @@ async function renderCover() {
     <p class="muted"><strong>${done} of 3 steps done</strong></p>
     <div class="card step ${steps.dupr ? 'done' : ''}">
       <h3>${check('dupr')}Step 1 — Get a DUPR account</h3>
-      <p class="muted small">A DUPR account is the standard way to join MPA. It is free — and if you don't have one yet, you can rate yourself when you join.</p>
+      <p class="muted small">A DUPR account is required to join MPA. It is free.</p>
       <div class="btnrow">
         <a class="btn small" href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">Create a DUPR account</a>
         <button class="btn secondary small" id="haveDupr">I have a DUPR account</button>
@@ -1628,7 +1628,7 @@ async function renderCover() {
     </div>
     <div class="card step ${steps.member ? 'done' : ''}">
       <h3>${check('member')}Step 2 — Become a free MPA member</h3>
-      <p class="muted small">Free and unlimited. You'll need your DUPR ID and doubles rating — or your self-rating if you don't have a DUPR account yet.</p>
+      <p class="muted small">Free and unlimited. You'll need your DUPR ID, and your doubles rating — or your self-rating if you don't know your DUPR rating yet.</p>
       <div class="btnrow"><button class="btn small" id="showMemberForm">Become a Member</button></div>
       <div id="memberFormSlot"></div>
       <p class="muted small">Already a member? <button class="linkbtn" id="showFindMe">I'm already a member — find my name</button></p>
@@ -1893,7 +1893,7 @@ async function renderMemberProfile(memberId) {
       </div>
       ${m.dupr_profile_url
         ? `<div class="btnrow"><a class="btn" href="${esc(m.dupr_profile_url)}" target="_blank" rel="noopener">View on DUPR</a></div>`
-        : (m.self_rated
+        : (m.self_rated && !m.dupr_id
           ? '<p class="muted">No DUPR account on file yet — the member can add one from My Profile, or the admin can add it from Admin → Members → Edit.</p>'
           : `<p class="muted">DUPR ID ${esc(m.dupr_id || '—')} — the live rating and rating history live on DUPR behind its sign-in. Add a DUPR profile link to this member record to link out to it.</p>`)}
       <p class="fineprint">The ratings shown here are the ones this member entered when joining MPA. They only change when the member or admin updates them — there is no live DUPR sync.</p>
@@ -1914,24 +1914,26 @@ function renderMemberForm(container, onDone) {
   container.innerHTML = `
     <div class="card">
       <h3>Become a free MPA member</h3>
-      <label>Full name</label><input type="text" id="mf-name" autocomplete="name">
       <div class="field-row">
-        <div><label>Email</label><input type="text" id="mf-email" autocomplete="email"></div>
-        <div><label>Phone</label><input type="text" id="mf-phone" autocomplete="tel"></div>
+        <div><label>First name <span class="req">*</span></label><input type="text" id="mf-first" autocomplete="given-name"></div>
+        <div><label>Last name <span class="req">*</span></label><input type="text" id="mf-last" autocomplete="family-name"></div>
       </div>
-      ${phoneTypePickerHtml('mf-phonetype', null)}
-      <label class="radio"><input type="radio" name="mf-mode" value="dupr" checked> I have a DUPR account</label><br>
-      <label class="radio"><input type="radio" name="mf-mode" value="self"> I don't have one yet — I'll rate myself</label>
+      <div class="field-row">
+        <div><label>Email <span class="req">*</span></label><input type="text" id="mf-email" autocomplete="email"></div>
+        <div><label>Phone <span class="req">*</span></label><input type="text" id="mf-phone" autocomplete="tel"></div>
+      </div>
+      ${phoneTypePickerHtml('mf-phonetype', null, true)}
+      <label>DUPR ID <span class="req">*</span></label><input type="text" id="mf-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p>
+      <label>Your rating <span class="req">*</span></label>
+      <label class="radio"><input type="radio" name="mf-mode" value="dupr" checked> DUPR doubles rating</label><br>
+      <label class="radio"><input type="radio" name="mf-mode" value="self"> I'll rate myself</label>
       <div id="mf-dupr-fields">
-        <div class="field-row">
-          <div><label>DUPR ID (required)</label><input type="text" id="mf-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
-          <div><label>DUPR doubles rating (required)</label><input type="number" step="0.001" id="mf-rating" placeholder="e.g. 3.643"></div>
-        </div>
+        <label>DUPR doubles rating <span class="req">*</span></label><input type="number" step="0.001" id="mf-rating" placeholder="e.g. 3.643">
       </div>
       <div id="mf-self-fields" style="display:none">
-        <label>Your level</label>
+        <label>Your level <span class="req">*</span></label>
         <div class="level-pick" id="mf-levels">${[2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((lv) => `<button type="button" data-level="${lv}">${lv.toFixed(1)}</button>`).join('')}</div>
-        <p class="fineprint">Pick the level you play at. You can add your DUPR account later and we'll swap it in.</p>
+        <p class="fineprint">Pick the level you play at. You can add your DUPR rating later and we'll swap it in.</p>
       </div>
       <label>DUPR profile link (optional)</label><input type="text" id="mf-profile" placeholder="https://…">
       <div class="field-row">
@@ -1954,7 +1956,7 @@ function renderMemberForm(container, onDone) {
         <div><label>Singles rating (optional)</label><input type="number" step="0.001" id="mf-singles" placeholder="e.g. 3.500"></div>
         <div><label>Skinny Singles rating (optional)</label><input type="number" step="0.001" id="mf-skinny" placeholder="e.g. 3.200"></div>
       </div>
-      <p class="fineprint">A DUPR account is the standard way to join MPA. <a href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">Create one free</a>. Don't have one yet? Rate yourself above — you can add your DUPR account later. Your email and phone are only visible to the admin, never on public pages.</p>
+      <p class="fineprint">A DUPR account is required to join MPA — <a href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">create one free</a> if you don't have one yet. Don't know your DUPR rating? Rate yourself below instead. Your email and phone are only visible to the admin, never on public pages.</p>
       <div class="btnrow"><button class="btn" id="mf-submit">Become a Member</button></div>
       <p class="fineprint" id="mf-err"></p>
     </div>`;
@@ -1979,25 +1981,37 @@ function renderMemberForm(container, onDone) {
     const err = document.getElementById('mf-err');
     try {
       const mode = document.querySelector('input[name="mf-mode"]:checked')?.value || 'dupr';
+      const first = document.getElementById('mf-first').value.trim();
+      const last = document.getElementById('mf-last').value.trim();
+      const email = document.getElementById('mf-email').value.trim();
+      const phone = document.getElementById('mf-phone').value.trim();
+      const phoneType = document.getElementById('mf-phonetype').value || null;
       const duprId = normDuprId(document.getElementById('mf-dupr').value);
       const duprRating = document.getElementById('mf-rating').value ? +document.getElementById('mf-rating').value : null;
+      if (!first) { err.textContent = 'First name is required.'; return; }
+      if (!last) { err.textContent = 'Last name is required.'; return; }
+      if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
+      if (!phone) { err.textContent = 'A phone number is required.'; return; }
+      if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
+      if (!duprId) { err.textContent = 'A DUPR ID is required.'; return; }
+      const idErr = duprIdError(duprId, false);
+      if (idErr) { err.textContent = idErr; return; }
       if (mode === 'self') {
         if (mfLevel == null) { err.textContent = 'Pick your level.'; return; }
-      } else if (!duprId || duprRating == null) {
-        err.textContent = 'A DUPR ID and doubles rating are required — or rate yourself if you do not have a DUPR account yet.';
+      } else if (duprRating == null) {
+        err.textContent = 'A DUPR doubles rating is required.';
         return;
-      } else {
-        const idErr = duprIdError(duprId);
-        if (idErr) { err.textContent = idErr; return; }
       }
       const { member } = await api('/api/members', {
         method: 'POST',
         body: JSON.stringify({
-          name: document.getElementById('mf-name').value.trim(),
-          email: document.getElementById('mf-email').value.trim(),
-          phone: document.getElementById('mf-phone').value.trim(),
-          phoneType: document.getElementById('mf-phonetype').value || null,
-          duprId: mode === 'self' ? null : duprId,
+          firstName: first,
+          lastName: last,
+          name: `${first} ${last}`,
+          email,
+          phone,
+          phoneType,
+          duprId,
           duprRating: mode === 'self' ? null : duprRating,
           selfRated: mode === 'self',
           selfRating: mode === 'self' ? mfLevel : null,
@@ -4450,24 +4464,26 @@ async function renderAdminBody(leagues, league, me) {
     slot.innerHTML = `<div class="card">
       <h3>Add a member</h3>
       <p class="fineprint">Add someone yourself — a walk-in at the YMCA, for example — instead of them signing up. Same record as Become a Member; their Edit form (including Add to league) works as normal after this.</p>
-      <label>Full name</label><input type="text" id="na-name" autocomplete="name">
       <div class="field-row">
-        <div><label>Email</label><input type="text" id="na-email" autocomplete="email"></div>
-        <div><label>Phone</label><input type="text" id="na-phone" autocomplete="tel"></div>
+        <div><label>First name <span class="req">*</span></label><input type="text" id="na-first" autocomplete="given-name"></div>
+        <div><label>Last name <span class="req">*</span></label><input type="text" id="na-last" autocomplete="family-name"></div>
       </div>
-      ${phoneTypePickerHtml('na-phonetype', null)}
-      <label class="radio"><input type="radio" name="na-mode" value="dupr" checked> They have a DUPR account</label><br>
-      <label class="radio"><input type="radio" name="na-mode" value="self"> No DUPR account yet — I'll rate them</label>
+      <div class="field-row">
+        <div><label>Email <span class="req">*</span></label><input type="text" id="na-email" autocomplete="email"></div>
+        <div><label>Phone <span class="req">*</span></label><input type="text" id="na-phone" autocomplete="tel"></div>
+      </div>
+      ${phoneTypePickerHtml('na-phonetype', null, true)}
+      <label>DUPR ID <span class="req">*</span></label><input type="text" id="na-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p>
+      <label>Their rating <span class="req">*</span></label>
+      <label class="radio"><input type="radio" name="na-mode" value="dupr" checked> DUPR doubles rating</label><br>
+      <label class="radio"><input type="radio" name="na-mode" value="self"> I'll rate them</label>
       <div id="na-dupr-fields">
-        <div class="field-row">
-          <div><label>DUPR ID (required)</label><input type="text" id="na-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
-          <div><label>DUPR doubles rating (required)</label><input type="number" step="0.001" id="na-rating" placeholder="e.g. 3.643"></div>
-        </div>
+        <label>DUPR doubles rating <span class="req">*</span></label><input type="number" step="0.001" id="na-rating" placeholder="e.g. 3.643">
       </div>
       <div id="na-self-fields" style="display:none">
-        <label>Their level</label>
+        <label>Their level <span class="req">*</span></label>
         <div class="level-pick" id="na-levels">${[2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((lv) => `<button type="button" data-level="${lv}">${lv.toFixed(1)}</button>`).join('')}</div>
-        <p class="fineprint">Pick the level they play at. A DUPR account can be added later and we'll swap it in.</p>
+        <p class="fineprint">Pick the level they play at. A DUPR rating can be added later and we'll swap it in.</p>
       </div>
       <label>DUPR profile link (optional)</label><input type="text" id="na-profile" placeholder="https://…">
       <div class="field-row">
@@ -4516,25 +4532,37 @@ async function renderAdminBody(leagues, league, me) {
       const err = document.getElementById('na-err');
       try {
         const mode = document.querySelector('input[name="na-mode"]:checked')?.value || 'dupr';
+        const first = document.getElementById('na-first').value.trim();
+        const last = document.getElementById('na-last').value.trim();
+        const email = document.getElementById('na-email').value.trim();
+        const phone = document.getElementById('na-phone').value.replace(/\D/g, '');
+        const phoneType = document.getElementById('na-phonetype').value || null;
         const duprId = normDuprId(document.getElementById('na-dupr').value);
         const duprRating = document.getElementById('na-rating').value ? +document.getElementById('na-rating').value : null;
+        if (!first) { err.textContent = 'First name is required.'; return; }
+        if (!last) { err.textContent = 'Last name is required.'; return; }
+        if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
+        if (!phone) { err.textContent = 'A phone number is required.'; return; }
+        if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
+        if (!duprId) { err.textContent = 'A DUPR ID is required.'; return; }
+        const idErr = duprIdError(duprId, false);
+        if (idErr) { err.textContent = idErr; return; }
         if (mode === 'self') {
           if (naLevel == null) { err.textContent = 'Pick their level.'; return; }
-        } else if (!duprId || duprRating == null) {
-          err.textContent = 'A DUPR ID and doubles rating are required — or rate them if they do not have a DUPR account yet.';
+        } else if (duprRating == null) {
+          err.textContent = 'A DUPR doubles rating is required.';
           return;
-        } else {
-          const idErr = duprIdError(duprId, false);
-          if (idErr) { err.textContent = idErr; return; }
         }
         const { member } = await api('/api/admin/members', {
           method: 'POST',
           body: JSON.stringify({
-            name: document.getElementById('na-name').value.trim(),
-            email: document.getElementById('na-email').value.trim() || null,
-            phone: document.getElementById('na-phone').value.replace(/\D/g, '') || null,
-            phoneType: document.getElementById('na-phonetype').value || null,
-            duprId: mode === 'self' ? null : duprId,
+            firstName: first,
+            lastName: last,
+            name: `${first} ${last}`,
+            email: email || null,
+            phone: phone || null,
+            phoneType,
+            duprId,
             duprRating: mode === 'self' ? null : duprRating,
             selfRated: mode === 'self',
             selfRating: mode === 'self' ? naLevel : null,

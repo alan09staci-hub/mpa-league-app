@@ -83,6 +83,8 @@ input[type=text], input[type=number], input[type=date], input[type=time], input[
   width: 100%; padding: 9px 10px; border: 1px solid #cfccc5; border-radius: 8px; background: #fff;
 }
 label { display: block; font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+/* Required-field asterisk on the sign-up forms — red, next to the label. */
+.req { color: var(--red); font-weight: 800; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 520px) { .field-row { grid-template-columns: 1fr; } }
 

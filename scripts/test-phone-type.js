@@ -6,7 +6,10 @@
 // to send from his phone. A phone number cannot say which it is, so the
 // type is picked on the join / profile / Admin edit forms and stored on
 // the person record (migration 023: people.phone_type, 'iphone' /
-// 'android', NULL = unknown). Every existing member starts unknown —
+// 'android', NULL = unknown). Since Alan (2026-12-08) made it required
+// on member sign-up, a fresh sign-up always picks one; NULL = unknown
+// now only survives on older records and on the join / profile / edit
+// forms, where it is still optional. Every existing member starts unknown —
 // nothing is backfilled or guessed. It shows only as a small tag next to
 // the name on the Admin Members list and the custom-message picker —
 // never on the game-day RSVP lists (players must not see anyone's phone
@@ -291,10 +294,15 @@ async function req(method, path, body) {
   return { status: res.status, body: data };
 }
 const personByName = (name) => people.find((p) => p.name === name);
-const memberBody = (over) => ({
-  name: 'Ivy Iphone', email: 'ivy@example.com', phone: '2295550200',
-  duprId: 'IVY123', duprRating: 3.5, ...over,
-});
+const memberBody = (over) => {
+  const name = (over && over.name) || 'Ivy Iphone';
+  const [firstName, ...rest] = name.split(' ');
+  return {
+    name, firstName, lastName: rest.join(' ') || 'X',
+    email: 'ivy@example.com', phone: '2295550200',
+    duprId: 'IVY123', duprRating: 3.5, ...over,
+  };
+};
 const regBody = (over) => ({
   name: 'Alan Cortez', duprId: '7D6WR0', duprRating: 3.608,
   membershipType: 'member', email: 'alan@example.com', phone: '2295550100', ...over,
@@ -318,13 +326,17 @@ const regBody = (over) => ({
   check(r.status === 201, 'Become a Member with iPhone is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(personByName('Ivy Iphone').phone_type === 'iphone', 'iPhone is stored on the person row');
 
-  r = await req('POST', '/api/members', { name: 'Andy Android', email: 'andy@example.com', phone: '2295550201', selfRated: true, selfRating: 3.0, phoneType: 'android' });
+  r = await req('POST', '/api/members', memberBody({ name: 'Andy Android', duprId: 'AND123', selfRated: true, selfRating: 3.0, duprRating: undefined, phoneType: 'android' }));
   check(r.status === 201, 'self-rated member with Android is 201, got ' + r.status);
   check(personByName('Andy Android').phone_type === 'android', 'Android is stored on the person row');
 
+  // Phone type is required to join MPA (Alan, 2026-12-08) — a sign-up
+  // with no type is rejected, so "unknown" can no longer come from a
+  // fresh sign-up; it only survives on older records and on the join /
+  // profile / edit forms, where it is still optional.
   r = await req('POST', '/api/members', memberBody({ name: 'Uma Unknown', duprId: 'UMA123' }));
-  check(r.status === 201, 'no phone type is still 201 (blank never blocks joining), got ' + r.status);
-  check(personByName('Uma Unknown').phone_type === null, 'no phone type stores NULL (unknown)');
+  check(r.status === 400, 'no phone type on sign-up is now 400 (phone type is required), got ' + r.status);
+  check(!personByName('Uma Unknown'), 'rejected sign-up creates no person row');
 
   r = await req('POST', '/api/members', memberBody({ name: 'Casey Caps', duprId: 'CAS123', phoneType: 'IPHONE' }));
   check(r.status === 201, 'uppercase IPHONE is accepted (201), got ' + r.status);
@@ -412,7 +424,7 @@ const regBody = (over) => ({
   // --- client: extract the real helpers from app.js ----------------------------
   const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
   const tagSrc = appJs.match(/function phoneTypeTag\(phoneType\) \{[\s\S]*?\n\}/);
-  const pickerSrc = appJs.match(/function phoneTypePickerHtml\(id, selected\) \{[\s\S]*?\n\}/);
+  const pickerSrc = appJs.match(/function phoneTypePickerHtml\(id, selected, required\) \{[\s\S]*?\n\}/);
   assert.ok(tagSrc, 'phoneTypeTag must exist in public/app.js');
   assert.ok(pickerSrc, 'phoneTypePickerHtml must exist in public/app.js');
   const { phoneTypeTag, phoneTypePickerHtml } = new Function(
@@ -439,6 +451,16 @@ const regBody = (over) => ({
   const pickerAndroid = phoneTypePickerHtml('me-phonetype', 'android');
   check(pickerAndroid.includes('<option value="android" selected>'), 'picker pre-selects Android when given');
 
+  // Required variant (Alan, 2026-12-08): the sign-up forms mark phone
+  // type required with a red asterisk, and the blank option reads
+  // "Pick one" instead of "Not sure". The two-arg call is unchanged.
+  const pickerRequired = phoneTypePickerHtml('mf-phonetype', null, true);
+  check(pickerRequired.includes('Phone type <span class="req">*</span>'), 'required picker labels the field with a red asterisk');
+  check(pickerRequired.includes('>Pick one<'), 'required picker offers a Pick one option');
+  check(!pickerRequired.includes('>Not sure<'), 'required picker has no Not sure option');
+  check(pickerUnknown.includes('Phone type (optional)'), 'optional picker still says optional');
+  check(pickerUnknown.includes('>Not sure<'), 'optional picker still offers Not sure');
+
   // --- client: the picker is on all five forms, and each form sends it ---------
   check(appJs.includes("phoneTypePickerHtml('mf-phonetype'"), 'Become a Member form has the picker');
   check(appJs.includes("phoneTypePickerHtml('j-phonetype'"), 'join Step 2 has the picker');
@@ -455,8 +477,10 @@ const regBody = (over) => ({
     'Admin member save reads the picker once');
   check((appJs.match(/getElementById\('na-phonetype'\)/g) || []).length === 1,
     'Admin add-member submit reads the picker once');
-  check((appJs.match(/phoneType: document\.getElementById\('[a-z]+-phonetype'\)\.value \|\| null/g) || []).length === 5,
-    'all five submits send phoneType (null when Not sure)');
+  const inlinePhoneType = (appJs.match(/phoneType: document\.getElementById\('[a-z]+-phonetype'\)\.value \|\| null/g) || []).length;
+  const varPhoneType = (appJs.match(/^\s+phoneType,$/gm) || []).length;
+  check(inlinePhoneType + varPhoneType === 5,
+    'all five submits send phoneType (null when Not sure) — three inline, two sign-up forms via the validated variable');
 
   // --- client: the tag is on the two Admin-only views, NOT the RSVP lists --
   // Alan clarified (2026-12-02): players must not see anyone's phone type,
@@ -658,8 +682,14 @@ const regBody = (over) => ({
     'styles carry the active quick-tag colors');
 
   // --- server: the five write endpoints all validate + parse -------------------
-  check((peopleJs.match(/phoneTypeError\(req\.body\.phoneType\)/g) || []).length === 5,
-    'all five write endpoints validate phoneType');
+  // Three validate phoneType directly; the two create endpoints validate
+  // it through the shared assertMemberRequired (which also requires it).
+  check((peopleJs.match(/phoneTypeError\(req\.body\.phoneType\)/g) || []).length === 3,
+    'the three non-create write endpoints validate phoneType directly');
+  check(peopleJs.includes('phoneTypeError(body.phoneType)'),
+    'the shared create-member check validates phoneType for both create endpoints');
+  check((peopleJs.match(/assertMemberRequired\(f, req\.body\)/g) || []).length === 2,
+    'both create endpoints run the shared required-fields check');
   check((peopleJs.match(/cleanPhoneType\(req\.body\.phoneType\)/g) || []).length === 3,
     'three write endpoints parse phoneType directly');
   check(peopleJs.includes('phoneType: cleanPhoneType(body.phoneType)'),

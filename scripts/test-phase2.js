@@ -103,21 +103,21 @@ async function main() {
   // ---- members ----
   console.log('== members ==');
   const mem = await post('/api/members', {
-    name: 'Alice Adams', email: 'alice@example.test', phone: '555-0101',
-    duprId: 'A1B2C3', duprRating: 3.5, resides: 'Moultrie, GA', age: 40, country: 'USA',
+    firstName: 'Alice', lastName: 'Adams', name: 'Alice Adams', email: 'alice@example.test', phone: '555-0101',
+    duprId: 'A1B2C3', duprRating: 3.5, phoneType: 'iphone', resides: 'Moultrie, GA', age: 40, country: 'USA',
   });
   check('become a member 201', mem.status === 201, JSON.stringify(mem.data));
   const alice = mem.data.member;
   check('member response has no email/phone', alice && !('email' in alice) && !('phone' in alice), JSON.stringify(alice));
   check('member dupr saved', alice && alice.dupr_id === 'A1B2C3' && Number(alice.dupr_rating) === 3.5);
   check('duplicate member name rejected', (await post('/api/members', {
-    name: 'alice adams', email: 'other@example.test', phone: '555-0102', duprId: 'X9Y8Z7', duprRating: 3.0,
+    firstName: 'alice', lastName: 'adams', name: 'alice adams', email: 'other@example.test', phone: '555-0102', duprId: 'X9Y8Z7', duprRating: 3.0, phoneType: 'iphone',
   })).status === 409);
   check('member without DUPR rejected', (await post('/api/members', {
-    name: 'No Dupr', email: 'n@example.test', phone: '555-0103', duprRating: 3.0,
+    firstName: 'No', lastName: 'Dupr', name: 'No Dupr', email: 'n@example.test', phone: '555-0103', duprRating: 3.0, phoneType: 'iphone',
   })).status === 400);
   check('member with bad email rejected', (await post('/api/members', {
-    name: 'Bad Email', email: 'not-an-email', phone: '555-0104', duprId: 'B1C2D3', duprRating: 3.0,
+    firstName: 'Bad', lastName: 'Email', name: 'Bad Email', email: 'not-an-email', phone: '555-0104', duprId: 'B1C2D3', duprRating: 3.0, phoneType: 'iphone',
   })).status === 400);
 
   const dir = await get('/api/members');
