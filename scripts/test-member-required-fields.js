@@ -1,12 +1,16 @@
 'use strict';
-// Member sign-up required fields (Alan, 2026-12-08): to be an MPA
-// member you must fill in first name, last name, email, phone, phone
-// type, DUPR ID, and a rating — DUPR doubles rating or a self-rating
-// (2.5–5.0). Each gets a red asterisk on the form, and the form will
-// not submit until all are filled. The DUPR ID is required even when
-// the rating is a self-rating: DUPR is required to be a member; the
-// self-rating is only the fallback for the RATING, not a way to skip
-// the DUPR ID. First + last name combine into the one stored name
+// Member sign-up required fields (Alan, 2026-12-08, corrected 2026-12-08):
+// to be an MPA member you must fill in first name, last name, email,
+// phone, phone type, and a rating — one of two paths. DUPR path: the
+// DUPR ID (exactly 6 letters/numbers) and the DUPR doubles rating.
+// Self-rate path: a self-rating (2.5–5.0), for people without a DUPR
+// ID. One path must be complete: a DUPR rating without its ID is
+// rejected, and a DUPR ID without its rating is rejected. The DUPR ID
+// itself is NOT required for everyone — only when the DUPR path is
+// chosen. Each required field gets a red asterisk on the form (the
+// rating carries one asterisk on the rating group label, since it is
+// one or the other), and the form will not submit until all are
+// filled. First + last name combine into the one stored name
 // ("Alan Cortez"), so the directory, standings, and rosters are
 // untouched. Enforced both client-side (Become a Member form) and
 // server-side (POST /members, shared assertMemberRequired with the
@@ -155,13 +159,14 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   const membersBefore = members.length;
 
   // --- (a) each required field missing is rejected --------------------------
+  // DUPR ID is not in this list: it is only required on the DUPR path
+  // (see (c)–(e) below). Every case sends all other required fields.
   const missing = [
     [{ firstName: undefined, name: 'Person' }, 'first name', 'First name'],
     [{ lastName: undefined, name: 'Test' }, 'last name', 'Last name'],
     [{ email: undefined }, 'email', 'email'],
     [{ phone: undefined }, 'phone', 'phone'],
     [{ phoneType: undefined }, 'phone type', 'Phone type'],
-    [{ duprId: undefined }, 'DUPR ID', 'DUPR ID'],
   ];
   for (const [over, field, word] of missing) {
     const r = await req(port, 'POST', '/api/members', full(over));
@@ -189,34 +194,46 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   r = await req(port, 'POST', '/api/members', full({ firstName: 'Bad', lastName: 'Id', name: 'Bad Id', duprId: 'ABC' }));
   check(r.status === 400, 'bad DUPR ID (not 6 chars) is 400, got ' + r.status);
 
-  // --- (c) DUPR ID + self-rate succeeds (no DUPR rating) --------------------
+  // --- (b) self-rate alone (no DUPR ID) succeeds ----------------------------
+  // The self-rate path is for people without a DUPR ID: no DUPR rating,
+  // no DUPR ID on the record.
   r = await req(port, 'POST', '/api/members', full({
     firstName: 'Self', lastName: 'Rated', name: 'Self Rated',
-    selfRated: true, selfRating: 3.5, duprRating: undefined,
-  }));
-  check(r.status === 201, 'DUPR ID + self-rate sign-up is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
-  const sr = memberByName('Self Rated');
-  check(sr && sr.self_rated === true, 'self-rate sign-up flags self_rated');
-  check(sr.dupr_id === 'TP1234' && sr.dupr_rating === 3.5, 'self-rate sign-up stores the DUPR id and the self-rating as the rating');
-  check(personByName('Self Rated').dupr_id === 'TP1234', 'person row also carries the DUPR id');
-
-  // --- (d) DUPR ID missing is rejected even with a self-rate ----------------
-  r = await req(port, 'POST', '/api/members', full({
-    firstName: 'No', lastName: 'Dupr', name: 'No Dupr',
     selfRated: true, selfRating: 3.5, duprRating: undefined, duprId: undefined,
   }));
-  check(r.status === 400, 'self-rate without a DUPR ID is 400, got ' + r.status);
-  check(String(r.body.error).includes('DUPR ID'), 'self-rate without a DUPR ID says so');
+  check(r.status === 201, 'self-rate sign-up is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
+  const sr = memberByName('Self Rated');
+  check(sr && sr.self_rated === true, 'self-rate sign-up flags self_rated');
+  check(sr.dupr_id == null && sr.dupr_rating === 3.5, 'self-rate sign-up stores no DUPR id and the self-rating as the rating');
+  check(personByName('Self Rated').dupr_id == null, 'person row also carries no DUPR id');
 
-  // --- (e) no rating at all is rejected --------------------------------------
-  r = await req(port, 'POST', '/api/members', full({ firstName: 'No', lastName: 'Rating', name: 'No Rating', duprRating: undefined }));
-  check(r.status === 400, 'DUPR mode without a rating is 400, got ' + r.status);
+  // --- (e) a DUPR rating with no DUPR ID is rejected (a rating needs its ID) -
+  r = await req(port, 'POST', '/api/members', full({
+    firstName: 'No', lastName: 'Dupr', name: 'No Dupr',
+    duprRating: 3.0, duprId: undefined,
+  }));
+  check(r.status === 400, 'DUPR rating without a DUPR ID is 400, got ' + r.status);
+  check(String(r.body.error).includes('DUPR ID'), 'DUPR rating without a DUPR ID says so');
+
+  // --- (c) DUPR ID with no rating is rejected --------------------------------
+  r = await req(port, 'POST', '/api/members', full({
+    firstName: 'No', lastName: 'Rating', name: 'No Rating',
+    duprRating: undefined,
+  }));
+  check(r.status === 400, 'DUPR ID without a rating is 400, got ' + r.status);
+
+  // --- (d) neither path complete is rejected ---------------------------------
+  r = await req(port, 'POST', '/api/members', full({
+    firstName: 'No', lastName: 'Path', name: 'No Path',
+    duprId: undefined, duprRating: undefined,
+  }));
+  check(r.status === 400, 'no DUPR ID, no rating, no self-rate is 400, got ' + r.status);
   r = await req(port, 'POST', '/api/members', full({
     firstName: 'No', lastName: 'Level', name: 'No Level',
-    selfRated: true, selfRating: undefined, duprRating: undefined,
+    selfRated: true, selfRating: undefined, duprRating: undefined, duprId: undefined,
   }));
   check(r.status === 400, 'self-rate mode without a level is 400, got ' + r.status);
-  r = await req(port, 'POST', '/api/members', full({ firstName: 'Low', lastName: 'Rate', name: 'Low Rate', selfRated: true, selfRating: 2.0, duprRating: undefined }));
+  r = await req(port, 'POST', '/api/members', full({ firstName: 'Low', lastName: 'Rate', name: 'Low Rate', selfRated: true, selfRating: 2.0, duprRating: undefined, duprId: undefined }));
   check(r.status === 400, 'self-rating below 2.5 is 400, got ' + r.status);
   check(members.length === membersBefore + 3, 'only the three good sign-ups created members');
 
@@ -230,32 +247,37 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   }
   check(formSrc.includes("phoneTypePickerHtml('mf-phonetype', null, true)"),
     'Become a Member form has the required phone-type picker');
+  // Required fields (Alan, 2026-12-08, corrected): first + last name,
+  // email, phone, phone type, and the rating — one asterisk on the
+  // rating group label, since it is one or the other. The DUPR ID has
+  // NO asterisk: it is only required on the DUPR path, and it lives
+  // inside that path's block.
   for (const label of ['First name <span class="req">*</span>', 'Last name <span class="req">*</span>',
     'Email <span class="req">*</span>', 'Phone <span class="req">*</span>',
-    'DUPR ID <span class="req">*</span>', 'DUPR doubles rating <span class="req">*</span>',
-    'Your level <span class="req">*</span>', 'Your rating <span class="req">*</span>']) {
+    'Your rating <span class="req">*</span>']) {
     check(formSrc.includes(label), `Become a Member form marks "${label}" required with a red asterisk`);
   }
+  check(!formSrc.includes('DUPR ID <span class="req">*</span>'), 'Become a Member form does NOT asterisk the DUPR ID');
+  check(!formSrc.includes('DUPR doubles rating <span class="req">*</span>'), 'Become a Member form does NOT asterisk the DUPR doubles rating on its own');
+  check(!formSrc.includes('Your level <span class="req">*</span>'), 'Become a Member form does NOT asterisk the self-rate level on its own');
   check(!formSrc.includes('id="mf-name"'), 'Become a Member form no longer has a single full-name box');
-  check(formSrc.indexOf('id="mf-dupr"') < formSrc.indexOf('id="mf-dupr-fields"'),
-    'DUPR ID field sits outside the mode-conditional block (always visible)');
+  check(formSrc.indexOf('id="mf-dupr"') > formSrc.indexOf('id="mf-dupr-fields"'),
+    'DUPR ID field sits inside the DUPR-path block (only asked when that path is chosen)');
   check(formSrc.includes("firstName: first,"), 'Become a Member save sends firstName');
   check(formSrc.includes("lastName: last,"), 'Become a Member save sends lastName');
   check(formSrc.includes("name: `${first} ${last}`"), 'Become a Member save combines first + last into the stored name');
-  check(formSrc.includes('duprId,'), 'Become a Member save sends the DUPR ID in both modes');
-  check(!formSrc.includes("duprId: mode === 'self' ? null : duprId"), 'Become a Member save no longer nulls the DUPR ID for self-rated');
+  check(formSrc.includes('let duprId = null;'), 'Become a Member save sends no DUPR ID on the self-rate path');
+  check(formSrc.includes("duprId,"), 'Become a Member save sends the DUPR ID on the DUPR path');
   for (const msg of ['First name is required.', 'Last name is required.', 'A valid email is required.',
-    'A phone number is required.', 'Phone type is required', 'A DUPR ID is required.',
+    'A phone number is required.', 'Phone type is required', 'A DUPR ID is required — or rate yourself if you do not have a DUPR account yet.',
     'A DUPR doubles rating is required.', 'Pick your level.']) {
     check(formSrc.includes(msg), `Become a Member save blocks with "${msg}"`);
   }
 
-  // --- client: the asterisk is red, and the profile shows a stored DUPR ID ---
+  // --- client: the asterisk is red -------------------------------------------
   const css = fs.readFileSync(require.resolve('../public/styles.css'), 'utf8');
   check(css.includes('.req'), 'styles.css has a .req rule for the asterisk');
   check(/\.req\s*\{[^}]*var\(--red\)/.test(css), 'the .req asterisk is red');
-  check(appJs.includes('m.self_rated && !m.dupr_id'),
-    'profile page only says "No DUPR account" when there really is none on file');
 
   // --- server: both create endpoints share the required-fields check --------
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
@@ -269,8 +291,8 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
     'server requires a last name');
   check(peopleJs.includes("if (!f.phoneType) throw err(400, 'Phone type is required — pick iPhone or Android.');"),
     'server requires a phone type');
-  check(peopleJs.includes("if (!f.duprId) throw err(400, 'A DUPR ID is required.');"),
-    'server requires a DUPR ID');
+  check(peopleJs.includes("if (!f.duprId) throw err(400, 'A DUPR ID is required, or rate yourself if you do not have a DUPR account yet.');"),
+    'server requires a DUPR ID on the DUPR path');
 
   server.close();
   console.log(`\nAll member-required-fields tests passed (${count} assertions).`);

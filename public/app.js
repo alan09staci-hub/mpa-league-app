@@ -1620,7 +1620,7 @@ async function renderCover() {
     <p class="muted"><strong>${done} of 3 steps done</strong></p>
     <div class="card step ${steps.dupr ? 'done' : ''}">
       <h3>${check('dupr')}Step 1 — Get a DUPR account</h3>
-      <p class="muted small">A DUPR account is required to join MPA. It is free.</p>
+      <p class="muted small">A DUPR account is the standard way to join MPA. It is free — and if you don't have one yet, you can rate yourself when you join.</p>
       <div class="btnrow">
         <a class="btn small" href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">Create a DUPR account</a>
         <button class="btn secondary small" id="haveDupr">I have a DUPR account</button>
@@ -1628,7 +1628,7 @@ async function renderCover() {
     </div>
     <div class="card step ${steps.member ? 'done' : ''}">
       <h3>${check('member')}Step 2 — Become a free MPA member</h3>
-      <p class="muted small">Free and unlimited. You'll need your DUPR ID, and your doubles rating — or your self-rating if you don't know your DUPR rating yet.</p>
+      <p class="muted small">Free and unlimited. You'll need your DUPR ID and doubles rating — or your self-rating if you don't have a DUPR account yet.</p>
       <div class="btnrow"><button class="btn small" id="showMemberForm">Become a Member</button></div>
       <div id="memberFormSlot"></div>
       <p class="muted small">Already a member? <button class="linkbtn" id="showFindMe">I'm already a member — find my name</button></p>
@@ -1893,7 +1893,7 @@ async function renderMemberProfile(memberId) {
       </div>
       ${m.dupr_profile_url
         ? `<div class="btnrow"><a class="btn" href="${esc(m.dupr_profile_url)}" target="_blank" rel="noopener">View on DUPR</a></div>`
-        : (m.self_rated && !m.dupr_id
+        : (m.self_rated
           ? '<p class="muted">No DUPR account on file yet — the member can add one from My Profile, or the admin can add it from Admin → Members → Edit.</p>'
           : `<p class="muted">DUPR ID ${esc(m.dupr_id || '—')} — the live rating and rating history live on DUPR behind its sign-in. Add a DUPR profile link to this member record to link out to it.</p>`)}
       <p class="fineprint">The ratings shown here are the ones this member entered when joining MPA. They only change when the member or admin updates them — there is no live DUPR sync.</p>
@@ -1923,17 +1923,19 @@ function renderMemberForm(container, onDone) {
         <div><label>Phone <span class="req">*</span></label><input type="text" id="mf-phone" autocomplete="tel"></div>
       </div>
       ${phoneTypePickerHtml('mf-phonetype', null, true)}
-      <label>DUPR ID <span class="req">*</span></label><input type="text" id="mf-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p>
       <label>Your rating <span class="req">*</span></label>
-      <label class="radio"><input type="radio" name="mf-mode" value="dupr" checked> DUPR doubles rating</label><br>
-      <label class="radio"><input type="radio" name="mf-mode" value="self"> I'll rate myself</label>
+      <label class="radio"><input type="radio" name="mf-mode" value="dupr" checked> I have a DUPR account</label><br>
+      <label class="radio"><input type="radio" name="mf-mode" value="self"> I don't have one yet — I'll rate myself</label>
       <div id="mf-dupr-fields">
-        <label>DUPR doubles rating <span class="req">*</span></label><input type="number" step="0.001" id="mf-rating" placeholder="e.g. 3.643">
+        <div class="field-row">
+          <div><label>DUPR ID</label><input type="text" id="mf-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
+          <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="mf-rating" placeholder="e.g. 3.643"></div>
+        </div>
       </div>
       <div id="mf-self-fields" style="display:none">
-        <label>Your level <span class="req">*</span></label>
+        <label>Your level</label>
         <div class="level-pick" id="mf-levels">${[2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((lv) => `<button type="button" data-level="${lv}">${lv.toFixed(1)}</button>`).join('')}</div>
-        <p class="fineprint">Pick the level you play at. You can add your DUPR rating later and we'll swap it in.</p>
+        <p class="fineprint">Pick the level you play at. You can add your DUPR account later and we'll swap it in.</p>
       </div>
       <label>DUPR profile link (optional)</label><input type="text" id="mf-profile" placeholder="https://…">
       <div class="field-row">
@@ -1956,7 +1958,7 @@ function renderMemberForm(container, onDone) {
         <div><label>Singles rating (optional)</label><input type="number" step="0.001" id="mf-singles" placeholder="e.g. 3.500"></div>
         <div><label>Skinny Singles rating (optional)</label><input type="number" step="0.001" id="mf-skinny" placeholder="e.g. 3.200"></div>
       </div>
-      <p class="fineprint">A DUPR account is required to join MPA — <a href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">create one free</a> if you don't have one yet. Don't know your DUPR rating? Rate yourself below instead. Your email and phone are only visible to the admin, never on public pages.</p>
+      <p class="fineprint">A DUPR account is the standard way to join MPA. <a href="${DUPR_SIGNUP_URL}" target="_blank" rel="noopener">Create one free</a>. Don't have one yet? Rate yourself above — you can add your DUPR account later. Your email and phone are only visible to the admin, never on public pages.</p>
       <div class="btnrow"><button class="btn" id="mf-submit">Become a Member</button></div>
       <p class="fineprint" id="mf-err"></p>
     </div>`;
@@ -1986,21 +1988,24 @@ function renderMemberForm(container, onDone) {
       const email = document.getElementById('mf-email').value.trim();
       const phone = document.getElementById('mf-phone').value.trim();
       const phoneType = document.getElementById('mf-phonetype').value || null;
-      const duprId = normDuprId(document.getElementById('mf-dupr').value);
-      const duprRating = document.getElementById('mf-rating').value ? +document.getElementById('mf-rating').value : null;
       if (!first) { err.textContent = 'First name is required.'; return; }
       if (!last) { err.textContent = 'Last name is required.'; return; }
       if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
       if (!phone) { err.textContent = 'A phone number is required.'; return; }
       if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
-      if (!duprId) { err.textContent = 'A DUPR ID is required.'; return; }
-      const idErr = duprIdError(duprId, false);
-      if (idErr) { err.textContent = idErr; return; }
+      // Rating: one of the two paths must be complete. DUPR path needs
+      // the ID and the doubles rating; self-rate path needs a level.
+      let duprId = null;
+      let duprRating = null;
       if (mode === 'self') {
         if (mfLevel == null) { err.textContent = 'Pick your level.'; return; }
-      } else if (duprRating == null) {
-        err.textContent = 'A DUPR doubles rating is required.';
-        return;
+      } else {
+        duprId = normDuprId(document.getElementById('mf-dupr').value);
+        duprRating = document.getElementById('mf-rating').value ? +document.getElementById('mf-rating').value : null;
+        if (!duprId) { err.textContent = 'A DUPR ID is required — or rate yourself if you do not have a DUPR account yet.'; return; }
+        const idErr = duprIdError(duprId, false);
+        if (idErr) { err.textContent = idErr; return; }
+        if (duprRating == null) { err.textContent = 'A DUPR doubles rating is required.'; return; }
       }
       const { member } = await api('/api/members', {
         method: 'POST',
@@ -2012,7 +2017,7 @@ function renderMemberForm(container, onDone) {
           phone,
           phoneType,
           duprId,
-          duprRating: mode === 'self' ? null : duprRating,
+          duprRating,
           selfRated: mode === 'self',
           selfRating: mode === 'self' ? mfLevel : null,
           duprProfileUrl: document.getElementById('mf-profile').value.trim() || null,
@@ -4473,17 +4478,19 @@ async function renderAdminBody(leagues, league, me) {
         <div><label>Phone <span class="req">*</span></label><input type="text" id="na-phone" autocomplete="tel"></div>
       </div>
       ${phoneTypePickerHtml('na-phonetype', null, true)}
-      <label>DUPR ID <span class="req">*</span></label><input type="text" id="na-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p>
       <label>Their rating <span class="req">*</span></label>
-      <label class="radio"><input type="radio" name="na-mode" value="dupr" checked> DUPR doubles rating</label><br>
-      <label class="radio"><input type="radio" name="na-mode" value="self"> I'll rate them</label>
+      <label class="radio"><input type="radio" name="na-mode" value="dupr" checked> They have a DUPR account</label><br>
+      <label class="radio"><input type="radio" name="na-mode" value="self"> No DUPR account yet — I'll rate them</label>
       <div id="na-dupr-fields">
-        <label>DUPR doubles rating <span class="req">*</span></label><input type="number" step="0.001" id="na-rating" placeholder="e.g. 3.643">
+        <div class="field-row">
+          <div><label>DUPR ID</label><input type="text" id="na-dupr"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
+          <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="na-rating" placeholder="e.g. 3.643"></div>
+        </div>
       </div>
       <div id="na-self-fields" style="display:none">
-        <label>Their level <span class="req">*</span></label>
+        <label>Their level</label>
         <div class="level-pick" id="na-levels">${[2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((lv) => `<button type="button" data-level="${lv}">${lv.toFixed(1)}</button>`).join('')}</div>
-        <p class="fineprint">Pick the level they play at. A DUPR rating can be added later and we'll swap it in.</p>
+        <p class="fineprint">Pick the level they play at. A DUPR account can be added later and we'll swap it in.</p>
       </div>
       <label>DUPR profile link (optional)</label><input type="text" id="na-profile" placeholder="https://…">
       <div class="field-row">
@@ -4537,21 +4544,24 @@ async function renderAdminBody(leagues, league, me) {
         const email = document.getElementById('na-email').value.trim();
         const phone = document.getElementById('na-phone').value.replace(/\D/g, '');
         const phoneType = document.getElementById('na-phonetype').value || null;
-        const duprId = normDuprId(document.getElementById('na-dupr').value);
-        const duprRating = document.getElementById('na-rating').value ? +document.getElementById('na-rating').value : null;
         if (!first) { err.textContent = 'First name is required.'; return; }
         if (!last) { err.textContent = 'Last name is required.'; return; }
         if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
         if (!phone) { err.textContent = 'A phone number is required.'; return; }
         if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
-        if (!duprId) { err.textContent = 'A DUPR ID is required.'; return; }
-        const idErr = duprIdError(duprId, false);
-        if (idErr) { err.textContent = idErr; return; }
+        // Rating: one of the two paths must be complete. DUPR path needs
+        // the ID and the doubles rating; self-rate path needs a level.
+        let duprId = null;
+        let duprRating = null;
         if (mode === 'self') {
           if (naLevel == null) { err.textContent = 'Pick their level.'; return; }
-        } else if (duprRating == null) {
-          err.textContent = 'A DUPR doubles rating is required.';
-          return;
+        } else {
+          duprId = normDuprId(document.getElementById('na-dupr').value);
+          duprRating = document.getElementById('na-rating').value ? +document.getElementById('na-rating').value : null;
+          if (!duprId) { err.textContent = 'A DUPR ID is required — or rate them if they do not have a DUPR account yet.'; return; }
+          const idErr = duprIdError(duprId, false);
+          if (idErr) { err.textContent = idErr; return; }
+          if (duprRating == null) { err.textContent = 'A DUPR doubles rating is required.'; return; }
         }
         const { member } = await api('/api/admin/members', {
           method: 'POST',
@@ -4563,7 +4573,7 @@ async function renderAdminBody(leagues, league, me) {
             phone: phone || null,
             phoneType,
             duprId,
-            duprRating: mode === 'self' ? null : duprRating,
+            duprRating,
             selfRated: mode === 'self',
             selfRating: mode === 'self' ? naLevel : null,
             duprProfileUrl: document.getElementById('na-profile').value.trim() || null,

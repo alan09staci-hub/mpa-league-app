@@ -7,12 +7,15 @@
 // Player-tab roster add refuses a full league, and there was no
 // Admin-side member creation at all. This adds POST /admin/members
 // (Admin-only) plus the Admin → Members → "Add member" form, mirroring
-// Become a Member: first + last name, email, phone, phone type, DUPR
-// ID, and DUPR rating or self-rating 2.5–5.0. Alan (2026-12-08) made
-// all of those required with a red asterisk on both forms — the two
-// endpoints share assertMemberRequired, so Admin requires exactly what
-// the public form requires (a walk-in at the YMCA gives the same
-// details as anyone signing up). Both endpoints share createMember().
+// Become a Member: first + last name, email, phone, phone type, and
+// a rating — one of two paths. DUPR path: the DUPR ID (exactly 6
+// letters/numbers) and the DUPR doubles rating. Self-rate path: a
+// self-rating 2.5–5.0, for people without a DUPR ID. One path must be
+// complete; the DUPR ID itself is NOT required for everyone. Alan
+// (2026-12-08, corrected the same night) — the first version made the
+// DUPR ID required for all, which was wrong. The two endpoints share
+// assertMemberRequired, so Admin requires exactly what the public
+// form requires. Both endpoints share createMember().
 // A new member works exactly like any other: their Edit form
 // (including the Add-to-league override) works as normal.
 //
@@ -173,18 +176,18 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   check(history.some((h) => h.person_id === 9 && h.rating_type === 'doubles' && h.new_rating === 3.25 && h.changed_by === 'system'),
     'rating-history baseline records the doubles rating');
 
-  // --- server: Admin self-rated create needs the DUPR ID too -----------------
-  // The self-rating is only the fallback for the RATING — the DUPR ID is
-  // required for every member and is stored on the record.
+  // --- server: Admin self-rated create needs no DUPR ID ---------------------
+  // The self-rate path is for people without a DUPR ID: no DUPR rating,
+  // no DUPR ID on the record.
   r = await req(port, 'POST', '/api/admin/members', {
     firstName: 'Walk', lastName: 'In', name: 'Walk In', selfRated: true, selfRating: 3.0,
-    duprId: 'WI1234', email: 'walk@example.com', phone: '2295550142', phoneType: 'android',
+    email: 'walk@example.com', phone: '2295550142', phoneType: 'android',
   });
   check(r.status === 201, 'admin self-rated create is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
   const walk = memberByName('Walk In');
   check(walk && walk.self_rated === true, 'self-rated create flags self_rated');
-  check(walk.dupr_id === 'WI1234' && walk.dupr_rating === 3.0, 'self-rated create stores the DUPR id and the self-rating as the rating');
-  check(personByName('Walk In').dupr_id === 'WI1234', 'person row also carries the DUPR id');
+  check(walk.dupr_id == null && walk.dupr_rating === 3.0, 'self-rated create stores no DUPR id and the self-rating as the rating');
+  check(personByName('Walk In').dupr_id == null, 'person row also carries no DUPR id');
   check(r.body.member.dupr_rating === 3.0, 'response rating is the self-rating as a number');
 
   // --- server: validation ----------------------------------------------------
@@ -224,9 +227,7 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   r = await req(port, 'POST', '/api/admin/members', full({ duprId: undefined }));
   check(r.status === 400, 'missing DUPR ID is 400, got ' + r.status);
   check(String(r.body.error).includes('DUPR ID'), 'missing DUPR ID says so');
-  r = await req(port, 'POST', '/api/admin/members', full({ selfRated: true, selfRating: 3.0, duprRating: undefined, duprId: undefined }));
-  check(r.status === 400, 'self-rated without a DUPR ID is 400, got ' + r.status);
-  r = await req(port, 'POST', '/api/admin/members', full({ selfRated: true, selfRating: 2.0, duprRating: undefined }));
+  r = await req(port, 'POST', '/api/admin/members', full({ selfRated: true, selfRating: 2.0, duprRating: undefined, duprId: undefined }));
   check(r.status === 400, 'self-rating below 2.5 is 400, got ' + r.status);
   r = await req(port, 'POST', '/api/admin/members', full({ selfRated: true, selfRating: undefined, duprRating: undefined }));
   check(r.status === 400, 'self-rated with no level is 400, got ' + r.status);
@@ -242,7 +243,7 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   r = await req(port, 'POST', '/api/members', full({ phoneType: undefined }));
   check(r.status === 400, 'public create without phone type is 400, got ' + r.status);
   r = await req(port, 'POST', '/api/members', full({ duprId: undefined }));
-  check(r.status === 400, 'public create without a DUPR ID is 400, got ' + r.status);
+  check(r.status === 400, 'public create with a DUPR rating but no ID is 400, got ' + r.status);
   r = await req(port, 'POST', '/api/members', full({ firstName: undefined, name: 'Person' }));
   check(r.status === 400, 'public create without a first name is 400, got ' + r.status);
   check(members.length === membersBefore, 'public rejections create nothing either');
@@ -283,24 +284,26 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
   check(addSrc.includes("phoneTypePickerHtml('na-phonetype', null, true)"),
     'add-member form has the required phone-type picker');
   check(addSrc.includes('name="na-mode"'), 'add-member form has the DUPR / self-rate toggle');
-  // Required fields (Alan, 2026-12-08): first + last name boxes with a
+  // Required fields (Alan, 2026-12-08, corrected): first + last name boxes with a
   // red asterisk, and the same asterisk on email, phone, phone type,
-  // DUPR ID, and the rating. The DUPR ID sits outside the mode
-  // toggle — it is required whichever rating the admin picks.
+  // and the rating group label. The DUPR ID has NO asterisk: it is only
+  // required on the DUPR path, and it lives inside that path's block.
   for (const label of ['First name <span class="req">*</span>', 'Last name <span class="req">*</span>',
     'Email <span class="req">*</span>', 'Phone <span class="req">*</span>',
-    'DUPR ID <span class="req">*</span>', 'DUPR doubles rating <span class="req">*</span>',
-    'Their level <span class="req">*</span>', 'Their rating <span class="req">*</span>']) {
+    'Their rating <span class="req">*</span>']) {
     check(addSrc.includes(label), `add-member form marks "${label}" required with a red asterisk`);
   }
+  check(!addSrc.includes('DUPR ID <span class="req">*</span>'), 'add-member form does NOT asterisk the DUPR ID');
+  check(!addSrc.includes('DUPR doubles rating <span class="req">*</span>'), 'add-member form does NOT asterisk the DUPR doubles rating on its own');
+  check(!addSrc.includes('Their level <span class="req">*</span>'), 'add-member form does NOT asterisk the self-rate level on its own');
   check(!addSrc.includes('id="na-name"'), 'add-member form no longer has a single full-name box');
-  check(addSrc.indexOf('id="na-dupr"') < addSrc.indexOf('id="na-dupr-fields"'),
-    'DUPR ID field sits outside the mode-conditional block (always visible)');
+  check(addSrc.indexOf('id="na-dupr"') > addSrc.indexOf('id="na-dupr-fields"'),
+    'DUPR ID field sits inside the DUPR-path block (only asked when that path is chosen)');
   check(addSrc.includes("firstName: first,"), 'add-member save sends firstName');
   check(addSrc.includes("lastName: last,"), 'add-member save sends lastName');
   check(addSrc.includes("name: `${first} ${last}`"), 'add-member save combines first + last into the stored name');
-  check(addSrc.includes('duprId,'), 'add-member save sends the DUPR ID in both modes');
-  check(!addSrc.includes("duprId: mode === 'self' ? null : duprId"), 'add-member save no longer nulls the DUPR ID for self-rated');
+  check(addSrc.includes('let duprId = null;'), 'add-member save sends no DUPR ID on the self-rate path');
+  check(addSrc.includes("duprId,"), 'add-member save sends the DUPR ID on the DUPR path');
   check(addSrc.includes('name="na-mode"'), 'add-member form has the DUPR / self-rate toggle');
   check(addSrc.includes("api('/api/admin/members', {"),
     'add-member save posts to /api/admin/members');

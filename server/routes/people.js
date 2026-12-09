@@ -176,9 +176,8 @@ router.get('/members/search', (req, res) =>
   }, req, res)
 );
 
-// Become a free MPA member. A DUPR account is required to join; a
-// self-rating (2.5–5.0) is the fallback for the RATING only — the
-// DUPR ID is still required.
+// Become a free MPA member. A DUPR account is the standard way in;
+// a self-rating (2.5–5.0, no DUPR account yet) is the fallback.
 // Duplicate names are rejected; an existing person record is linked, not
 // duplicated. Returns the public member (no email/phone).
 // Look a member up by DUPR ID — the join page's member check. Returns
@@ -247,11 +246,13 @@ function parseMemberFields(body) {
 }
 
 // Required to be an MPA member (Alan, 2026-12-08): first name, last
-// name, email, phone, phone type, DUPR ID, and a rating — DUPR doubles
-// rating or a self-rating (2.5–5.0). The DUPR ID is required even when
-// the rating is a self-rating: DUPR is required to be a member; the
-// self-rating is only the fallback for the RATING, not a way to skip
-// the DUPR ID. Shared by public POST /members and Admin POST
+// name, email, phone, phone type, and a rating — one of two paths.
+// DUPR path: the DUPR ID (exactly 6 letters/numbers) and the DUPR
+// doubles rating. Self-rate path: a self-rating (2.5–5.0), for people
+// without a DUPR ID. One path must be complete: a DUPR rating without
+// its ID is rejected, and a DUPR ID without its rating is rejected.
+// The DUPR ID itself is NOT required for everyone — only when the
+// DUPR path is chosen. Shared by public POST /members and Admin POST
 // /admin/members so the two stay in sync.
 function assertMemberRequired(f, body) {
   if (!f.firstName) throw err(400, 'First name is required.');
@@ -261,13 +262,13 @@ function assertMemberRequired(f, body) {
   const ptErr = phoneTypeError(body.phoneType);
   if (ptErr) throw err(400, ptErr);
   if (!f.phoneType) throw err(400, 'Phone type is required — pick iPhone or Android.');
-  if (!f.duprId) throw err(400, 'A DUPR ID is required.');
   const idErr = duprIdError(f.duprId, false);
   if (idErr) throw err(400, idErr);
   if (f.selfRated) {
     if (f.rating == null || f.rating < 2.5 || f.rating > 5.0) throw err(400, 'Pick your self-rating (2.5 to 5.0).');
-  } else if (f.rating == null) {
-    throw err(400, 'A DUPR doubles rating is required.');
+  } else {
+    if (!f.duprId) throw err(400, 'A DUPR ID is required, or rate yourself if you do not have a DUPR account yet.');
+    if (f.rating == null) throw err(400, 'A DUPR doubles rating is required.');
   }
 }
 
@@ -280,11 +281,9 @@ async function createMember(client, f) {
   const dup = await client.query('SELECT id FROM members WHERE lower(name) = lower($1)', [f.name]);
   if (dup.rows.length) throw err(409, 'That name is already a member.');
   // Link to an existing person record (e.g. a roster player) or create one.
-  // The DUPR ID is stored even for self-rated members — it is required
-  // to join, and only the RATING is self-supplied.
   const person = await findOrCreatePerson(client, {
     name: f.name,
-    duprId: f.duprId,
+    duprId: f.selfRated ? null : f.duprId,
     duprRating: f.rating,
     duprProfileUrl: f.duprProfileUrl,
   });
@@ -300,7 +299,7 @@ async function createMember(client, f) {
                           dupr_profile_url, photo_url, resides, age, country,
                           nickname, gender, height, handed, singles_rating, skinny_rating, self_rated)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
-    [person.id, f.name, f.email, f.phone, f.duprId, f.rating, f.duprProfileUrl, f.photoUrl, f.resides, f.age, f.country,
+    [person.id, f.name, f.email, f.phone, f.selfRated ? null : f.duprId, f.rating, f.duprProfileUrl, f.photoUrl, f.resides, f.age, f.country,
      f.nickname, f.gender, f.height, f.handed, f.singlesRating, f.skinnyRating, f.selfRated]
   );
   const m = rows[0];
