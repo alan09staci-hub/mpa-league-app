@@ -10,6 +10,7 @@ const { pool } = require('../db');
 const auth = require('../lib/auth');
 const { zonedToUtc, TZ } = require('../lib/time');
 const alerts = require('../lib/alerts');
+const { missingProfileFields } = require('../lib/profile');
 const {
   effectiveStatus,
   optInWindow,
@@ -382,6 +383,19 @@ router.post('/leagues/:id/sessions/:sid/opt-in', (req, res) =>
     );
     if (!onRoster.rows.length) {
       return res.status(403).json({ error: 'You are not on this league roster.' });
+    }
+    // Incomplete profile? The member must fix it first (Alan, 2026-12-08):
+    // the front-page red flag names the missing fields. Only labels are
+    // computed here — never values. Admin walk-in opt-in is a separate
+    // endpoint and is not gated.
+    const { rows: personRows } = await pool.query('SELECT * FROM people WHERE id = $1', [personId]);
+    const { rows: memberRows } = await pool.query('SELECT * FROM members WHERE person_id = $1', [personId]);
+    const missing = missingProfileFields(personRows[0] || null, memberRows[0] || null);
+    if (missing.length) {
+      return res.status(400).json({
+        error: `Complete your profile first — you're missing: ${missing.join(', ')}. Fix it on your profile page to opt in.`,
+        missing,
+      });
     }
     const sessions = await getSessions(pool, league.id);
     const idx = sessions.findIndex((s) => s.id === session.id);

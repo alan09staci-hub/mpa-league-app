@@ -181,6 +181,12 @@ const pool = {
       const found = members.filter((m) => m.person_id === +params[0]);
       return { rows: found, rowCount: found.length };
     }
+    // PATCH /people/:id/profile now fetches the full member row (for
+    // the effective values the required-fields check runs on).
+    if (sql === 'SELECT * FROM members WHERE person_id = $1') {
+      const found = members.filter((m) => m.person_id === +params[0]);
+      return { rows: found, rowCount: found.length };
+    }
     // PATCH people update: the CASE sets phone_type only when the key
     // was sent (null clears it back to unknown); otherwise it keeps.
     // $12 clears the DUPR ID on a full Edit save that switches to
@@ -202,12 +208,14 @@ const pool = {
       return { rows: [], rowCount: 1 };
     }
     // PATCH /people/:id/profile emits the same UPDATE without the name
-    // (that endpoint never renames) — keep its own branch.
-    if (sql === 'UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating), dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url), resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country), phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END, updated_at = now() WHERE id = $1') {
+    // (that endpoint never renames) — keep its own branch. Effective
+    // DUPR values are written back directly (a switch to self-rated
+    // clears the DUPR ID); the rest keep COALESCE.
+    if (sql === 'UPDATE people SET dupr_id = $2, dupr_rating = $3, dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url), resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country), phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END, updated_at = now() WHERE id = $1') {
       const p = people.find((x) => x.id === +params[0]);
       if (p) {
-        if (params[1] != null) p.dupr_id = params[1];
-        if (params[2] != null) p.dupr_rating = params[2];
+        p.dupr_id = params[1];
+        p.dupr_rating = params[2];
         if (params[3] != null) p.dupr_profile_url = params[3];
         if (params[4] != null) p.photo_url = params[4];
         if (params[5] != null) p.resides = params[5];
@@ -221,7 +229,15 @@ const pool = {
       const found = members.filter((m) => m.person_id === +params[0]);
       return { rows: found, rowCount: found.length };
     }
-    if (sql === 'UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone), dupr_id = COALESCE($4, dupr_id), dupr_rating = COALESCE($5, dupr_rating), dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url), resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country), nickname = COALESCE($11, nickname), gender = COALESCE($12, gender), height = COALESCE($13, height), handed = COALESCE($14, handed), singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating), self_rated = CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END WHERE person_id = $1') {
+    if (sql === 'UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone), dupr_id = $4, dupr_rating = $5, dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url), resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country), nickname = COALESCE($11, nickname), gender = COALESCE($12, gender), height = COALESCE($13, height), handed = COALESCE($14, handed), singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating), self_rated = $17 WHERE person_id = $1') {
+      const m = members.find((x) => x.person_id === +params[0]);
+      if (m) {
+        const cols = ['email', 'phone', null, null, 'dupr_profile_url', 'photo_url', 'resides', 'age', 'country', 'nickname', 'gender', 'height', 'handed', 'singles_rating', 'skinny_rating'];
+        cols.forEach((c, i) => { if (c && params[i + 1] != null) m[c] = params[i + 1]; });
+        m.dupr_id = params[3];
+        m.dupr_rating = params[4];
+        m.self_rated = params[16];
+      }
       return { rows: [], rowCount: 1 };
     }
     if (sql === 'INSERT INTO members (person_id, name, email, phone, dupr_id, dupr_rating, dupr_profile_url, photo_url, resides, age, country, nickname, gender, height, handed, singles_rating, skinny_rating, self_rated) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)') {
@@ -383,10 +399,12 @@ const regBody = (over) => ({
   check(r.status === 200, 'profile save with iPhone is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(personByName('Pat Profile').phone_type === 'iphone', 'profile save switches the type to iPhone');
 
-  // Explicit null clears it back to unknown.
+  // Explicit null no longer clears it: phone type is required (Alan,
+  // 2026-12-08), so a profile save that would leave it unknown is
+  // rejected and the stored type stays.
   r = await req('PATCH', '/api/people/2/profile', { phoneType: null });
-  check(r.status === 200, 'profile save with null phone type is 200, got ' + r.status);
-  check(personByName('Pat Profile').phone_type === null, 'null clears the type back to unknown');
+  check(r.status === 400, 'profile save with null phone type is 400, got ' + r.status);
+  check(personByName('Pat Profile').phone_type === 'iphone', 'rejected profile save leaves the type alone');
 
   // No key at all leaves it alone.
   personByName('Pat Profile').phone_type = 'android';

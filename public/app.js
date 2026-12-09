@@ -770,6 +770,26 @@ function landingSlotCard(league, now) {
   if (!st || st === 'closed') return '';
   return optInBannerHtml({ leagueId: league.id, nextOptIn: league.nextOptIn, state: st, leagueName: league.name });
 }
+// ---------- Incomplete-profile red flag (front page) ----------
+// Red flag for a member whose profile is missing required fields
+// (Alan, 2026-12-08): sits directly under the stats row on the front
+// page — above the announcement / opt-in card — lists exactly which
+// fields are missing, and sends the member to their profile to fix it.
+// Opt-in is blocked until it is fixed (the server gate). Only rendered
+// when the viewer is missing something; complete profiles never see
+// it. Pure (no DOM access) so scripts/test-profile-flag.js can run
+// the real code. Extracted by scripts/test-profile-flag.js — keep the
+// markers.
+function profileFlagHtml(missing) {
+  if (!missing || !missing.length) return '';
+  return `<section class="profile-flag" aria-label="Incomplete profile warning">
+    <h2>⚠️ Your profile is missing something</h2>
+    <p class="missing">You&rsquo;re missing: ${esc(missing.join(', '))}.</p>
+    <p>Fill it in to opt in for a game night.</p>
+    <div class="btnrow"><a class="btn profile-flag-btn" href="#/profile">Fix my profile</a></div>
+  </section>`;
+}
+// ---------- /Incomplete-profile red flag (front page) ----------
 // ---------- Announcement draft (unsaved typing survives re-renders) ----------
 // Same idea as the Custom message box: the Admin body re-renders when a
 // section toggles or a game-day action finishes, which would wipe unsaved
@@ -1433,6 +1453,11 @@ async function renderLanding(id, mine) {
     // Pending signups: signed up but not yet on the roster — show the
     // signup instead of a duplicate Join card for the same league.
     const pending = await myPendingRegistrations(id.personId).catch(() => []);
+    // Incomplete profile? The red flag names the missing fields (Alan,
+    // 2026-12-08). Only the viewer's own list, labels only; a failed
+    // fetch hides the flag rather than breaking the front page.
+    let profileMissing = [];
+    try { const r = await api(`/api/people/${id.personId}/missing`); profileMissing = r.missing || []; } catch { profileMissing = []; }
     const pendingIds = new Set(pending.map((r) => r.league_id));
     const newSeasons = leagues.filter((l) => !mineIds.has(l.id) && !pendingIds.has(l.id));
     const openNights = (rrEvents || []).filter((e) => e.published && e.status === 'setup');
@@ -1449,6 +1474,7 @@ async function renderLanding(id, mine) {
         <span class="stat stat-leagues"><strong>${leagues.length}</strong> Leagues</span>
         <span class="stat stat-teams"><strong>0</strong> Team Leagues</span>
       </div>
+      ${profileFlagHtml(profileMissing)}
       ${slotCards}
       <div id="myLeagueCards">${mineFull.map(leagueCardHtml).join('') || '<p class="muted">You are not in a league yet.</p>'}</div>
       ${pending.length ? pending.map((r) => `<div class="card"><strong>You're signed up for ${esc(r.name)}</strong><br><span class="muted small">The organizer will add you to the roster.</span></div>`).join('') : ''}
@@ -6361,6 +6387,13 @@ async function renderProfile() {
   try {
     const { person, member } = await api(`/api/people/${id.personId}/profile`);
     const v = (x) => (x == null ? '' : esc(x));
+    // Rating mode (Alan, 2026-12-08): the same DUPR / self-rate switch
+    // as the Admin Edit form, so a member without a DUPR account can
+    // fix a missing rating from their own profile. The level starts
+    // pre-picked from the stored rating when self-rated.
+    const selfRated = !!(member && member.self_rated);
+    const pfLevels = [2.5, 3.0, 3.5, 4.0, 4.5, 5.0];
+    let pfLevel = (selfRated && pfLevels.includes(Number(member.dupr_rating))) ? Number(member.dupr_rating) : null;
     app.innerHTML = `
       <h1>My Profile</h1>
       <p class="muted">Your free MPA member record. Your name cannot be changed here — the organizer fixes it from Admin.</p>
@@ -6369,13 +6402,23 @@ async function renderProfile() {
       <div class="card">
         <label>Full name</label><input type="text" value="${v(person.name)}" disabled>
         <div class="field-row">
-          <div><label>Email</label><input type="text" id="pf-email" value="${member ? v(member.email) : ''}"></div>
-          <div><label>Phone</label><input type="text" id="pf-phone" value="${member ? v(member.phone) : ''}"></div>
+          <div><label>Email <span class="req">*</span></label><input type="text" id="pf-email" value="${member ? v(member.email) : ''}"></div>
+          <div><label>Phone <span class="req">*</span></label><input type="text" id="pf-phone" value="${member ? v(member.phone) : ''}"></div>
         </div>
-        ${phoneTypePickerHtml('pf-phonetype', person.phone_type)}
-        <div class="field-row">
-          <div><label>DUPR ID</label><input type="text" id="pf-dupr" value="${v(person.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
-          <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="pf-rating" value="${person.dupr_rating ?? ''}"></div>
+        ${phoneTypePickerHtml('pf-phonetype', person.phone_type, true)}
+        <label>Rating <span class="req">*</span></label>
+        <label class="radio"><input type="radio" name="pf-mode" value="dupr" ${selfRated ? '' : 'checked'}> Has a DUPR account</label><br>
+        <label class="radio"><input type="radio" name="pf-mode" value="self" ${selfRated ? 'checked' : ''}> Self-rated — no DUPR account yet</label>
+        <div id="pf-dupr-fields" style="${selfRated ? 'display:none' : ''}">
+          <div class="field-row">
+            <div><label>DUPR ID</label><input type="text" id="pf-dupr" value="${v(person.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
+            <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="pf-rating" value="${person.dupr_rating ?? ''}"></div>
+          </div>
+        </div>
+        <div id="pf-self-fields" style="${selfRated ? '' : 'display:none'}">
+          <label>Level</label>
+          <div class="level-pick" id="pf-levels">${pfLevels.map((lv) => `<button type="button" data-level="${lv}"${selfRated && Number(member.dupr_rating) === lv ? ' class="picked"' : ''}>${lv.toFixed(1)}</button>`).join('')}</div>
+          <p class="fineprint">Pick the level you play at. A DUPR account can be added later and we'll swap it in.</p>
         </div>
         <label>DUPR profile link</label><input type="text" id="pf-profile" value="${v(person.dupr_profile_url)}" placeholder="https://…">
         <div class="field-row">
@@ -6401,20 +6444,58 @@ async function renderProfile() {
         <div class="btnrow"><button class="btn" id="pf-save">Save profile</button></div>
         <p class="fineprint" id="pf-err"></p>
       </div>`;
+    document.querySelectorAll('input[name="pf-mode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        const self = document.querySelector('input[name="pf-mode"]:checked').value === 'self';
+        document.getElementById('pf-dupr-fields').style.display = self ? 'none' : '';
+        document.getElementById('pf-self-fields').style.display = self ? '' : 'none';
+        document.getElementById('pf-err').textContent = '';
+      });
+    });
+    document.querySelectorAll('#pf-levels button').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll('#pf-levels button').forEach((x) => x.classList.remove('picked'));
+        b.classList.add('picked');
+        pfLevel = +b.dataset.level;
+      });
+    });
     document.getElementById('pf-save').onclick = async () => {
       const err = document.getElementById('pf-err');
-      const duprId = normDuprId(document.getElementById('pf-dupr').value);
-      const idErr = duprIdError(duprId, false);
-      if (idErr) { err.textContent = idErr; return; }
+      // Required fields (Alan, 2026-12-08): the save is blocked with a
+      // named error until they are filled — same rule as sign-up, so the
+      // red flag cannot be dismissed by saving around it.
+      const email = document.getElementById('pf-email').value.trim();
+      const phone = document.getElementById('pf-phone').value.trim();
+      const phoneType = document.getElementById('pf-phonetype').value || null;
+      if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
+      if (!phone) { err.textContent = 'A phone number is required.'; return; }
+      if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
+      // Rating: one of the two paths must be complete. DUPR path needs
+      // the ID and the doubles rating; self-rate path needs a level.
+      const mode = document.querySelector('input[name="pf-mode"]:checked')?.value || 'dupr';
+      let duprId = null;
+      let duprRating = null;
+      if (mode === 'self') {
+        if (pfLevel == null) { err.textContent = 'Pick your level.'; return; }
+      } else {
+        duprId = normDuprId(document.getElementById('pf-dupr').value);
+        duprRating = document.getElementById('pf-rating').value ? +document.getElementById('pf-rating').value : null;
+        if (!duprId) { err.textContent = 'A DUPR ID is required — or rate yourself if you do not have a DUPR account yet.'; return; }
+        const idErr = duprIdError(duprId, false);
+        if (idErr) { err.textContent = idErr; return; }
+        if (duprRating == null) { err.textContent = 'A DUPR doubles rating is required.'; return; }
+      }
       try {
         await api(`/api/people/${id.personId}/profile`, {
           method: 'PATCH',
           body: JSON.stringify({
-            email: document.getElementById('pf-email').value.trim() || null,
-            phone: document.getElementById('pf-phone').value.trim() || null,
-            phoneType: document.getElementById('pf-phonetype').value || null,
-            duprId: duprId || null,
-            duprRating: document.getElementById('pf-rating').value ? +document.getElementById('pf-rating').value : null,
+            email: email || null,
+            phone: phone || null,
+            phoneType,
+            duprId,
+            duprRating,
+            selfRated: mode === 'self',
+            selfRating: mode === 'self' ? pfLevel : null,
             duprProfileUrl: document.getElementById('pf-profile').value.trim() || null,
             resides: document.getElementById('pf-resides').value.trim() || null,
             age: document.getElementById('pf-age').value ? +document.getElementById('pf-age').value : null,

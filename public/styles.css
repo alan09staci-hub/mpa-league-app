@@ -704,6 +704,17 @@ button.stat { cursor: pointer; font: inherit; }
 .ann-frame[data-ann-border="purplegold"] { background: repeating-linear-gradient(45deg, #6a1b9a 0 26px, #e9b949 26px 52px); }
 .ann-frame[data-ann-border="solidred"] { background: #c62828; }
 .ann-frame > .landing-view { background: var(--grey-bg); border-radius: 10px; padding: 12px 6px 20px; }
+/* Incomplete-profile red flag — front page, directly under the stats
+   row and above the announcement / opt-in card (Alan, 2026-12-08).
+   Same look as the approved preview: red box, red button. Only ever
+   rendered for the viewer themself, when they are missing a required
+   profile field; complete profiles never see it. */
+.profile-flag { background: #ffe3e3; border: 3px solid #c62828; border-radius: 16px; padding: 20px 22px; margin: 16px 0; }
+.profile-flag h2 { font-size: 25px; line-height: 1.2; margin: 0 0 8px; color: #8f1414; }
+.profile-flag p { margin: 0 0 6px; font-size: 17px; color: #5f0d0d; }
+.profile-flag .missing { font-weight: 700; }
+.profile-flag .profile-flag-btn { margin-top: 12px; background: #c62828; color: #fff; border: 0; }
+@media (max-width: 640px) { .profile-flag h2 { font-size: 22px; } }
 /* The announcement box — same slot as the green "You're in" card. */
 .announce { margin: 16px 0; border-radius: 12px; padding: 18px 18px 16px; border: 3px solid transparent; }
 .announce .ann-kicker { font-size: 13px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }

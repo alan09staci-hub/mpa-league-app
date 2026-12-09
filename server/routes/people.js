@@ -23,6 +23,7 @@ const {
 } = require('../lib/league');
 const { zonedToUtc } = require('../lib/time');
 const { getWaitingRows } = require('../lib/alerts');
+const { missingProfileFields } = require('../lib/profile');
 
 const router = express.Router();
 
@@ -606,6 +607,21 @@ router.get('/people/:id/profile', (req, res) =>
   }, req, res)
 );
 
+// Which required profile fields this member is missing, as plain
+// labels only (never values) — for the front-page red flag. Only the
+// viewer's own list is ever returned; email/phone values stay
+// Admin-only, and the list names no other member.
+router.get('/people/:id/missing', (req, res) =>
+  handle(async () => {
+    const personId = asInt(req.params.id);
+    if (!personId) throw err(400, 'personId is required.');
+    const { rows: person } = await pool.query('SELECT * FROM people WHERE id = $1', [personId]);
+    if (!person.length) return res.status(404).json({ error: 'Person not found.' });
+    const { rows: member } = await pool.query('SELECT * FROM members WHERE person_id = $1', [personId]);
+    res.json({ personId, missing: missingProfileFields(person[0], member[0] || null) });
+  }, req, res)
+);
+
 // Update my own member record. The name is never editable (it keys rosters
 // and registrations). A roster player without a member record gets one
 // created on save.
@@ -616,11 +632,11 @@ router.patch('/people/:id/profile', (req, res) =>
     const { rows: person } = await pool.query('SELECT * FROM people WHERE id = $1', [personId]);
     if (!person.length) return res.status(404).json({ error: 'Person not found.' });
     const p = person[0];
-    // Old member ratings, for the rating-history check after the save.
-    const { rows: oldMember } = await pool.query(
-      'SELECT dupr_rating, singles_rating, skinny_rating FROM members WHERE person_id = $1', [personId]
-    );
-    const oldM = oldMember[0] || null;
+    // Full member row: for the rating-history check after the save, and
+    // for the effective values below (a save only sends the fields the
+    // form shows; anything it leaves out keeps the stored value).
+    const { rows: memberRows } = await pool.query('SELECT * FROM members WHERE person_id = $1', [personId]);
+    const oldM = memberRows[0] || null;
     const email = cleanStr(req.body.email);
     const phone = cleanStr(req.body.phone);
     const phoneType = cleanPhoneType(req.body.phoneType);
@@ -630,6 +646,14 @@ router.patch('/people/:id/profile', (req, res) =>
     const hasPhoneType = Object.prototype.hasOwnProperty.call(req.body, 'phoneType');
     const duprId = cleanDuprId(req.body.duprId);
     const duprRating = cleanRating(req.body.duprRating);
+    // Self-rate path (Alan, 2026-12-08): the profile page has the same
+    // DUPR / self-rate switch as the Admin Edit form, so a member
+    // without a DUPR account can fix a missing rating from their own
+    // profile instead of needing a DUPR ID.
+    const selfRating = cleanRating(req.body.selfRating);
+    const effSelfRated = req.body.selfRated === true ? true
+      : req.body.selfRated === false ? false
+      : (oldM ? Boolean(oldM.self_rated) : false);
     const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
     const photoUrl = cleanStr(req.body.photoUrl, 500);
     const resides = cleanStr(req.body.resides);
@@ -641,6 +665,36 @@ router.patch('/people/:id/profile', (req, res) =>
     const handed = cleanStr(req.body.handed, 20);
     const singlesRating = cleanRating(req.body.singlesRating);
     const skinnyRating = cleanRating(req.body.skinnyRating);
+    // Effective record after this save — body values where given, stored
+    // values where the form left a field out — then the same required
+    // fields as sign-up: a save that still leaves one missing is
+    // rejected with a named error, so the red flag cannot be dismissed
+    // by saving around it. The name is never editable here, so the
+    // first/last name come from the stored name; a genuinely single-word
+    // member (Jezer) is not forced to invent a last name.
+    const nameParts = String(p.name || '').trim().split(' ');
+    const effEmail = email != null ? email : (oldM ? oldM.email : null);
+    const effPhone = phone != null ? phone : (oldM ? oldM.phone : null);
+    const effPhoneType = hasPhoneType ? phoneType : p.phone_type;
+    const effDuprId = effSelfRated ? null
+      : (duprId != null ? duprId : ((oldM && oldM.dupr_id) || p.dupr_id));
+    const effRating = effSelfRated
+      ? (selfRating != null ? selfRating : (oldM && oldM.self_rated ? Number(oldM.dupr_rating) : null))
+      : (duprRating != null ? duprRating
+        : (oldM && oldM.dupr_rating != null ? Number(oldM.dupr_rating)
+          : (p.dupr_rating != null ? Number(p.dupr_rating) : null)));
+    assertMemberRequired({
+      firstName: nameParts[0] || '',
+      lastName: nameParts.slice(1).join(' '),
+      email: effEmail,
+      phone: effPhone,
+      phoneType: effPhoneType,
+      duprId: effDuprId,
+      duprRating: effRating,
+      selfRated: effSelfRated,
+      selfRating: effSelfRated ? effRating : null,
+      rating: effRating,
+    }, { phoneType: effPhoneType }, { requireLastName: false });
     const idErr = duprIdError(duprId, false);
     if (idErr) throw err(400, idErr);
     const ptErr = phoneTypeError(req.body.phoneType);
@@ -650,51 +704,53 @@ router.patch('/people/:id/profile', (req, res) =>
       throw err(400, 'The DUPR profile link must start with https://');
     }
 
+    // Effective DUPR values are written back directly: where the body
+    // left a field out they fall back to the stored value, so the write
+    // is a no-op — except on a switch to self-rated, which clears the
+    // DUPR ID (a self-rated member stores no DUPR ID, as on sign-up).
     await pool.query(
-      `UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating),
+      `UPDATE people SET dupr_id = $2, dupr_rating = $3,
          dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url),
          resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country),
          phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END,
          updated_at = now() WHERE id = $1`,
-      [personId, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType]
+      [personId, effDuprId, effRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType]
     );
-    const { rows: member } = await pool.query('SELECT id FROM members WHERE person_id = $1', [personId]);
-    if (member.length) {
+    if (memberRows.length) {
       await pool.query(
         `UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone),
-           dupr_id = COALESCE($4, dupr_id), dupr_rating = COALESCE($5, dupr_rating),
+           dupr_id = $4, dupr_rating = $5,
            dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url),
            resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country),
            nickname = COALESCE($11, nickname), gender = COALESCE($12, gender),
            height = COALESCE($13, height), handed = COALESCE($14, handed),
            singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating),
-           self_rated = CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END
+           self_rated = $17
          WHERE person_id = $1`,
-        [personId, email, phone, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country,
-         nickname, gender, height, handed, singlesRating, skinnyRating]
+        [personId, email, phone, effDuprId, effRating, duprProfileUrl, photoUrl, resides, age, country,
+         nickname, gender, height, handed, singlesRating, skinnyRating, effSelfRated]
       );
     } else {
-      // No member record yet: a DUPR ID on the save means a real DUPR
-      // rating; a rating with no DUPR ID means the member is self-rated.
-      const effDuprId = duprId || p.dupr_id;
-      const effRating = duprRating != null ? duprRating : p.dupr_rating;
+      // No member record yet: the save creates one from the effective
+      // values (the required check above already ran, so the record is
+      // complete).
       await pool.query(
         `INSERT INTO members (person_id, name, email, phone, dupr_id, dupr_rating,
                               dupr_profile_url, photo_url, resides, age, country,
                               nickname, gender, height, handed, singles_rating, skinny_rating, self_rated)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-        [personId, p.name, email, phone,
-         duprId || p.dupr_id, duprRating != null ? duprRating : p.dupr_rating,
+        [personId, p.name, effEmail, effPhone,
+         effDuprId, effRating,
          duprProfileUrl || p.dupr_profile_url, photoUrl || p.photo_url,
          resides || p.resides, age != null ? age : p.age, country || p.country,
          nickname, gender, height, handed, singlesRating, skinnyRating,
-         effDuprId ? false : effRating != null]
+         effSelfRated]
       );
     }
     // Rating history: record what actually moved (effective new value vs
     // old). A roster player with no member record yet gets a baseline
     // instead, so their timeline has a starting point.
-    const effDupr = duprRating != null ? duprRating : (oldM ? oldM.dupr_rating : p.dupr_rating);
+    const effDupr = effRating;
     const effSingles = singlesRating != null ? singlesRating : (oldM ? oldM.singles_rating : null);
     const effSkinny = skinnyRating != null ? skinnyRating : (oldM ? oldM.skinny_rating : null);
     if (oldM) {
