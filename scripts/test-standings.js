@@ -491,6 +491,149 @@ function night1Rows(opts) {
   }
 }
 
+// ---- (c4) Bottom band pinned by start-rank sitters: JJ Collins -----
+// Regression for the live failure on 2026-12-08 22:24 EST: the
+// standings endpoint threw "No rank within the 4-spot cap for JJ
+// Collins — standings cannot be computed." Root cause: three played
+// newcomers (Aholiba, Patti, Rose) share the bottom window [54, 58]
+// with three sitters placed by hand at the very bottom (Frank
+// start_rank 56, Alberto 57, Jezer 58) — six players confined to a
+// five-rank band, so no complete matching exists and the greedy
+// throws at the first player it processes (JJ, first in raw order
+// on 100% E/P). The fix widens the newcomer window just enough
+// ([53, 58]) that the band holds all six. 58 on the roster, 22
+// played on Night 2 -> maxMove is 4.
+{
+  const mk = (id, name, dupr, opts) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date((opts && opts.joined) || '2026-11-01'),
+    admin_penalty: 0,
+    start_rank: (opts && opts.start_rank) || null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 10,
+  });
+  // Snapshot ranks 1..45 except 24 (JJ). Fillers get person_ids 101+.
+  const roster = [];
+  const prev = new Map();
+  const fillerByRank = new Map();
+  for (let r = 1; r <= 45; r++) {
+    if (r === 24) continue;
+    const id = 100 + r;
+    roster.push(mk(id, `F${r}`, 3.0));
+    prev.set(id, r);
+    fillerByRank.set(r, id);
+  }
+  roster.push(mk(39, 'JJ Collins', 3.3));
+  prev.set(39, 24);
+  // Played newcomers (no previous rank; joined before Night 2).
+  roster.push(mk(55, 'Aholiba Dillard', 3.0, { joined: '2026-12-07' }));
+  roster.push(mk(60, 'Patti Merdian', 2.477, { joined: '2026-12-04' }));
+  roster.push(mk(64, 'Rose Schwartz', 3.592, { joined: '2026-12-07' }));
+  // Bottom start-rank sitters (joined after Night 2, so missed 0).
+  roster.push(mk(65, 'Frank Jacob-Morales', 3.0, { joined: '2026-12-08', start_rank: 56 }));
+  roster.push(mk(66, 'Alberto Lopez', 2.5, { joined: '2026-12-08', start_rank: 57 }));
+  roster.push(mk(67, 'Jezer', 3.0, { joined: '2026-12-08', start_rank: 58 }));
+  // Sat-out newcomers (no previous rank, joined after Night 2).
+  for (let i = 0; i < 7; i++) {
+    roster.push(mk(200 + i, `N${i}`, 2.5, { joined: '2026-12-08' }));
+  }
+  check(roster.length === 58, `roster is 58, got ${roster.length}`);
+  // Night 1 (2026-12-03): JJ + fillers prev 21..23, 25..45 (25 players).
+  // JJ wins 6x 10-0 -> 60/60, 6 wins, E/P 100% (first in raw order).
+  // Filler F20 sits out BOTH nights (missed 2) so it enforced-drops
+  // to rank 24 in Pass 1 — the live Caroline Horne, whose drop to 24
+  // is why JJ lands on 25 instead of 24.
+  const n1Fillers = [21, 22, 23];
+  for (let r = 25; r <= 45; r++) n1Fillers.push(r);
+  const n1Matches = [];
+  for (const r of [25, 26, 27, 28, 29, 30]) {
+    n1Matches.push(match(39, fillerByRank.get(r), 10, 0));
+  }
+  // The other Night 1 fillers split 10-7 games so nobody else is 100%.
+  const n1Rest = n1Fillers.filter((r) => r < 25 || r > 30);
+  for (let i = 0; i + 1 < n1Rest.length; i += 2) {
+    n1Matches.push(match(fillerByRank.get(n1Rest[i]), fillerByRank.get(n1Rest[i + 1]), 10, 7));
+  }
+  const night1 = {
+    id: 9, date: '2026-12-03', status: 'completed',
+    attendees: new Set([39, ...n1Fillers.map((r) => fillerByRank.get(r))]),
+    matches: n1Matches,
+  };
+  // Night 2 (2026-12-07): Aholiba, Patti, Rose + fillers prev 1..19 (22 players).
+  const n2Fillers = [];
+  for (let r = 1; r <= 19; r++) n2Fillers.push(fillerByRank.get(r));
+  const n2Matches = [];
+  // Aholiba 53/60 (88.3%): wins 10-7 five times, loses 3-10 once.
+  const ahOpp = n2Fillers.slice(0, 6);
+  for (let i = 0; i < 5; i++) n2Matches.push(match(55, ahOpp[i], 10, 7));
+  n2Matches.push(match(55, ahOpp[5], 3, 10));
+  // Patti and Rose: 3 wins, 3 losses each (51/60, 85%).
+  const paOpp = n2Fillers.slice(6, 12);
+  for (let i = 0; i < 3; i++) n2Matches.push(match(60, paOpp[i], 10, 7));
+  for (let i = 3; i < 6; i++) n2Matches.push(match(60, paOpp[i], 7, 10));
+  const roOpp = n2Fillers.slice(12, 18);
+  for (let i = 0; i < 3; i++) n2Matches.push(match(64, roOpp[i], 10, 7));
+  for (let i = 3; i < 6; i++) n2Matches.push(match(64, roOpp[i], 7, 10));
+  // The last filler plays one 10-7 game so everyone has a result.
+  n2Matches.push(match(n2Fillers[18], n2Fillers[0], 10, 7));
+  const night2 = {
+    id: 10, date: '2026-12-07', status: 'completed',
+    attendees: new Set([55, 60, 64, ...n2Fillers]),
+    matches: n2Matches,
+  };
+  // This threw on the old code ("No rank within the 4-spot cap for
+  // JJ Collins"). With the fix it must compute.
+  let rows;
+  try {
+    rows = computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2],
+      prevSnapshot: prev, latestCompleted: night2,
+      latestCompletedAttendees: night2.attendees,
+    });
+  } catch (e) {
+    check(false, `standings must compute (JJ Collins regression), threw: ${e.message}`);
+    rows = [];
+  }
+  check(rows.length === 58, `58 standings rows, got ${rows.length}`);
+  const by = byName(rows);
+  check(by['JJ Collins'].rank >= 24 && by['JJ Collins'].rank <= 28,
+    `JJ Collins rank ${by['JJ Collins'].rank} is inside his window [24,28]`);
+  check(by['JJ Collins'].rank === 25,
+    `JJ Collins rank ${by['JJ Collins'].rank}, want 25 (as live)`);
+  check(by['F20'].rank === 24,
+    `F20 (2nd miss) rank ${by['F20'].rank}, want 24 (enforced drop from prev 20)`);
+  // The six bottom-band players all land in the widened band [53, 58],
+  // with the hand-placed sitters exactly on their start ranks.
+  for (const n of ['Aholiba Dillard', 'Patti Merdian', 'Rose Schwartz']) {
+    check(by[n].rank >= 53 && by[n].rank <= 58,
+      `played newcomer ${n} rank ${by[n].rank} is inside the widened bottom band [53,58]`);
+  }
+  check(by['Frank Jacob-Morales'].rank === 56,
+    `Frank rank ${by['Frank Jacob-Morales'].rank}, want 56 (start_rank)`);
+  check(by['Alberto Lopez'].rank === 57,
+    `Alberto rank ${by['Alberto Lopez'].rank}, want 57 (start_rank)`);
+  check(by['Jezer'].rank === 58,
+    `Jezer rank ${by['Jezer'].rank}, want 58 (start_rank)`);
+  // Ranks are a permutation of 1..58 and every flag is Y or N.
+  check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+    Array.from({ length: 58 }, (_, i) => i + 1).join(','),
+    'ranks are a permutation of 1..58');
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+  // Nobody with a previous rank moved more than maxMove (4), and no
+  // sitter moved up.
+  for (const r of rows) {
+    if (r.previous != null) {
+      check(Math.abs(r.rank - r.previous) <= 4,
+        `${r.name} moved ${r.rank - r.previous} (prev ${r.previous})`);
+    }
+  }
+}
+
 // ---- (d) Sitter keeps their spot: windowed by previous rank -------------
 // 6 players, 5 opted in on the latest night -> maxMove is 1. A sits out
 // with the best frozen E/P and keeps rank 1 through their window.

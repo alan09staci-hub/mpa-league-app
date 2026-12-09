@@ -28,7 +28,10 @@
 //   (roster size n): if they played, they take a rank inside
 //   [n - maxMove, n] — at most maxMove spots up from the bottom in
 //   their first night, widened only so every played newcomer fits
-//   when there are more of them than the window holds; if they sat
+//   when there are more of them than the window holds, and widened
+//   the same way when other players are pinned to the bottom band
+//   (a sitter placed by hand at n-2, n-1 or n, or an enforced drop
+//   landing there) so the band holds them all; if they sat
 //   out, their window is unconstrained and they land at the bottom
 //   naturally.
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
@@ -273,10 +276,40 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // hold them all — otherwise the matching cannot place them and
   // throws. (maxMove is 0 with fewer than 5 opted in, so a 0-cap
   // night with two played newcomers needs [n - 1, n], not [n, n].)
+  // The same widening must also make room for any other player whose
+  // whole window lies inside the bottom band — a sitter placed by
+  // hand at the very bottom (a start_rank of n-2, n-1 or n) or an
+  // enforced drop landing there. Those players cannot move up, so
+  // their windows cannot widen; the newcomer window is the only one
+  // with room above the band, so it widens just enough that the band
+  // holds the played newcomers plus every bottom-anchored player.
+  // (Live 2026-12-08: three played newcomers plus Frank, Alberto
+  // and Jezer, placed by start_rank at 56/57/58, needed six ranks
+  // in the five-rank band [54, 58] and the standings threw for JJ
+  // Collins, the first player the greedy processed.) Take the
+  // largest L whose band fits, so the widening is minimal.
   const playedNewcomers = rows.filter(
     (r) => r.previous == null && playedLatest && playedLatest.has(r.person_id)
   ).length;
-  const newcomerLo = Math.max(1, n - Math.max(maxMove, playedNewcomers - 1));
+  // Lower bound of a non-newcomer's window (newcomers are counted
+  // separately and never reach this helper).
+  const fixedLoOf = (r) => {
+    if (r.previous == null) return null;
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    if (!played && r.missed >= 2) return Math.min(n, r.previous + maxMove);
+    return played ? Math.max(1, r.previous - maxMove) : r.previous;
+  };
+  let newcomerLo = 1;
+  for (let L = Math.max(1, n - maxMove); L >= 1; L--) {
+    const confined = rows.filter((r) => {
+      const lo = fixedLoOf(r);
+      return lo != null && lo >= L;
+    }).length;
+    if (n - L + 1 >= playedNewcomers + confined) {
+      newcomerLo = L;
+      break;
+    }
+  }
   const windowOf = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (r.previous == null) {
