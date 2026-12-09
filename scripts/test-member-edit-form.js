@@ -1,7 +1,7 @@
 // Admin panels — click once to open, click again to close.
 //
 // The member Edit form and the player Starting rank card use fixed IDs
-// (me-leagues, me-history, me-name, ... and ps-rank), so two open panels
+// (me-leagues, me-history, me-first, ... and ps-rank), so two open panels
 // would share those IDs and the second panel's fetches
 // (document.getElementById) would update the first panel's elements,
 // leaving the second stuck on "Loading…" forever. Alan hit this on

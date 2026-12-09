@@ -183,10 +183,13 @@ const pool = {
     }
     // PATCH people update: the CASE sets phone_type only when the key
     // was sent (null clears it back to unknown); otherwise it keeps.
-    if (sql === 'UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating), dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url), resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country), phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END, name = COALESCE($11, name), updated_at = now() WHERE id = $1') {
+    // $12 clears the DUPR ID on a full Edit save that switches to
+    // self-rated (partial updates never set it).
+    if (sql === 'UPDATE people SET dupr_id = CASE WHEN $12 THEN NULL ELSE COALESCE($2, dupr_id) END, dupr_rating = COALESCE($3, dupr_rating), dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url), resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country), phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END, name = COALESCE($11, name), updated_at = now() WHERE id = $1') {
       const p = people.find((x) => x.id === +params[0]);
       if (p) {
-        if (params[1] != null) p.dupr_id = params[1];
+        if (params[11] === true) p.dupr_id = null;
+        else if (params[1] != null) p.dupr_id = params[1];
         if (params[2] != null) p.dupr_rating = params[2];
         if (params[3] != null) p.dupr_profile_url = params[3];
         if (params[4] != null) p.photo_url = params[4];
@@ -236,7 +239,7 @@ const pool = {
       const found = members.filter((m) => m.id === +params[0]);
       return { rows: found, rowCount: found.length };
     }
-    if (sql === 'UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone), dupr_id = COALESCE($4, dupr_id), dupr_rating = COALESCE($5, dupr_rating), dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url), resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country), nickname = COALESCE($11, nickname), gender = COALESCE($12, gender), height = COALESCE($13, height), handed = COALESCE($14, handed), singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating), self_rated = CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END, is_admin = COALESCE($17, is_admin), is_ambassador = COALESCE($18, is_ambassador), name = COALESCE($19, name) WHERE id = $1') {
+    if (sql === 'UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone), dupr_id = CASE WHEN $20 THEN NULL ELSE COALESCE($4, dupr_id) END, dupr_rating = COALESCE($5, dupr_rating), dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url), resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country), nickname = COALESCE($11, nickname), gender = COALESCE($12, gender), height = COALESCE($13, height), handed = COALESCE($14, handed), singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating), self_rated = COALESCE($21, CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END), is_admin = COALESCE($17, is_admin), is_ambassador = COALESCE($18, is_ambassador), name = COALESCE($19, name) WHERE id = $1') {
       const m = members.find((x) => x.id === +params[0]);
       if (m && params[18] != null) m.name = params[18];
       return { rows: [], rowCount: 1 };
@@ -690,8 +693,8 @@ const regBody = (over) => ({
     'the shared create-member check validates phoneType for both create endpoints');
   check((peopleJs.match(/assertMemberRequired\(f, req\.body\)/g) || []).length === 2,
     'both create endpoints run the shared required-fields check');
-  check((peopleJs.match(/cleanPhoneType\(req\.body\.phoneType\)/g) || []).length === 3,
-    'three write endpoints parse phoneType directly');
+  check((peopleJs.match(/cleanPhoneType\(req\.body\.phoneType\)/g) || []).length === 2,
+    'two write endpoints parse phoneType directly (PATCH /admin/members parses it through the shared parseMemberFields)');
   check(peopleJs.includes('phoneType: cleanPhoneType(body.phoneType)'),
     'the shared create-member parser parses phoneType for both create endpoints');
 

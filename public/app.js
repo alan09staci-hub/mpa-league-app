@@ -3200,7 +3200,7 @@ async function refreshAdminBody(leagues, league, me) {
 // ---------- Admin panels — one open at a time ----------
 // Only one Admin panel is open at a time: a member Edit form, the Add
 // member form, or a player Starting rank card. The member Edit form and
-// the rank card use fixed IDs (me-leagues, me-history, me-name, ... and
+// the rank card use fixed IDs (me-leagues, me-history, me-first, ... and
 // ps-rank), so two open panels would share those IDs and the second
 // panel's fetches (document.getElementById) would update the first
 // panel's elements, leaving the second stuck on "Loading…" forever
@@ -4612,17 +4612,38 @@ async function renderAdminBody(leagues, league, me) {
       const m = members.find((x) => x.id === +b.dataset.memEdit);
       if (!m) return;
       const v = (x) => (x == null ? '' : esc(x));
+      // First + last name boxes, same as sign-up: split the stored name
+      // on the first space, so "Karen Susan Womble" becomes first
+      // "Karen", last "Susan Womble". A single-word name (Jezer) goes
+      // in First name with Last name blank, and saves back unchanged.
+      const meNameParts = (m.name || '').trim().split(/\s+/).filter(Boolean);
+      const meFirst = meNameParts[0] || '';
+      const meLast = meNameParts.slice(1).join(' ');
+      const meLevels = [2.5, 3.0, 3.5, 4.0, 4.5, 5.0];
       slot.innerHTML = `<div class="card">
         <p class="fineprint">Member since ${fmtDateShort(m.joined_at)} · Last updated ${m.updated_at ? fmtDateShort(m.updated_at) : '—'}</p>
-        <label>Name</label><input type="text" id="me-name" value="${v(m.name)}">
         <div class="field-row">
-          <div><label>Email</label><input type="text" id="me-email" value="${v(m.email)}"></div>
-          <div><label>Phone</label><input type="text" id="me-phone" value="${esc(fmtPhone(m.phone))}"></div>
+          <div><label>First name <span class="req">*</span></label><input type="text" id="me-first" value="${v(meFirst)}" autocomplete="given-name"></div>
+          <div><label>Last name <span class="req">*</span></label><input type="text" id="me-last" value="${v(meLast)}" autocomplete="family-name"></div>
         </div>
-        ${phoneTypePickerHtml('me-phonetype', m.phone_type)}
         <div class="field-row">
-          <div><label>DUPR ID</label><input type="text" id="me-dupr" value="${v(m.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
-          <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="me-rating" value="${m.dupr_rating ?? ''}"></div>
+          <div><label>Email <span class="req">*</span></label><input type="text" id="me-email" value="${v(m.email)}"></div>
+          <div><label>Phone <span class="req">*</span></label><input type="text" id="me-phone" value="${esc(fmtPhone(m.phone))}"></div>
+        </div>
+        ${phoneTypePickerHtml('me-phonetype', m.phone_type, true)}
+        <label>Rating <span class="req">*</span></label>
+        <label class="radio"><input type="radio" name="me-mode" value="dupr" ${m.self_rated ? '' : 'checked'}> Has a DUPR account</label><br>
+        <label class="radio"><input type="radio" name="me-mode" value="self" ${m.self_rated ? 'checked' : ''}> Self-rated — no DUPR account yet</label>
+        <div id="me-dupr-fields" style="${m.self_rated ? 'display:none' : ''}">
+          <div class="field-row">
+            <div><label>DUPR ID</label><input type="text" id="me-dupr" value="${v(m.dupr_id)}"><p class="fineprint">6 letters and numbers, like 7D6WR0.</p></div>
+            <div><label>DUPR doubles rating</label><input type="number" step="0.001" id="me-rating" value="${m.dupr_rating ?? ''}"></div>
+          </div>
+        </div>
+        <div id="me-self-fields" style="${m.self_rated ? '' : 'display:none'}">
+          <label>Level</label>
+          <div class="level-pick" id="me-levels">${meLevels.map((lv) => `<button type="button" data-level="${lv}"${m.self_rated && Number(m.dupr_rating) === lv ? ' class="picked"' : ''}>${lv.toFixed(1)}</button>`).join('')}</div>
+          <p class="fineprint">Pick the level they play at. A DUPR account can be added later and we'll swap it in.</p>
         </div>
         <label>DUPR profile link</label><input type="text" id="me-profile" value="${v(m.dupr_profile_url)}" placeholder="https://…">
         <div class="field-row">
@@ -4676,6 +4697,26 @@ async function renderAdminBody(leagues, league, me) {
       // back to digits, so the stored value stays digits-only.
       const mePhone = document.getElementById('me-phone');
       if (mePhone) mePhone.addEventListener('input', () => { mePhone.value = fmtPhone(mePhone.value); });
+      // Rating: DUPR path or self-rate path, same as sign-up. The level
+      // starts pre-picked from the stored rating when this member is
+      // self-rated; an off-grid stored value leaves it unpicked and
+      // Alan picks one before saving (the save blocks until he does).
+      let meLevel = (m.self_rated && [2.5, 3.0, 3.5, 4.0, 4.5, 5.0].includes(Number(m.dupr_rating))) ? Number(m.dupr_rating) : null;
+      document.querySelectorAll('input[name="me-mode"]').forEach((r) => {
+        r.addEventListener('change', () => {
+          const self = document.querySelector('input[name="me-mode"]:checked').value === 'self';
+          document.getElementById('me-dupr-fields').style.display = self ? 'none' : '';
+          document.getElementById('me-self-fields').style.display = self ? '' : 'none';
+          document.getElementById('me-err').textContent = '';
+        });
+      });
+      document.querySelectorAll('#me-levels button').forEach((b) => {
+        b.addEventListener('click', () => {
+          document.querySelectorAll('#me-levels button').forEach((x) => x.classList.remove('picked'));
+          b.classList.add('picked');
+          meLevel = +b.dataset.level;
+        });
+      });
       // Reset a passcode and text the new one to them. The old passcode
       // can't be read back (hashes only), so a forgotten one is replaced,
       // never recovered. Resetting also clears any lockout, so the new
@@ -4772,19 +4813,46 @@ async function renderAdminBody(leagues, league, me) {
     };
       document.getElementById('me-save').onclick = async () => {
         const err = document.getElementById('me-err');
-        const duprId = normDuprId(document.getElementById('me-dupr').value);
-        const idErr = duprIdError(duprId, false);
-        if (idErr) { err.textContent = idErr; return; }
+        const first = document.getElementById('me-first').value.trim();
+        const last = document.getElementById('me-last').value.trim();
+        const email = document.getElementById('me-email').value.trim();
+        const phone = document.getElementById('me-phone').value.replace(/\D/g, '');
+        const phoneType = document.getElementById('me-phonetype').value || null;
+        if (!first) { err.textContent = 'First name is required.'; return; }
+        if (!email || !email.includes('@')) { err.textContent = 'A valid email is required.'; return; }
+        if (!phone) { err.textContent = 'A phone number is required.'; return; }
+        if (!phoneType) { err.textContent = 'Phone type is required — pick iPhone or Android.'; return; }
+        // Rating: one of the two paths must be complete. Last name is
+        // NOT blocked here: a genuinely single-word member (Jezer)
+        // saves back unchanged — the combined name is just the first
+        // name. The server enforces the same rule.
+        const mode = document.querySelector('input[name="me-mode"]:checked')?.value || 'dupr';
+        let duprId = null;
+        let duprRating = null;
+        if (mode === 'self') {
+          if (meLevel == null) { err.textContent = 'Pick their level.'; return; }
+        } else {
+          duprId = normDuprId(document.getElementById('me-dupr').value);
+          duprRating = document.getElementById('me-rating').value ? +document.getElementById('me-rating').value : null;
+          if (!duprId) { err.textContent = 'A DUPR ID is required — or rate them if they do not have a DUPR account yet.'; return; }
+          const idErr = duprIdError(duprId, false);
+          if (idErr) { err.textContent = idErr; return; }
+          if (duprRating == null) { err.textContent = 'A DUPR doubles rating is required.'; return; }
+        }
         try {
           await api(`/api/admin/members/${m.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
-              name: document.getElementById('me-name').value.trim() || null,
-              email: document.getElementById('me-email').value.trim() || null,
-              phone: document.getElementById('me-phone').value.replace(/\D/g, '') || null,
-              phoneType: document.getElementById('me-phonetype').value || null,
+              firstName: first,
+              lastName: last,
+              name: last ? `${first} ${last}` : first,
+              email: email || null,
+              phone: phone || null,
+              phoneType,
               duprId: duprId || null,
-              duprRating: document.getElementById('me-rating').value ? +document.getElementById('me-rating').value : null,
+              duprRating,
+              selfRated: mode === 'self',
+              selfRating: mode === 'self' ? meLevel : null,
               duprProfileUrl: document.getElementById('me-profile').value.trim() || null,
               resides: document.getElementById('me-resides').value.trim() || null,
               age: document.getElementById('me-age').value ? +document.getElementById('me-age').value : null,

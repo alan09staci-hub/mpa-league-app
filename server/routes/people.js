@@ -253,10 +253,14 @@ function parseMemberFields(body) {
 // its ID is rejected, and a DUPR ID without its rating is rejected.
 // The DUPR ID itself is NOT required for everyone — only when the
 // DUPR path is chosen. Shared by public POST /members and Admin POST
-// /admin/members so the two stay in sync.
-function assertMemberRequired(f, body) {
+// /admin/members so the two stay in sync. PATCH /admin/members/:id
+// (the Admin Edit form) calls it too, with { requireLastName: false }:
+// a genuinely single-word member (Jezer) must be saveable unchanged,
+// so the Edit form does not force a last name in — the combined name
+// is just the first name. Sign-up still requires one.
+function assertMemberRequired(f, body, opts = {}) {
   if (!f.firstName) throw err(400, 'First name is required.');
-  if (!f.lastName) throw err(400, 'Last name is required.');
+  if (!f.lastName && opts.requireLastName !== false) throw err(400, 'Last name is required.');
   if (!f.email || !f.email.includes('@')) throw err(400, 'A valid email is required.');
   if (!f.phone) throw err(400, 'A phone number is required.');
   const ptErr = phoneTypeError(body.phoneType);
@@ -765,27 +769,45 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     const { rows: member } = await pool.query('SELECT * FROM members WHERE id = $1', [id]);
     if (!member.length) throw err(404, 'Member not found.');
     const m = member[0];
-    const name = cleanStr(req.body.name, 100);
-    const email = cleanStr(req.body.email);
-    const phone = cleanStr(req.body.phone);
-    const phoneType = cleanPhoneType(req.body.phoneType);
+    // A full Edit-form save carries firstName/lastName (Admin → Members
+    // → Edit, same required fields as sign-up). A partial update — the
+    // phone-type quick tag sends only { phoneType }, the name-edit path
+    // sends only { name } — keeps the old behaviour: only the fields
+    // present are touched and nothing is required.
+    const isFullEdit = Object.prototype.hasOwnProperty.call(req.body, 'firstName')
+      || Object.prototype.hasOwnProperty.call(req.body, 'lastName');
+    const f = parseMemberFields(req.body);
+    if (isFullEdit) assertMemberRequired(f, req.body, { requireLastName: false });
+    const name = f.name;
+    const email = f.email;
+    const phone = f.phone;
+    const phoneType = f.phoneType;
     // Key present means the picker was on the form: set it (null clears
     // a stale value back to unknown). Key absent means an old client
     // that never sent it — leave whatever is there alone.
     const hasPhoneType = Object.prototype.hasOwnProperty.call(req.body, 'phoneType');
-    const duprId = cleanDuprId(req.body.duprId);
-    const duprRating = cleanRating(req.body.duprRating);
-    const duprProfileUrl = cleanStr(req.body.duprProfileUrl, 500);
-    const photoUrl = cleanStr(req.body.photoUrl, 500);
-    const resides = cleanStr(req.body.resides);
+    const duprId = f.duprId;
+    // Effective doubles rating: the self-rating on the self path, the
+    // DUPR rating on the DUPR path (null when a partial update does
+    // not send one, so the old value is kept).
+    const duprRating = f.rating;
+    // On a full edit that switches to self-rated, the DUPR ID is
+    // cleared (a self-rated member stores no DUPR ID, as on sign-up)
+    // and self_rated is set explicitly; a DUPR edit sets both the ID
+    // and self_rated FALSE. Partial updates leave both alone.
+    const clearDupr = isFullEdit && f.selfRated;
+    const selfRated = isFullEdit ? f.selfRated : null;
+    const duprProfileUrl = f.duprProfileUrl;
+    const photoUrl = f.photoUrl;
+    const resides = f.resides;
     const age = req.body.age === '' || req.body.age == null ? null : asInt(req.body.age);
-    const country = cleanStr(req.body.country);
-    const nickname = cleanStr(req.body.nickname, 100);
-    const gender = cleanStr(req.body.gender, 20);
-    const height = cleanStr(req.body.height, 20);
-    const handed = cleanStr(req.body.handed, 20);
-    const singlesRating = cleanRating(req.body.singlesRating);
-    const skinnyRating = cleanRating(req.body.skinnyRating);
+    const country = f.country;
+    const nickname = f.nickname;
+    const gender = f.gender;
+    const height = f.height;
+    const handed = f.handed;
+    const singlesRating = f.singlesRating;
+    const skinnyRating = f.skinnyRating;
     const isAdmin = req.body.isAdmin === true ? true : req.body.isAdmin === false ? false : null;
     // Same shape as isAdmin, but with NO last-ambassador guard: with no
     // ambassador flagged, the Ambassadors tab just shows "no ambassadors
@@ -820,29 +842,30 @@ router.patch('/admin/members/:id', auth.requireAdmin, (req, res) =>
     }
     await pool.query(
       `UPDATE members SET email = COALESCE($2, email), phone = COALESCE($3, phone),
-         dupr_id = COALESCE($4, dupr_id), dupr_rating = COALESCE($5, dupr_rating),
+         dupr_id = CASE WHEN $20 THEN NULL ELSE COALESCE($4, dupr_id) END, dupr_rating = COALESCE($5, dupr_rating),
          dupr_profile_url = COALESCE($6, dupr_profile_url), photo_url = COALESCE($7, photo_url),
          resides = COALESCE($8, resides), age = COALESCE($9, age), country = COALESCE($10, country),
          nickname = COALESCE($11, nickname), gender = COALESCE($12, gender),
          height = COALESCE($13, height), handed = COALESCE($14, handed),
          singles_rating = COALESCE($15, singles_rating), skinny_rating = COALESCE($16, skinny_rating),
-         self_rated = CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END,
+         self_rated = COALESCE($21, CASE WHEN $4 IS NOT NULL THEN FALSE ELSE self_rated END),
          is_admin = COALESCE($17, is_admin),
          is_ambassador = COALESCE($18, is_ambassador),
          name = COALESCE($19, name)
        WHERE id = $1`,
       [id, email, phone, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country,
-       nickname, gender, height, handed, singlesRating, skinnyRating, isAdmin, isAmbassador, name]
+       nickname, gender, height, handed, singlesRating, skinnyRating, isAdmin, isAmbassador, name,
+       clearDupr, selfRated]
     );
     if (m.person_id) {
       await pool.query(
-        `UPDATE people SET dupr_id = COALESCE($2, dupr_id), dupr_rating = COALESCE($3, dupr_rating),
+        `UPDATE people SET dupr_id = CASE WHEN $12 THEN NULL ELSE COALESCE($2, dupr_id) END, dupr_rating = COALESCE($3, dupr_rating),
            dupr_profile_url = COALESCE($4, dupr_profile_url), photo_url = COALESCE($5, photo_url),
            resides = COALESCE($6, resides), age = COALESCE($7, age), country = COALESCE($8, country),
            phone_type = CASE WHEN $9 THEN $10 ELSE phone_type END,
            name = COALESCE($11, name),
            updated_at = now() WHERE id = $1`,
-        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType, name]
+        [m.person_id, duprId, duprRating, duprProfileUrl, photoUrl, resides, age, country, hasPhoneType, phoneType, name, clearDupr]
       );
     }
     // Rating history: record what actually moved (effective new value vs

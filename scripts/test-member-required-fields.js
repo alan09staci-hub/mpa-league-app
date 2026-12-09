@@ -281,14 +281,14 @@ const personByName = (name) => people.find((p) => p.name.toLowerCase() === name.
 
   // --- server: both create endpoints share the required-fields check --------
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
-  check(peopleJs.includes('function assertMemberRequired(f, body)'),
+  check(peopleJs.includes('function assertMemberRequired(f, body, opts = {})'),
     'shared assertMemberRequired helper exists');
   check((peopleJs.match(/assertMemberRequired\(f, req\.body\)/g) || []).length === 2,
     'both POST /members and POST /admin/members call assertMemberRequired');
-  check(peopleJs.includes("if (!f.firstName) throw err(400, 'First name is required.');"),
-    'server requires a first name');
-  check(peopleJs.includes("if (!f.lastName) throw err(400, 'Last name is required.');"),
-    'server requires a last name');
+  check(peopleJs.includes("assertMemberRequired(f, req.body, { requireLastName: false })"),
+    'PATCH /admin/members/:id (the Admin Edit form) calls it too, without forcing a last name in');
+  check(peopleJs.includes("if (!f.lastName && opts.requireLastName !== false) throw err(400, 'Last name is required.');"),
+    'server requires a last name on sign-up (the Edit form passes requireLastName: false)');
   check(peopleJs.includes("if (!f.phoneType) throw err(400, 'Phone type is required — pick iPhone or Android.');"),
     'server requires a phone type');
   check(peopleJs.includes("if (!f.duprId) throw err(400, 'A DUPR ID is required, or rate yourself if you do not have a DUPR account yet.');"),
