@@ -96,8 +96,8 @@ function eq(a, b, label) {
   // A 4-player court still works from explicit sizes.
   const g4 = serverSched.generateSchedule(Array.from({ length: 23 }, (_, i) => `Q${i + 1}`), [5, 5, 5, 4, 4]);
   const c5 = g4.matches.filter((m) => m.court === 5);
-  eq(c5.filter((m) => m.kind === 'match').length, 4, '4-player Court 5 plays 4 games');
-  check(c5.every((m) => m.target === 15), '4-player games are to 15');
+  eq(c5.filter((m) => m.kind === 'match').length, 3, '4-player Court 5 plays 3 games');
+  check(c5.every((m) => m.target === 20), '4-player games are to 20');
   // No sizes = the automatic split, unchanged.
   const auto = serverSched.generateSchedule(players);
   const autoByCourt = {};

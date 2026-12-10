@@ -95,6 +95,8 @@ check(validateLeagueScores(-1, 15, 15) === 'Scores must be whole numbers from 0 
 check(validateLeagueScores(12, 12, 15) === 'Scores cannot tie.', 'tie is rejected');
 check(validateLeagueScores(14, 12, 15) === 'One side must reach 15 (games to 15).', 'winner short of target is rejected');
 check(validateLeagueScores(16, 9, 15) === 'One side must reach 15 (games to 15).', 'winner past target is rejected');
+check(validateLeagueScores(20, 19, 20) === null, '20–19 to 20 is valid (win by 1)');
+check(validateLeagueScores(19, 12, 20) === 'One side must reach 20 (games to 20).', 'winner short of 20 is rejected');
 
 // --- The list renders every match in order (source-level) ---
 const rm = appJs.match(/function renderMatches\([\s\S]*?\n}\n/);

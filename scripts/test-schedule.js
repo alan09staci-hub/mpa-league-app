@@ -1,5 +1,5 @@
 // Schedule generation — court-size builds (spec):
-//   4 on a court = 4 games to 15, no byes (Game 4 repeats Game 1)
+//   4 on a court = 3 games to 20, no byes (only 3 distinct pairings)
 //   5 on a court = 5 games to 15, 1 bye per game
 //   6 on a court = 9 games to 10, 2 byes per game
 // Every player reaches 60 possible points per session.
@@ -32,10 +32,11 @@ function possiblePerPlayer(players, matches) {
 const four = ['A', 'B', 'C', 'D'];
 const m4 = courtMatches(four, 1);
 const g4 = m4.filter((m) => m.kind === 'match');
-check(g4.length === 4, '4 players -> 4 games');
-check(g4.every((m) => m.target === 15), '4-player games are to 15');
+check(g4.length === 3, '4 players -> 3 games');
+check(g4.every((m) => m.target === 20), '4-player games are to 20');
 check(m4.filter((m) => m.kind === 'bye').length === 0, '4 players -> no byes');
-check(teamKey(g4[3]) === teamKey(g4[0]), '4-player Game 4 repeats Game 1');
+check(new Set(g4.map((m) => teamKey(m))).size === 3, '4-player games are 3 distinct pairings (no repeat)');
+check(teamKey(g4[2]) !== teamKey(g4[0]), '4-player Game 3 is not a repeat of Game 1');
 // First 3 games: every player partners every other player exactly once.
 const pairs = {};
 for (const m of g4.slice(0, 3)) {

@@ -1,6 +1,6 @@
 'use strict';
 // Schedule generation — court-size builds (spec):
-//   4 on a court = 4 games to 15 each, no byes (Game 4 repeats Game 1)
+//   4 on a court = 3 games to 20 each, no byes (only 3 distinct pairings)
 //   5 on a court = 5 games to 15 each, 1 bye per game
 //   6 on a court = 9 games to 10 each, 2 byes per game
 // Every player reaches 60 possible points per session. Courts are assigned
@@ -12,8 +12,8 @@
 // remaining courts split evenly with the extra players on the LAST courts,
 // not the first (so 27 -> 5,5,5,6,6, not 6,6,5,5,5).
 // Pairings: the 4- and 5-player builds rotate so every player partners
-// every other player exactly once. The 4-player build then repeats Game 1
-// as Game 4 (only 3 distinct splits exist for 4 players). The 6-player
+// every other player exactly once. A 4-player court plays exactly those
+// 3 games, each to 20 (3 x 20 = 60) — no repeat round. The 6-player
 // build is a deterministic greedy rotation (each player plays 6, sits 3)
 // that maximises new partnerships. The spec pins the counts, not the
 // exact pairings.
@@ -69,17 +69,16 @@ function courtMatches(players, court) {
   const out = [];
   if (n === 4) {
     const [a, b, c, d] = players;
-    // 4 games to 15: the first 3 rotate so every player partners every
-    // other player exactly once, then Game 4 repeats Game 1 (only 3
-    // distinct splits exist for 4 players). 4 x 15 = 60 possible.
+    // 3 games to 20: the 3 distinct splits, so every player partners every
+    // other player exactly once. 3 x 20 = 60 possible. No repeat round —
+    // a 4th game would just replay Game 1 (Alan, 2026-12-10).
     const rounds = [
       [[a, b], [c, d]],
       [[a, c], [b, d]],
       [[a, d], [b, c]],
-      [[a, b], [c, d]],
     ];
     rounds.forEach(([t1, t2], idx) => {
-      out.push({ court, round: idx + 1, kind: 'match', team1: t1, team2: t2, target: 15 });
+      out.push({ court, round: idx + 1, kind: 'match', team1: t1, team2: t2, target: 20 });
     });
   } else if (n === 5) {
     for (let r = 0; r < 5; r++) {

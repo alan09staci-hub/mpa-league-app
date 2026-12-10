@@ -203,43 +203,39 @@ async function main() {
   const auto = await get(`/api/leagues/${leagueB.id}/sessions/${bs1.id}?viewer=${bIds['P1 One']}`);
   check('schedule auto-generated on load', auto.data.matches && auto.data.matches.length > 0, JSON.stringify(auto.data.matches || auto.data));
   const bGames = auto.data.matches.filter((m) => m.kind === 'match');
-  check('4 players -> 4 games to 15', bGames.length === 4 && bGames.every((m) => m.target_score === 15), `got ${bGames.length}`);
+  check('4 players -> 3 games to 20', bGames.length === 3 && bGames.every((m) => m.target_score === 20), `got ${bGames.length}`);
   check('4 players -> no byes', auto.data.matches.filter((m) => m.kind === 'bye').length === 0);
-  check('4 players -> Game 4 repeats Game 1',
-    [bGames[3].team1_p1, bGames[3].team1_p2, bGames[3].team2_p1, bGames[3].team2_p2].sort().join() ===
-    [bGames[0].team1_p1, bGames[0].team1_p2, bGames[0].team2_p1, bGames[0].team2_p2].sort().join());
+  check('4 players -> 3 distinct pairings, no repeat',
+    new Set(bGames.map((g) => [g.team1_p1, g.team1_p2, g.team2_p1, g.team2_p2].sort().join())).size === 3);
   check('player sees only own court (court 1 of 1)', auto.data.myCourt === 1);
 
   // Score validation + player scoping on a 2-court league: use league A after
   // forcing its deadline via a second past session is complex; instead test
   // scoring fully on league B (single court) and scoping on league C below.
   const bad = await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[0].id}/score`, {
-    personId: bIds['P1 One'], score1: 14, score2: 10,
+    personId: bIds['P1 One'], score1: 19, score2: 10,
   });
-  check('score 14-10 rejected (must reach 15)', bad.status === 400, JSON.stringify(bad.data));
+  check('score 19-10 rejected (must reach 20)', bad.status === 400, JSON.stringify(bad.data));
   const good = await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[0].id}/score`, {
-    personId: bIds['P1 One'], score1: 15, score2: 13,
+    personId: bIds['P1 One'], score1: 20, score2: 13,
   });
-  check('score 15-13 saved by a player on that court', good.status === 200, JSON.stringify(good.data));
-  // Score the other three games: game2 15-12, game3 10-15, game4 15-11.
+  check('score 20-13 saved by a player on that court', good.status === 200, JSON.stringify(good.data));
+  // Score the other two games: game2 20-12, game3 10-20.
   await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[1].id}/score`, {
-    personId: bIds['P2 Two'], score1: 15, score2: 12,
+    personId: bIds['P2 Two'], score1: 20, score2: 12,
   });
   await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[2].id}/score`, {
-    personId: bIds['P3 Three'], score1: 10, score2: 15,
-  });
-  await post(`/api/leagues/${leagueB.id}/sessions/${bs1.id}/matches/${bGames[3].id}/score`, {
-    personId: bIds['P1 One'], score1: 15, score2: 11,
+    personId: bIds['P3 Three'], score1: 10, score2: 20,
   });
 
-  // Standings math check (4-player court, rounds: 1v2 vs 3v4, 1v3 vs 2v4, 1v4 vs 2v3, then Game 1 again).
+  // Standings math check (4-player court, rounds: 1v2 vs 3v4, 1v3 vs 2v4, 1v4 vs 2v3).
   const stB = await get(`/api/leagues/${leagueB.id}/standings`);
   const row = (name) => stB.data.standings.find((s) => s.name === name);
-  // P1: games 15-13 (W), 15-12 (W), 10-15 (L), 15-11 (W) -> earned 55, against 51, possible 60.
-  check('P1 earned 55 / against 51 / possible 60', row('P1 One').earned === 55 && row('P1 One').against === 51 && row('P1 One').possible === 60,
+  // P1: games 20-13 (W), 20-12 (W), 10-20 (L) -> earned 50, against 45, possible 60.
+  check('P1 earned 50 / against 45 / possible 60', row('P1 One').earned === 50 && row('P1 One').against === 45 && row('P1 One').possible === 60,
     JSON.stringify(row('P1 One')));
-  check('P1 E/P 91.667%', Math.abs(row('P1 One').epDiff - (55 / 60) * 100) < 0.001, String(row('P1 One').epDiff));
-  check('P1 3W-1L', row('P1 One').wins === 3 && row('P1 One').losses === 1);
+  check('P1 E/P 83.333%', Math.abs(row('P1 One').epDiff - (50 / 60) * 100) < 0.001, String(row('P1 One').epDiff));
+  check('P1 2W-1L', row('P1 One').wins === 2 && row('P1 One').losses === 1);
 
   // Finish: blocked while unscored? All 3 are scored now — test the 409 path
   // on league A session 1 (built, unscored).
