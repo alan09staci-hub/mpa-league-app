@@ -1353,7 +1353,14 @@ async function handleReturnToTab() {
       storedBuild: currentBuild,
       serverBuild,
     });
-    if (decision === 'reload') { location.reload(); return; }
+    if (decision === 'reload') {
+      // Save the Admin place (and any dirty form values) before the
+      // reload wipes the tab — otherwise the fresh tab has nothing to
+      // restore, and Alan lands at the top with his Edit form closed
+      // (2026-12-10). Only the Admin page keeps a place.
+      if (document.getElementById('adminBody')) saveAdminPlace({ fields: snapshotFields(document) });
+      location.reload(); return;
+    }
     if (decision === 'refresh') {
       if (serverBuild) currentBuild = serverBuild;
       // Snapshot in-progress form state before the render rebuilds the
@@ -1380,6 +1387,209 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('focus', handleReturnToTab);
 // Fetch the build id once at boot so later returns can spot a new deploy.
 api('/api/version').then((v) => { currentBuild = v.build || null; }).catch(() => {});
+
+// ---------- Admin place (persist across returns + reloads) ----------
+// Alan, 2026-12-10: he opens a member Edit form, switches to Muse to
+// type something, switches back, and finds the page at the top with the
+// form closed — he has to scroll down and click Edit again every time.
+// Two paths lose his place: the soft return re-render rebuilds the DOM
+// from module state that never held the open panel, and a full reload on
+// a new build wipes all module state. So the Admin place — which sections
+// are open, which panel is open, the scroll position, and any dirty form
+// values — is saved to sessionStorage (per-tab, so it never leaks across
+// tabs) and restored on Admin render. A panel the user deliberately
+// closed or saved is cleared from storage first, so a save never
+// resurrects its own form.
+// Extracted by scripts/test-admin-place.js — keep the markers.
+const ADMIN_PLACE_KEY = 'mpa_admin_place';
+let adminPlaceBooted = false;
+function parseAdminPlace(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const sections = {};
+  if (parsed.sections && typeof parsed.sections === 'object' && !Array.isArray(parsed.sections)) {
+    for (const [k, v] of Object.entries(parsed.sections)) if (typeof k === 'string' && v) sections[k] = true;
+  }
+  let panel = null;
+  if (parsed.panel && typeof parsed.panel === 'object') {
+    const kinds = ['mem-edit', 'p-edit', 'p-name', 'p-startrank', 'mem-add'];
+    if (kinds.includes(parsed.panel.kind) && (parsed.panel.id == null || Number.isInteger(parsed.panel.id))) {
+      panel = { kind: parsed.panel.kind, id: parsed.panel.id == null ? null : parsed.panel.id };
+    }
+  }
+  const fields = parsed.fields && typeof parsed.fields === 'object' && Array.isArray(parsed.fields.fields) ? parsed.fields : null;
+  return {
+    sections,
+    panel,
+    scrollY: Number.isFinite(parsed.scrollY) && parsed.scrollY >= 0 ? parsed.scrollY : 0,
+    leagueId: Number.isInteger(parsed.leagueId) ? parsed.leagueId : null,
+    fields,
+  };
+}
+function serializeAdminPlace(state) {
+  return JSON.stringify({
+    v: 1,
+    sections: state.sections || {},
+    panel: state.panel || null,
+    scrollY: state.scrollY || 0,
+    leagueId: state.leagueId == null ? null : state.leagueId,
+    fields: state.fields || null,
+  });
+}
+function readAdminPlace(storage) {
+  try {
+    const store = storage || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+    if (!store) return null;
+    return parseAdminPlace(store.getItem(ADMIN_PLACE_KEY));
+  } catch { return null; }
+}
+function writeAdminPlace(storage, state) {
+  try {
+    const store = storage || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+    if (!store) return;
+    store.setItem(ADMIN_PLACE_KEY, serializeAdminPlace(state));
+  } catch { /* storage unavailable (private mode) — place just won't persist */ }
+}
+function clearAdminPlace(storage) {
+  try {
+    const store = storage || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+    if (store) store.removeItem(ADMIN_PLACE_KEY);
+  } catch { /* ignore */ }
+}
+// Which Admin section a panel lives in: member panels in Members,
+// player panels in Players.
+function adminPanelSection(kind) {
+  if (kind === 'mem-edit' || kind === 'mem-add') return 'members';
+  if (kind === 'p-edit' || kind === 'p-name' || kind === 'p-startrank') return 'players';
+  return null;
+}
+// Derive the open panel from a slot element: the Players slot
+// p-edit-<id> is shared by Edit DUPR, Rename, and Starting rank, so the
+// kind comes from the form inside it.
+function adminPanelFromSlot(slot) {
+  if (!slot || !slot.innerHTML) return null;
+  const m = String(slot.id || '').match(/^(mem-edit|p-edit)-(\d+)$/);
+  if (!m) return null;
+  if (m[1] === 'mem-edit') return { kind: 'mem-edit', id: +m[2] };
+  const html = slot.innerHTML;
+  if (html.includes('id="pe-dupr"')) return { kind: 'p-edit', id: +m[2] };
+  if (html.includes('id="pn-name"')) return { kind: 'p-name', id: +m[2] };
+  if (html.includes('id="ps-rank"')) return { kind: 'p-startrank', id: +m[2] };
+  return null;
+}
+// The one open Admin panel right now, from the live DOM (panels are
+// one-at-a-time by closeOtherAdminPanels). Null when none is open.
+function adminPanelFromDom(doc) {
+  const slots = doc.querySelectorAll('.edit-slot[id^="mem-edit-"], .edit-slot[id^="p-edit-"]');
+  for (const slot of slots) {
+    const p = adminPanelFromSlot(slot);
+    if (p) return p;
+  }
+  const add = doc.getElementById('mem-add-slot');
+  if (add && add.innerHTML) return { kind: 'mem-add', id: null };
+  return null;
+}
+// The button that opens a panel again, as a selector.
+function adminPanelButtonSelector(panel) {
+  if (!panel) return null;
+  if (panel.kind === 'mem-edit') return `button[data-mem-edit="${panel.id}"]`;
+  if (panel.kind === 'p-edit') return `button[data-p-edit="${panel.id}"]`;
+  if (panel.kind === 'p-name') return `button[data-p-name="${panel.id}"]`;
+  if (panel.kind === 'p-startrank') return `button[data-p-startrank="${panel.id}"]`;
+  if (panel.kind === 'mem-add') return '#mem-add-btn';
+  return null;
+}
+// Save the current Admin place: sections from module state, the open
+// panel from the live DOM, the scroll position, and — when extra.fields
+// is passed (the reload branch) — the dirty form values. A previous
+// pending field snapshot is kept unless a new one replaces it. Pass
+// { panel: null, fields: null } to force-forget the panel (used when the
+// user deliberately closed a section the panel lived in).
+function saveAdminPlace(extra) {
+  try {
+    const prev = readAdminPlace() || {};
+    writeAdminPlace(null, {
+      sections: { ...adminSections },
+      panel: extra && Object.prototype.hasOwnProperty.call(extra, 'panel') ? extra.panel : adminPanelFromDom(document),
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      leagueId: adminLeagueId,
+      fields: extra && Object.prototype.hasOwnProperty.call(extra, 'fields') ? extra.fields : (prev.fields || null),
+    });
+  } catch { /* ignore */ }
+}
+// Scroll-only save, for the debounced scroll listener: never touches the
+// panel or a pending field snapshot.
+function saveAdminScroll() {
+  try {
+    const prev = readAdminPlace() || {};
+    prev.scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    if (prev.sections == null) prev.sections = { ...adminSections };
+    if (prev.leagueId == null) prev.leagueId = adminLeagueId;
+    writeAdminPlace(null, prev);
+  } catch { /* ignore */ }
+}
+// A panel the user deliberately closed or saved: forget it (and any
+// pending field snapshot for it) so the next render doesn't reopen it.
+function clearSavedAdminPanel() {
+  try {
+    const prev = readAdminPlace();
+    if (!prev) return;
+    prev.panel = null;
+    prev.fields = null;
+    writeAdminPlace(null, prev);
+  } catch { /* ignore */ }
+}
+// One-shot field snapshot: consume it after applying, so a later render
+// never re-applies stale typed values.
+function consumeAdminPlaceFields() {
+  try {
+    const prev = readAdminPlace();
+    if (!prev || !prev.fields) return;
+    prev.fields = null;
+    writeAdminPlace(null, prev);
+  } catch { /* ignore */ }
+}
+// Reopen the saved panel after a render, by invoking its own button —
+// the same opener the user clicked, so the fetch and the form build are
+// identical. Only when the panel belongs to the current league, its
+// button and slot exist, and the slot is empty (a panel that is already
+// open is left alone). Returns true when a panel was reopened.
+async function restoreAdminPanel(saved, doc, leagueId) {
+  if (!saved || !saved.panel || saved.leagueId == null || saved.leagueId !== leagueId) return false;
+  const sel = adminPanelButtonSelector(saved.panel);
+  if (!sel) return false;
+  const btn = doc.querySelector(sel);
+  if (!btn || typeof btn.onclick !== 'function') return false;
+  const slotId = saved.panel.kind === 'mem-add' ? 'mem-add-slot'
+    : saved.panel.kind === 'mem-edit' ? `mem-edit-${saved.panel.id}` : `p-edit-${saved.panel.id}`;
+  const slot = doc.getElementById(slotId);
+  if (!slot || slot.innerHTML) return false;
+  try {
+    const out = btn.onclick();
+    if (out && typeof out.then === 'function') await out;
+    return true;
+  } catch { return false; }
+}
+// ---------- /Admin place ----------
+
+// Keep the saved Admin place fresh while Alan works: scroll position as
+// he moves (debounced), and a full save when the tab hides or unloads —
+// that is exactly when he switches to Muse, so the place is current
+// when he comes back.
+let adminPlaceScrollTimer = null;
+window.addEventListener('scroll', () => {
+  if (!document.getElementById('adminBody')) return;
+  if (adminPlaceScrollTimer) return;
+  adminPlaceScrollTimer = setTimeout(() => { adminPlaceScrollTimer = null; saveAdminScroll(); }, 250);
+}, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && document.getElementById('adminBody')) saveAdminPlace();
+});
+window.addEventListener('pagehide', () => {
+  if (document.getElementById('adminBody')) saveAdminPlace();
+});
 
 // ---------- root: cover / recognition routing ----------
 async function renderRoot() {
@@ -2781,6 +2991,22 @@ async function renderAdmin() {
   }
 
   const { leagues } = await api('/api/leagues');
+  // Admin place (2026-12-10): restore where Alan was after a return or
+  // a reload. On the first Admin render of this page load, take the
+  // sections (and the league tab) from storage; later renders keep the
+  // live module state. The saved panel's section is forced open before
+  // the body renders so its slot exists to reopen into.
+  const savedPlace = readAdminPlace();
+  const adminPlaceWasBoot = !adminPlaceBooted;
+  if (adminPlaceWasBoot) {
+    adminPlaceBooted = true;
+    if (savedPlace && savedPlace.sections) {
+      for (const [k, v] of Object.entries(savedPlace.sections)) if (v) adminSections[k] = true;
+    }
+    if (savedPlace && savedPlace.leagueId != null && leagues.some((l) => l.id === savedPlace.leagueId)) {
+      adminLeagueId = savedPlace.leagueId;
+    }
+  }
   if (!adminLeagueId && leagues.length) adminLeagueId = leagues[0].id;
   const league = leagues.find((l) => l.id === adminLeagueId);
   app.innerHTML = `
@@ -2796,12 +3022,30 @@ async function renderAdmin() {
   document.getElementById('logoutBtn').onclick = async () => {
     await post('/api/admin/logout', {});
     syncAdminLink();
+    clearAdminPlace();
     renderAdmin();
   };
   app.querySelectorAll('.league-tabs button').forEach((b) => {
     b.onclick = () => { adminLeagueId = +b.dataset.lid; renderAdmin(); };
   });
-  renderAdminBody(leagues, league, me);
+  if (savedPlace && savedPlace.panel && savedPlace.leagueId === adminLeagueId) {
+    const sec = adminPanelSection(savedPlace.panel.kind);
+    if (sec) adminSections[sec] = true;
+  }
+  try { await renderAdminBody(leagues, league, me); } catch { /* restore below still runs into whatever is there */ }
+  // Reopen the saved panel (its own button does the fetch + build), then
+  // put back any dirty values saved for it before a reload, and — on the
+  // first render of this page load — the scroll position. On a soft
+  // return handleReturnToTab scrolls after render() resolves, by which
+  // time the panel is already open, so the same position lands right.
+  const panelRestored = await restoreAdminPanel(savedPlace, document, adminLeagueId);
+  if (panelRestored && savedPlace && savedPlace.fields) {
+    restoreFields(document, savedPlace.fields);
+    consumeAdminPlaceFields();
+  }
+  if (adminPlaceWasBoot && savedPlace && typeof savedPlace.scrollY === 'number') {
+    window.scrollTo(0, savedPlace.scrollY);
+  }
 }
 
 // ---------- ambassadors ----------
@@ -3307,8 +3551,8 @@ function closeOtherAdminPanels(exceptSlot) {
 // the click closes it instead — no fetch, no re-render. Returns true
 // when the click closed something, false when the panel should open.
 function panelToggleClose(slot) {
-  if (slot.innerHTML) { slot.innerHTML = ''; return true; }
-  if (slot.dataset && slot.dataset.opening) { delete slot.dataset.opening; return true; }
+  if (slot.innerHTML) { slot.innerHTML = ''; clearSavedAdminPanel(); return true; }
+  if (slot.dataset && slot.dataset.opening) { delete slot.dataset.opening; clearSavedAdminPanel(); return true; }
   return false;
 }
 // ---------- /Admin panels — one open at a time ----------
@@ -3902,6 +4146,12 @@ async function renderAdminBody(leagues, league, me) {
       const k = b.dataset.sec;
       const opening = !adminSections[k];
       adminSections[k] = opening;
+      // Closing a section closes any panel inside it — forget that panel
+      // so a later return doesn't pop the section (and its form) back
+      // open. Otherwise the place is saved as-is.
+      const curPlace = readAdminPlace();
+      const closingPanel = !opening && curPlace && curPlace.panel && adminPanelSection(curPlace.panel.kind) === k;
+      saveAdminPlace(closingPanel ? { panel: null, fields: null } : undefined);
       // Opening the Members / Round Robin section means Alan has seen
       // what's new there — clear that section's "N new" badge via the
       // server-side seen marker. Await it so the re-render below reads
@@ -4620,6 +4870,7 @@ async function renderAdminBody(leagues, league, me) {
       <div class="btnrow"><button class="btn" id="na-submit">Add member</button><button class="btn secondary" id="na-cancel">Cancel</button></div>
       <p class="fineprint" id="na-err"></p>
     </div>`;
+    saveAdminPlace();
     let naLevel = null;
     document.querySelectorAll('input[name="na-mode"]').forEach((r) => {
       r.addEventListener('change', () => {
@@ -4638,7 +4889,7 @@ async function renderAdminBody(leagues, league, me) {
     });
     const naPhone = document.getElementById('na-phone');
     if (naPhone) naPhone.addEventListener('input', () => { naPhone.value = fmtPhone(naPhone.value); });
-    document.getElementById('na-cancel').onclick = () => { slot.innerHTML = ''; };
+    document.getElementById('na-cancel').onclick = () => { slot.innerHTML = ''; clearSavedAdminPanel(); };
     document.getElementById('na-submit').onclick = async () => {
       const err = document.getElementById('na-err');
       try {
@@ -4694,6 +4945,7 @@ async function renderAdminBody(leagues, league, me) {
           }),
         });
         toast(`Added ${member.name} as a member.`);
+        clearSavedAdminPanel();
         refreshAdminBody(leagues, league, me);
       } catch (e) { err.textContent = e.message; }
     };
@@ -4797,6 +5049,7 @@ async function renderAdminBody(leagues, league, me) {
         <div id="me-history"><p class="fineprint">Loading rating history…</p></div>
         <div class="btnrow"><button class="btn small" id="me-save">Save member</button></div>
         <p class="fineprint" id="me-err"></p></div>`;
+      saveAdminPlace();
       // Phone formats as (xxx) xxx-xxxx while typing; the save strips it
       // back to digits, so the stored value stays digits-only.
       const mePhone = document.getElementById('me-phone');
@@ -4912,6 +5165,7 @@ async function renderAdminBody(leagues, league, me) {
       try {
         const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid, startRank }) });
         toast(`Added to ${l.name}.`);
+        clearSavedAdminPanel();
         renderAdmin();
       } catch (e) { if (meLeagueMsg) meLeagueMsg.textContent = e.message; }
     };
@@ -4973,6 +5227,7 @@ async function renderAdminBody(leagues, league, me) {
             }),
           });
           toast('Member saved.');
+          clearSavedAdminPanel();
           renderAdmin();
         } catch (e) { err.textContent = e.message; }
       };
@@ -5108,6 +5363,7 @@ async function renderAdminBody(leagues, league, me) {
         <label>DUPR profile link</label><input type="text" id="pe-profile" value="${v(p.dupr_profile_url)}" placeholder="https://…">
         <div class="btnrow"><button class="btn small" id="pe-save">Save DUPR</button></div>
         <p class="fineprint" id="pe-err"></p></div>`;
+      saveAdminPlace();
       document.getElementById('pe-save').onclick = async () => {
         const err = document.getElementById('pe-err');
         const duprId = normDuprId(document.getElementById('pe-dupr').value);
@@ -5123,6 +5379,7 @@ async function renderAdminBody(leagues, league, me) {
             }),
           });
           toast('DUPR saved.');
+          clearSavedAdminPanel();
           renderAdmin();
         } catch (e) { err.textContent = e.message; }
       };
@@ -5139,6 +5396,7 @@ async function renderAdminBody(leagues, league, me) {
         <p class="fineprint">Renames this player everywhere at once — roster, member directory, and registrations.</p>
         <div class="btnrow"><button class="btn small" id="pn-save">Save name</button></div>
         <p class="fineprint" id="pn-err"></p></div>`;
+      saveAdminPlace();
       document.getElementById('pn-save').onclick = async () => {
         const err = document.getElementById('pn-err');
         const name = document.getElementById('pn-name').value.trim();
@@ -5148,6 +5406,7 @@ async function renderAdminBody(leagues, league, me) {
         try {
           await api(`/api/admin/people/${p.person_id}/name`, { method: 'PATCH', body: JSON.stringify({ name }) });
           toast('Name updated.');
+          clearSavedAdminPanel();
           renderAdmin();
         } catch (e) { err.textContent = e.message; }
       };
@@ -5174,6 +5433,7 @@ async function renderAdminBody(leagues, league, me) {
         <p class="fineprint">Where this player starts instead of the bottom — their first night they play with players around this rank. Only applies until they play their first night; after that, their results take over. Blank clears it back to the bottom.</p>
         <div class="btnrow"><button class="btn small" id="ps-save">Save starting rank</button><button class="btn secondary small" id="ps-clear">Clear</button></div>
         <p class="fineprint" id="ps-err"></p></div>`;
+      saveAdminPlace();
       const save = async (value) => {
         const err = document.getElementById('ps-err');
         if (value !== null && (!Number.isInteger(value) || value < 1)) { err.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
@@ -5182,6 +5442,7 @@ async function renderAdminBody(leagues, league, me) {
             method: 'PATCH', body: JSON.stringify({ startRank: value }),
           });
           toast(value == null ? 'Starting rank cleared.' : 'Starting rank saved.');
+          clearSavedAdminPanel();
           renderAdmin();
         } catch (e) { err.textContent = e.message; }
       };

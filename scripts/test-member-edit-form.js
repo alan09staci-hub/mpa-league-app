@@ -29,7 +29,10 @@ function check(cond, label) {
 const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
 const block = appJs.match(/\/\/ ---------- Admin panels — one open at a time ----------[\s\S]*?\/\/ ---------- \/Admin panels — one open at a time ----------/);
 assert.ok(block, 'Admin panels block must exist in public/app.js');
-const fns = eval(`(function () { ${block[0]}\n; return { closeOtherAdminPanels, panelToggleClose }; })()`);
+// panelToggleClose now also forgets the saved Admin place (2026-12-10),
+// so the sandbox stubs that helper and counts its calls.
+let clearSavedCalls = 0;
+const fns = eval(`(function () { function clearSavedAdminPanel() { clearSavedCalls++; } ${block[0]}\n; return { closeOtherAdminPanels, panelToggleClose }; })()`);
 
 function makeSlot(id, html, opening) {
   return { id, innerHTML: html, className: 'edit-slot', dataset: opening ? { opening: '1' } : {} };
@@ -90,13 +93,16 @@ function makeSlot(id, html, opening) {
   const open = makeSlot('mem-edit-57', '<div class="card">Patti form</div>');
   check(fns.panelToggleClose(open) === true, 'click on an open panel closes it');
   check(open.innerHTML === '', 'closing empties the slot');
+  check(clearSavedCalls === 1, 'closing a panel forgets the saved Admin place');
   const loading = makeSlot('mem-edit-55', '', true);
   check(fns.panelToggleClose(loading) === true, 'click while an open is still loading cancels it');
   check(!loading.dataset.opening, 'cancelling clears the opening marker');
   check(loading.innerHTML === '', 'cancelling leaves the slot empty');
+  check(clearSavedCalls === 2, 'cancelling a loading panel also forgets the saved Admin place');
   const closed = makeSlot('mem-edit-56', '');
   check(fns.panelToggleClose(closed) === false, 'click on a closed panel opens it (no close)');
   check(closed.innerHTML === '' && !closed.dataset.opening, 'an opening click leaves the slot untouched');
+  check(clearSavedCalls === 2, 'an opening click does not forget the saved place');
 }
 
 // --- wiring: the three button handlers toggle before any fetch ---
