@@ -479,6 +479,26 @@ function phoneTypeTag(phoneType) {
   if (t === 'android') return ' <span class="phone-type android">Android</span>';
   return '';
 }
+// Group members by phone type for the Custom message picker (Alan,
+// 2026-12-10): he texts iPhone members from his desktop (iMessage)
+// but Android members only from his iPhone, so the picker is split
+// into an iPhone group and an Android group, each with its own
+// "All …" button. Grouping is by the stored phone_type — required at
+// sign-up — so a new member lands in the right group automatically.
+// A member with no/unknown phone type goes in their own small group,
+// so nobody with a phone is ever hidden from the picker. Kept free of
+// DOM access so scripts/test-custom-message-groups.js can extract and
+// run the real code.
+function groupMembersByPhoneType(list) {
+  const groups = { iphone: [], android: [], unknown: [] };
+  for (const m of list) {
+    const t = String(m.phone_type || '').toLowerCase();
+    if (t === 'iphone') groups.iphone.push(m);
+    else if (t === 'android') groups.android.push(m);
+    else groups.unknown.push(m);
+  }
+  return groups;
+}
 function phoneTypePickerHtml(id, selected, required) {
   const sel = selected === 'iphone' || selected === 'android' ? selected : '';
   return `<label>Phone type${required ? ' <span class="req">*</span>' : ' (optional)'}</label><select id="${id}">
@@ -3701,8 +3721,20 @@ async function renderAdminBody(leagues, league, me) {
   const mePid = (me && me.personId) || (flaggedAdmins.length === 1 ? flaggedAdmins[0].person_id : null);
   const cmMembers = members.filter((m) => m.phone).slice().sort((a, b) => a.name.localeCompare(b.name));
   const cmNoPhone = members.length - cmMembers.length;
-  const cmListHtml = cmMembers.map((m) => `
-      <label style="display:block"><input type="checkbox" class="cm-pick" value="${esc(m.phone)}" data-pid="${m.person_id}" data-me="${m.person_id === mePid ? '1' : '0'}"> ${esc(m.name)}${phoneTypeTag(m.phone_type)}${m.person_id === mePid ? ' (you)' : ''} · ${esc(fmtPhone(m.phone))}</label>`).join('');
+  // Picker split by phone type (Alan, 2026-12-10): iPhone members can
+  // be texted from his desktop, Android members only from his iPhone,
+  // so each group gets its own section with a count and an "All …"
+  // button. Each checkbox carries data-group so the per-group buttons
+  // can pick exactly that group; the class and value stay the same, so
+  // the send/count logic below needs no changes.
+  const cmGroups = groupMembersByPhoneType(cmMembers);
+  const cmRowHtml = (m, group) => `
+      <label style="display:block"><input type="checkbox" class="cm-pick" value="${esc(m.phone)}" data-pid="${m.person_id}" data-group="${group}" data-me="${m.person_id === mePid ? '1' : '0'}"> ${esc(m.name)}${phoneTypeTag(m.phone_type)}${m.person_id === mePid ? ' (you)' : ''} · ${esc(fmtPhone(m.phone))}</label>`;
+  const cmGroupHtml = (title, group, list) => list.length ? `
+      <p style="margin:8px 0 2px"><strong>${title} (${list.length})</strong></p>${list.map((m) => cmRowHtml(m, group)).join('')}` : '';
+  const cmListHtml = cmGroupHtml('iPhone', 'iphone', cmGroups.iphone)
+    + cmGroupHtml('Android', 'android', cmGroups.android)
+    + cmGroupHtml('No phone type', 'unknown', cmGroups.unknown);
 
   // ---- announce a league (the drafts) ----
  const announceSectionHtml = `
@@ -3717,7 +3749,7 @@ async function renderAdminBody(leagues, league, me) {
     <label><input type="checkbox" id="an-free"${announceFreeLeague ? ' checked' : ''}> Free league — leave the fee out of this announcement</label>
     <div id="an-out"><p class="fineprint">Picks the league and writes an advertising email and a shorter text version from that league's saved record. Nothing is sent by the app — copy the drafts and send them from your own email or phone.</p></div>
     <div class="card"><h3>Custom message — pick who it goes to</h3>
-      <p class="muted small">Type any message and choose who gets it — just yourself to test it, everyone, or pick names. Nothing is sent by the app; it opens your Messages app with the message filled in and only the people you picked.</p>
+      <p class="muted small">Type any message and choose who gets it — just yourself to test it, everyone, or pick names. iPhone members can be texted from your desktop; Android members need your iPhone — use All iPhone or All Android to pick one group. Nothing is sent by the app; it opens your Messages app with the message filled in and only the people you picked.</p>
       <label>Message</label>
       <textarea id="cm-text" rows="4" style="width:100%" placeholder="Type your message here">${esc(loadCustomMessageText())}</textarea>
       <label>Who gets it</label>
@@ -3725,6 +3757,8 @@ async function renderAdminBody(leagues, league, me) {
         <button class="btn secondary small" id="cm-just-me" type="button">Just me</button>
         <button class="btn secondary small" id="cm-everyone" type="button">Everyone</button>
         <button class="btn secondary small" id="cm-clear" type="button">Clear</button>
+        <button class="btn secondary small" id="cm-all-iphone" type="button">All iPhone</button>
+        <button class="btn secondary small" id="cm-all-android" type="button">All Android</button>
       </div>
       <div id="cm-list" style="max-height:220px;overflow-y:auto">${cmListHtml}</div>
       ${cmNoPhone ? `<p class="fineprint">${cmNoPhone} member${cmNoPhone === 1 ? '' : 's'} ${cmNoPhone === 1 ? 'has' : 'have'} no phone on file and ${cmNoPhone === 1 ? 'is' : 'are'} not listed.</p>` : ''}
@@ -5567,6 +5601,12 @@ async function renderAdminBody(leagues, league, me) {
     };
     document.getElementById('cm-everyone').onclick = () => { cmPicks().forEach((c) => { c.checked = true; }); cmUpdate(); };
     document.getElementById('cm-clear').onclick = () => { cmPicks().forEach((c) => { c.checked = false; }); cmUpdate(); };
+    // Per-group picks (Alan, 2026-12-10): one tap picks exactly the
+    // group he can text from the device he's on — iPhone from the
+    // desktop, Android from his iPhone. Like "Just me", this replaces
+    // the current picks with just that group.
+    document.getElementById('cm-all-iphone').onclick = () => { cmPicks().forEach((c) => { c.checked = c.dataset.group === 'iphone'; }); cmUpdate(); };
+    document.getElementById('cm-all-android').onclick = () => { cmPicks().forEach((c) => { c.checked = c.dataset.group === 'android'; }); cmUpdate(); };
     cmSend.onclick = () => {
       const text = document.getElementById('cm-text').value.trim();
       const phones = cmPicks().filter((c) => c.checked).map((c) => c.value);

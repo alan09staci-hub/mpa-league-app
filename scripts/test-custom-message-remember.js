@@ -132,10 +132,10 @@ const cardSrc = appJs.match(/<div class="card"><h3>Custom message — pick who i
 assert.ok(cardSrc, 'custom message card HTML must exist in public/app.js');
 check(cardSrc[0].split('loadCustomMessageText').length - 1 === 1,
   'the only storage use in the card is the single textarea prefill, never a pick');
-// The recipient checkboxes are built by cmListHtml — they must carry no
-// remembered checked state.
-const cmListLine = appJs.match(/const cmListHtml = cmMembers\.map[\s\S]*?\.join\(''\);/);
-assert.ok(cmListLine, 'cmListHtml builder must exist in public/app.js');
+// The recipient checkboxes are built by cmRowHtml (grouped by phone
+// type since 2026-12-10) — they must carry no remembered checked state.
+const cmListLine = appJs.match(/const cmRowHtml = \(m, group\) => `[\s\S]*?`;/);
+assert.ok(cmListLine, 'cmRowHtml builder must exist in public/app.js');
 check(!cmListLine[0].includes('checked'), 'recipient checkboxes are built with no checked state');
 check(cmListLine[0].includes('class="cm-pick"'), 'recipient checkboxes are still plain inputs');
 check(cardSrc[0].includes('Type any message and choose who gets it'),
