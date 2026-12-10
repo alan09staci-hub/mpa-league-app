@@ -266,8 +266,20 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // anchors there instead. Because each
   // choice is kept only when the rest can still be matched, the result
   // is always a complete matching — and an inversion of raw order
-  // happens only when the windows force it. If no matching exists for
-  // a player, that is reported, never silently placed outside the window.
+  // happens only when the windows force it. If no matching exists
+  // under the strict windows — an enforced drop can inject a player
+  // into a rank band that is already exactly full, and a small
+  // maxMove leaves no played player able to escape below the band
+  // (live 2026-12-09: maxMove 2, the drop to 26 landed in the full
+  // band [26, 58]) — the assignment falls back in stages instead of
+  // failing the whole page: first the enforced drop is skipped for
+  // that night (those players become ordinary sitters, so the identity
+  // assignment is always available and the cap and sitter rule stay
+  // intact; the points penalty still applies), and only as a last
+  // resort are the windows widened. The fallback is recorded as
+  // relaxedBy / dropSkipped on the returned rows, so a relaxed table
+  // is visible, never silent. It is never silently placed outside the
+  // window in the normal case.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
   // Played newcomers all anchor at the bottom (rank n) and share the
@@ -291,25 +303,43 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   const playedNewcomers = rows.filter(
     (r) => r.previous == null && playedLatest && playedLatest.has(r.person_id)
   ).length;
+  // Effective cap for the assignment windows. Normally maxMove. The
+  // fallback below (retry loop) widens it by the minimum needed when
+  // the strict windows admit no complete matching; the enforced drop
+  // itself never widens (it stays exactly previous + maxMove).
+  let windowMove = maxMove;
+  // Whether the enforced drop applies. Normally true. The fallback
+  // below turns it off (enforced players become ordinary sitters) when
+  // the strict assignment is infeasible — the drop is a penalty, and
+  // skipping it on an infeasible night keeps the cap and the
+  // sitter rule intact, where widening the windows would not.
+  let useEnforcedDrop = true;
   // Lower bound of a non-newcomer's window (newcomers are counted
-  // separately and never reach this helper).
+  // separately and never reach this helper). Enforced players are
+  // anchored to their drop target (original maxMove); everyone else
+  // uses the effective windowMove.
   const fixedLoOf = (r) => {
     if (r.previous == null) return null;
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    if (!played && r.missed >= 2) return Math.min(n, r.previous + maxMove);
-    return played ? Math.max(1, r.previous - maxMove) : r.previous;
+    if (useEnforcedDrop && !played && r.missed >= 2) return Math.min(n, r.previous + maxMove);
+    return played ? Math.max(1, r.previous - windowMove) : r.previous;
   };
+  // Lower bound of the played-newcomer window [newcomerLo, n]: the
+  // largest L whose band holds the played newcomers plus every
+  // bottom-anchored player, so the widening is minimal. Recomputed
+  // for each retry (a wider windowMove confines fewer players).
   let newcomerLo = 1;
-  for (let L = Math.max(1, n - maxMove); L >= 1; L--) {
-    const confined = rows.filter((r) => {
-      const lo = fixedLoOf(r);
-      return lo != null && lo >= L;
-    }).length;
-    if (n - L + 1 >= playedNewcomers + confined) {
-      newcomerLo = L;
-      break;
+  const computeNewcomerLo = () => {
+    for (let L = Math.max(1, n - windowMove); L >= 1; L--) {
+      const confined = rows.filter((r) => {
+        const lo = fixedLoOf(r);
+        return lo != null && lo >= L;
+      }).length;
+      if (n - L + 1 >= playedNewcomers + confined) return L;
     }
-  }
+    return 1;
+  };
+  newcomerLo = computeNewcomerLo();
   const windowOf = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (r.previous == null) {
@@ -328,18 +358,21 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       for (let x = newcomerLo; x <= n; x++) cands.push(x);
       return cands;
     }
-    if (!played && r.missed >= 2) {
+    if (useEnforcedDrop && !played && r.missed >= 2) {
       // Enforced drop: an absent player carrying a miss penalty
       // (2nd miss or later, so missPenalty > 0) drops exactly
       // maxMove places — their rank is exactly previous + maxMove
       // (capped at the roster bottom). They are placed in a first
       // pass before the greedy loop (see below); this window is
       // the single target rank so the feasibility check treats it
-      // as fixed.
+      // as fixed. The drop never widens, even when the fallback
+      // below widens the other windows. When the fallback turns the
+      // drop off, these players fall through to the ordinary sitter
+      // window below instead.
       return [Math.min(n, r.previous + maxMove)];
     }
-    const lo = played ? Math.max(1, r.previous - maxMove) : r.previous;
-    const hi = Math.min(n, r.previous + maxMove);
+    const lo = played ? Math.max(1, r.previous - windowMove) : r.previous;
+    const hi = Math.min(n, r.previous + windowMove);
     const cands = [];
     for (let x = lo; x <= hi; x++) cands.push(x);
     return cands;
@@ -363,7 +396,6 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     }
     return true;
   };
-  const taken = new Set();
   // Pass 1 — enforced drop. An absent player carrying a miss penalty
   // (missed 2 or more) is placed FIRST, each at exactly previous +
   // maxMove (capped at the roster bottom), before the greedy loop.
@@ -377,43 +409,103 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // maxMove, n] is the bottom of the table.
   const isEnforced = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    return r.previous != null && !played && r.missed >= 2;
+    return useEnforcedDrop && r.previous != null && !played && r.missed >= 2;
   };
-  for (const r of rows) {
-    if (!isEnforced(r)) continue;
-    let target = Math.min(n, r.previous + maxMove);
-    while (target <= n && taken.has(target)) target++;
-    if (target > n) {
-      throw new Error(
-        `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
-      );
+  // Assign ranks (Pass 1 enforced, Pass 2 greedy). Throws when no
+  // complete matching exists under the current windowMove; the caller
+  // retries with a wider window. Ranks are reset at the start so a
+  // retry starts from a clean slate.
+  const assignRanks = () => {
+    for (const r of rows) r.rank = null;
+    const taken = new Set();
+    for (const r of rows) {
+      if (!isEnforced(r)) continue;
+      let target = Math.min(n, r.previous + maxMove);
+      // Collision (two players capping at n): take the next free rank
+      // BELOW the target, as the comment above says — going above
+      // would exceed the cap and can run past the bottom and throw.
+      while (target >= 1 && taken.has(target)) target--;
+      if (target < 1) {
+        throw new Error(
+          `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+        );
+      }
+      r.rank = target;
+      taken.add(target);
     }
-    r.rank = target;
-    taken.add(target);
-  }
-  // Pass 2 — greedy in raw order for everyone else.
-  for (let i = 0; i < rows.length; i++) {
-    // rows are in raw order here.
-    const r = rows[i];
-    if (r.rank != null) continue; // placed in Pass 1
-    const rest = rows.slice(i + 1).filter((x) => x.rank == null);
-    let placed = false;
-    for (const rank of windowOf(r)) {
-      if (taken.has(rank)) continue;
-      const free = new Set();
-      for (let x = 1; x <= n; x++) if (!taken.has(x) && x !== rank) free.add(x);
-      if (canMatch(rest, free)) {
-        r.rank = rank;
-        taken.add(rank);
-        placed = true;
-        break;
+    // Pass 2 — greedy in raw order for everyone else.
+    for (let i = 0; i < rows.length; i++) {
+      // rows are in raw order here.
+      const r = rows[i];
+      if (r.rank != null) continue; // placed in Pass 1
+      const rest = rows.slice(i + 1).filter((x) => x.rank == null);
+      let placed = false;
+      for (const rank of windowOf(r)) {
+        if (taken.has(rank)) continue;
+        const free = new Set();
+        for (let x = 1; x <= n; x++) if (!taken.has(x) && x !== rank) free.add(x);
+        if (canMatch(rest, free)) {
+          r.rank = rank;
+          taken.add(rank);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        throw new Error(
+          `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+        );
       }
     }
-    if (!placed) {
-      throw new Error(
-        `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
-      );
+  };
+  // Normally the strict windows (windowMove = maxMove, enforced drop
+  // on) admit a complete matching and this runs once. When they do
+  // not — an enforced drop can inject a player into a rank band that
+  // is already exactly full, and a smaller maxMove leaves no played
+  // player able to escape below the band (live 2026-12-09: maxMove 2,
+  // F20's drop to 26 landed in the full band [26, 58] and the
+  // standings threw for JJ Collins, the first player the greedy
+  // processed) — fall back in stages instead of failing the whole
+  // page. Stage 1 is the strict table. Stage 2 turns the enforced
+  // drop off (those players become ordinary sitters, window
+  // [previous, previous + maxMove]): without the forced singleton
+  // targets the identity assignment — everyone at their previous
+  // rank — is always a complete matching, so this stage is
+  // guaranteed to compute, and it keeps the cap and the sitter rule
+  // intact; the points penalty still applies, only the extra rank
+  // drop is skipped on that night. Stage 3 (last resort) widens the
+  // windows as well. relaxedBy records how many extra spots the
+  // windows were widened by (0 in the normal case); dropSkipped
+  // records whether the enforced drop was skipped.
+  let relaxedBy = 0;
+  let dropSkipped = false;
+  let assigned = false;
+  let lastError = null;
+  const attempts = [{ enforced: true, move: maxMove }];
+  attempts.push({ enforced: false, move: maxMove });
+  for (let move = maxMove + 1; move <= n; move++) attempts.push({ enforced: false, move });
+  for (const att of attempts) {
+    useEnforcedDrop = att.enforced;
+    windowMove = att.move;
+    newcomerLo = computeNewcomerLo();
+    try {
+      assignRanks();
+      relaxedBy = att.move - maxMove;
+      dropSkipped = !att.enforced;
+      assigned = true;
+      break;
+    } catch (e) {
+      lastError = e;
     }
+  }
+  if (!assigned) throw lastError;
+  if (dropSkipped || relaxedBy > 0) {
+    console.warn(
+      `[standings] league ${league.id}: no complete matching under the ${maxMove}-spot cap; ` +
+      (dropSkipped ? 'enforced drop skipped; ' : '') +
+      (relaxedBy > 0 ? `windows widened by ${relaxedBy} spot(s); ` : '') +
+      'table computed with the fallback'
+    );
   }
   // Max Mvmt flag — Yes or No only. 'Y' when the player moved exactly
   // maxMove spots from their previous rank; 'N' otherwise. A player
@@ -448,6 +540,12 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   }
 
   rows.sort((a, b) => a.rank - b.rank);
+  // How many extra spots the windows were widened by (0 normally),
+  // and whether the enforced drop was skipped to make the table
+  // computable. Attached for the API / logs so a relaxed table is
+  // visible, never silent.
+  rows.relaxedBy = relaxedBy;
+  rows.dropSkipped = dropSkipped;
   return rows;
 }
 

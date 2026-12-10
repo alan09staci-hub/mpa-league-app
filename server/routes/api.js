@@ -219,7 +219,7 @@ router.get('/leagues/:id/standings', (req, res) =>
   handle(async () => {
     const data = await loadStandingsData(pool, req.params.id);
     if (!data) return res.status(404).json({ error: 'League not found.' });
-    res.json({ league: data.league, standings: data.rows, maxMove: data.maxMove, currentSessionId: data.currentSession ? data.currentSession.id : null });
+    res.json({ league: data.league, standings: data.rows, maxMove: data.maxMove, currentSessionId: data.currentSession ? data.currentSession.id : null, relaxedBy: data.relaxedBy || 0, dropSkipped: !!data.dropSkipped });
   }, req, res)
 );
 

@@ -1325,5 +1325,324 @@ function night1Rows(opts) {
   }
 }
 
+// ---- (c5) Night 3 rained out: the live failure, 2026-12-09 21:11 EST ----
+// Regression for the second standings break. Night 3 (Session 11, Wed
+// Dec 9) was rained out — 14 opted in, no games played — but the clock
+// passed 6:30 PM, so it became in_progress and the old derivation made
+// it the standings basis: maxMove shrank 4 -> 2, "played" became the
+// Night 3 opt-in list, and "Previous" became the Night 2 snapshots.
+// The strict windows then admit no complete matching (F20's enforced
+// drop to 26 lands in the already-full band [26, 58]) and the old code
+// threw "No rank within the 2-spot cap for JJ Collins" for everyone.
+// The fix has two layers: (1) the basis is the latest night with
+// scored matches, so a rained-out night never shrinks the cap — the
+// strict Night 2 table (c4) is what the live endpoint returns; (2)
+// when the strict windows are still infeasible (a genuinely small
+// night), the enforced drop is skipped for that night so the table
+// still computes, with the cap and sitter rule intact. This block
+// tests layer (2) directly on computeStandings with the
+// broken-derivation inputs (it threw on the old code); the live
+// endpoint (layer 1) is verified against the real app after deploy.
+function night3Base() {
+  const mk = (id, name, dupr, opts) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date((opts && opts.joined) || '2026-11-01'),
+    admin_penalty: 0,
+    start_rank: (opts && opts.start_rank) || null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 10,
+  });
+  const roster = [];
+  const prev = new Map();
+  const fillerByRank = new Map();
+  for (let r = 1; r <= 45; r++) {
+    if (r === 24) continue;
+    const id = 100 + r;
+    roster.push(mk(id, `F${r}`, 3.0));
+    prev.set(id, r);
+    fillerByRank.set(r, id);
+  }
+  roster.push(mk(39, 'JJ Collins', 3.3));
+  prev.set(39, 24);
+  roster.push(mk(55, 'Aholiba Dillard', 3.0, { joined: '2026-12-07' }));
+  roster.push(mk(60, 'Patti Merdian', 2.477, { joined: '2026-12-04' }));
+  roster.push(mk(64, 'Rose Schwartz', 3.592, { joined: '2026-12-07' }));
+  roster.push(mk(65, 'Frank Jacob-Morales', 3.0, { joined: '2026-12-08', start_rank: 56 }));
+  roster.push(mk(66, 'Alberto Lopez', 2.5, { joined: '2026-12-08', start_rank: 57 }));
+  roster.push(mk(67, 'Jezer', 3.0, { joined: '2026-12-08', start_rank: 58 }));
+  for (let i = 0; i < 7; i++) {
+    roster.push(mk(200 + i, `N${i}`, 2.5, { joined: '2026-12-08' }));
+  }
+  const n1Fillers = [21, 22, 23];
+  for (let r = 25; r <= 45; r++) n1Fillers.push(r);
+  const n1Matches = [];
+  for (const r of [25, 26, 27, 28, 29, 30]) {
+    n1Matches.push(match(39, fillerByRank.get(r), 10, 0));
+  }
+  const n1Rest = n1Fillers.filter((r) => r < 25 || r > 30);
+  for (let i = 0; i + 1 < n1Rest.length; i += 2) {
+    n1Matches.push(match(fillerByRank.get(n1Rest[i]), fillerByRank.get(n1Rest[i + 1]), 10, 7));
+  }
+  const night1 = {
+    id: 9, date: '2026-12-03', status: 'completed',
+    attendees: new Set([39, ...n1Fillers.map((r) => fillerByRank.get(r))]),
+    matches: n1Matches,
+  };
+  const n2Fillers = [];
+  for (let r = 1; r <= 19; r++) n2Fillers.push(fillerByRank.get(r));
+  const n2Matches = [];
+  const ahOpp = n2Fillers.slice(0, 6);
+  for (let i = 0; i < 5; i++) n2Matches.push(match(55, ahOpp[i], 10, 7));
+  n2Matches.push(match(55, ahOpp[5], 3, 10));
+  const paOpp = n2Fillers.slice(6, 12);
+  for (let i = 0; i < 3; i++) n2Matches.push(match(60, paOpp[i], 10, 7));
+  for (let i = 3; i < 6; i++) n2Matches.push(match(60, paOpp[i], 7, 10));
+  const roOpp = n2Fillers.slice(12, 18);
+  for (let i = 0; i < 3; i++) n2Matches.push(match(64, roOpp[i], 10, 7));
+  for (let i = 3; i < 6; i++) n2Matches.push(match(64, roOpp[i], 7, 10));
+  n2Matches.push(match(n2Fillers[18], n2Fillers[0], 10, 7));
+  const night2 = {
+    id: 10, date: '2026-12-07', status: 'completed',
+    attendees: new Set([55, 60, 64, ...n2Fillers]),
+    matches: n2Matches,
+  };
+  // Night 2 table (the c4 result) -> the Night 2 snapshots.
+  const n2rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2],
+    prevSnapshot: prev, latestCompleted: night2,
+    latestCompletedAttendees: night2.attendees,
+  });
+  const snap2 = new Map(n2rows.map((r) => [r.person_id, r.rank]));
+  return { roster, fillerByRank, night1, night2, snap2, n2rows };
+}
+// Invariants every computed table must satisfy, whatever maxMove is:
+// ranks are a permutation, nobody moved more than the cap, no sitter
+// moved up, and Max Mvmt is Y or N only. prevOf maps person_id to the
+// previous rank (snapshot or start_rank); playedSet is the latest
+// night's attendees.
+function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
+  const n = rows.length;
+  check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+    Array.from({ length: n }, (_, i) => i + 1).join(','),
+    `${label}: ranks are a permutation of 1..${n}`);
+  for (const r of rows) {
+    const previous = prevOf.get(r.person_id);
+    if (previous != null) {
+      check(Math.abs(r.rank - previous) <= maxMove,
+        `${label}: ${r.name} moved ${r.rank - previous} (prev ${previous}), cap is ${maxMove}`);
+      if (!playedSet.has(r.person_id)) {
+        check(r.rank >= previous,
+          `${label}: sitter ${r.name} moved up ${previous} -> ${r.rank}`);
+      }
+    }
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${label}: ${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
+{
+  const { roster, fillerByRank, night1, night2, snap2, n2rows } = night3Base();
+  // The strict Night 2 table (what the live endpoint must return once
+  // the basis is fixed) uses no fallback.
+  check(n2rows.relaxedBy === 0 && n2rows.dropSkipped === false,
+    `Night 2 strict table: relaxedBy ${n2rows.relaxedBy}, dropSkipped ${n2rows.dropSkipped}, want 0/false`);
+  check(byName(n2rows)['JJ Collins'].rank === 25, `Night 2 JJ rank ${byName(n2rows)['JJ Collins'].rank}, want 25`);
+  check(byName(n2rows)['F20'].rank === 24, `Night 2 F20 rank ${byName(n2rows)['F20'].rank}, want 24 (enforced drop from prev 20)`);
+  // Night 3 rained out: 14 opted in (the live spread), no matches.
+  // Old code threw "No rank within the 2-spot cap for JJ Collins".
+  const n3Optins = [1, 4, 8, 16, 21, 23, 30, 31, 34, 37, 42, 44, 45].map((r) => fillerByRank.get(r));
+  n3Optins.push(67); // Jezer
+  const night3 = {
+    id: 11, date: '2026-12-09', status: 'in_progress',
+    attendees: new Set(n3Optins), matches: [],
+  };
+  let rows;
+  try {
+    rows = computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2, night3],
+      prevSnapshot: snap2, latestCompleted: night3,
+      latestCompletedAttendees: night2.attendees,
+    });
+  } catch (e) {
+    check(false, `Night 3 rained-out table must compute, threw: ${e.message}`);
+    rows = [];
+  }
+  check(rows.length === 58, `Night 3 rained-out table has 58 rows, got ${rows.length}`);
+  // The fallback engaged: the enforced drop is skipped for this night
+  // (F20 does not force its way to 26), the cap itself is not widened.
+  check(rows.dropSkipped === true,
+    `Night 3 rained-out table: dropSkipped ${rows.dropSkipped}, want true (fallback engaged)`);
+  check(rows.relaxedBy === 0,
+    `Night 3 rained-out table: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
+  const prevOf = new Map();
+  for (const p of roster) {
+    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+  }
+  assertTableInvariants(rows, 2, prevOf, night3.attendees, 'Night 3 rained out (maxMove 2)');
+  const by = byName(rows);
+  check(by['JJ Collins'].rank >= 23 && by['JJ Collins'].rank <= 27,
+    `Night 3 JJ rank ${by['JJ Collins'].rank}, want inside his window [23,27]`);
+  check(by['JJ Collins'].rank === 25,
+    `Night 3 JJ rank ${by['JJ Collins'].rank}, want 25 (previous rank, drop skipped)`);
+}
+
+// ---- (c6) General case: the assignment is feasible for any maxMove ----
+// Same Night 3 setup as (c5), varying the opt-in count so maxMove runs
+// 0, 1, 2, 4, 5. Every case must compute with the cap and sitter rule
+// intact — the fix is general, not a re-widening for one value.
+{
+  const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
+  const prevOf = new Map();
+  for (const p of roster) {
+    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+  }
+  const fillerIds = [];
+  for (let r = 1; r <= 45; r++) { if (r !== 24) fillerIds.push(fillerByRank.get(r)); }
+  const cases = [
+    { k: 4, ids: [fillerIds[0], fillerIds[1], fillerIds[2], 67] },
+    { k: 5, ids: [fillerIds[0], fillerIds[1], fillerIds[2], fillerIds[3], 67] },
+    { k: 10, ids: [...fillerIds.slice(0, 9), 67] },
+    { k: 14, ids: [1, 4, 8, 16, 21, 23, 30, 31, 34, 37, 42, 44, 45].map((r) => fillerByRank.get(r)).concat([67]).flat() },
+    { k: 20, ids: [...fillerIds.slice(0, 19), 67] },
+    { k: 25, ids: [...fillerIds.slice(0, 24), 67] },
+  ];
+  for (const c of cases) {
+    const maxMove = Math.floor(c.k * 0.2);
+    const night3 = {
+      id: 11, date: '2026-12-09', status: 'in_progress',
+      attendees: new Set(c.ids), matches: [],
+    };
+    let rows;
+    try {
+      rows = computeStandings({
+        league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2, night3],
+        prevSnapshot: snap2, latestCompleted: night3,
+        latestCompletedAttendees: night2.attendees,
+      });
+    } catch (e) {
+      check(false, `maxMove ${maxMove} (${c.k} opt-ins) must compute, threw: ${e.message}`);
+      continue;
+    }
+    check(rows.length === 58, `maxMove ${maxMove}: 58 rows, got ${rows.length}`);
+    assertTableInvariants(rows, maxMove, prevOf, night3.attendees, `maxMove ${maxMove} (${c.k} opt-ins)`);
+    check(rows.relaxedBy === 0,
+      `maxMove ${maxMove}: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
+  }
+  // maxMove 0 (4 opt-ins): the table is exactly the previous ranking.
+  {
+    const night3 = {
+      id: 11, date: '2026-12-09', status: 'in_progress',
+      attendees: new Set([fillerIds[0], fillerIds[1], fillerIds[2], 67]), matches: [],
+    };
+    const rows = computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2, night3],
+      prevSnapshot: snap2, latestCompleted: night3,
+      latestCompletedAttendees: night2.attendees,
+    });
+    const by = byName(rows);
+    check(by['JJ Collins'].rank === 25, `maxMove 0: JJ rank ${by['JJ Collins'].rank}, want 25 (previous rank)`);
+    check(by['F20'].rank === 24, `maxMove 0: F20 rank ${by['F20'].rank}, want 24 (previous rank)`);
+  }
+}
+
+// ---- (c7) Completed small nights (correct basis) at maxMove 1 and 2 ----
+// A night that actually played with few attendees must compute too —
+// the fallback is not only for the rained-out derivation. Same base
+// as (c5)/(c6), but Night 3 is completed with matches among its
+// attendees.
+{
+  const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
+  const prevOf = new Map();
+  for (const p of roster) {
+    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+  }
+  const mkMatch = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 10,
+  });
+  for (const k of [14, 5]) {
+    const ids = k === 14
+      ? [1, 4, 8, 16, 21, 23, 30, 31, 34, 37, 42, 44, 45].map((r) => fillerByRank.get(r)).concat([67])
+      : [fillerByRank.get(1), fillerByRank.get(2), fillerByRank.get(3), fillerByRank.get(4), 67];
+    const ms = [];
+    for (let i = 0; i + 1 < ids.length; i += 2) {
+      ms.push(mkMatch(ids[i], ids[i + 1], 10, 7));
+      ms.push(mkMatch(ids[i], ids[i + 1], 7, 10));
+    }
+    const maxMove = Math.floor(k * 0.2);
+    const night3 = {
+      id: 11, date: '2026-12-09', status: 'completed',
+      attendees: new Set(ids), matches: ms,
+    };
+    let rows;
+    try {
+      rows = computeStandings({
+        league: { id: 5, max_players: 36 }, roster, sessions: [night1, night2, night3],
+        prevSnapshot: snap2, latestCompleted: night3,
+        latestCompletedAttendees: night3.attendees,
+      });
+    } catch (e) {
+      check(false, `completed Night 3 with ${k} attendees (maxMove ${maxMove}) must compute, threw: ${e.message}`);
+      continue;
+    }
+    check(rows.length === 58, `completed ${k} attendees: 58 rows, got ${rows.length}`);
+    assertTableInvariants(rows, maxMove, prevOf, night3.attendees, `completed Night 3, ${k} attendees (maxMove ${maxMove})`);
+    check(rows.relaxedBy === 0,
+      `completed ${k} attendees: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
+  }
+}
+
+// ---- (c8) Pass 1 collision: two enforced drops capping at the bottom ----
+// Two absent players with missed >= 2 whose drop targets both cap at
+// rank n must not throw: the later one takes the next free rank BELOW
+// the target (the comment always said below; the code went above and
+// ran past the bottom). 10 on the roster, 8 played the latest night
+// (maxMove 1), the two bottom players (prev 9, 10) sat out both nights.
+{
+  const mk = (id, name, prevRank) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: 3.0,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 10,
+  });
+  const roster = [];
+  const prev = new Map();
+  for (let i = 1; i <= 10; i++) {
+    roster.push(mk(i, `P${i}`, i));
+    prev.set(i, i);
+  }
+  const mkSession = (id, date) => {
+    const ms = [];
+    for (let i = 1; i + 1 <= 8; i += 2) ms.push(match(i, i + 1, 10, 7));
+    return {
+      id, date, status: 'completed',
+      attendees: new Set([1, 2, 3, 4, 5, 6, 7, 8]), matches: ms,
+    };
+  };
+  const s1 = mkSession(1, '2026-12-03');
+  const s2 = mkSession(2, '2026-12-07');
+  let rows;
+  try {
+    rows = computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2],
+      prevSnapshot: prev, latestCompleted: s2,
+      latestCompletedAttendees: s2.attendees,
+    });
+  } catch (e) {
+    check(false, `two enforced drops capping at n must compute, threw: ${e.message}`);
+    rows = [];
+  }
+  check(rows.length === 10, `Pass 1 collision: 10 rows, got ${rows.length}`);
+  const by = byName(rows);
+  const bottom = [by['P9'].rank, by['P10'].rank].sort((a, b) => a - b);
+  check(bottom.join(',') === '9,10',
+    `Pass 1 collision: P9/P10 ranks ${by['P9'].rank}/${by['P10'].rank}, want 9 and 10 (one at n, one just below)`);
+  check(by['P9'].rank === 10 && by['P10'].rank === 9,
+    `Pass 1 collision: P9 rank ${by['P9'].rank} (want 10, first in raw order), P10 rank ${by['P10'].rank} (want 9)`);
+}
+
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
 process.exit(0);

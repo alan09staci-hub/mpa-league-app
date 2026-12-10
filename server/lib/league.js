@@ -123,7 +123,29 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
 
   // The latest week reflected in the standings, and the snapshot that is
   // "Previous": the rank after the last completed week before it.
-  let latestIncluded = included.length ? included[included.length - 1] : null;
+  // The basis is the latest included session that actually has results —
+  // completed, or in progress with at least one scored match. An
+  // in-progress night with NO scored matches (rained out, or the clock
+  // passed game time but nobody played) must NOT become the basis: it
+  // would shrink maxMove to 20% of that night's opt-ins and redefine
+  // "played" to that night's opt-in list, while the standings still
+  // describe the last night with results — and the tighter windows can
+  // make the assignment infeasible (live 2026-12-09: Night 3 rained
+  // out, 14 opted in, maxMove 4 -> 2, and the standings threw "No rank
+  // within the 2-spot cap for JJ Collins" for everyone). A night with
+  // scored matches still becomes the basis mid-play, so live standings
+  // keep moving during a night as before.
+  const hasScoredMatch = (s) =>
+    (s.matches || []).some((m) => m.kind === 'match' && m.score1 != null && m.score2 != null);
+  let basisIndex = -1;
+  for (let i = included.length - 1; i >= 0; i--) {
+    if (included[i].status === 'completed' || hasScoredMatch(included[i])) {
+      basisIndex = i;
+      break;
+    }
+  }
+  const basisSessions = basisIndex >= 0 ? included.slice(0, basisIndex + 1) : [];
+  let latestIncluded = basisIndex >= 0 ? included[basisIndex] : null;
   let prevSnapshot = new Map();
   if (latestIncluded) {
     const prevCompleted = included
@@ -179,14 +201,13 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     ? latestCompletedSession.attendees
     : null;
 
-  // maxMove: 20% of the players opted in for the latest night; before
-  // any night completes, 20% of the league cap. Same rule computeStandings
-  // uses, so the number the Standings page shows matches the cap applied.
-  const hasCompleted = included.some((s) => s.status === 'completed');
-  const maxMove =
-    hasCompleted && latestIncluded
-      ? Math.floor(latestIncluded.attendees.size * 0.2)
-      : Math.floor((league.max_players || 36) * 0.2);
+  // maxMove: 20% of the players opted in for the latest night with
+  // results (the basis above); before any night has results, 20% of
+  // the league cap. Same rule computeStandings uses, so the number the
+  // Standings page shows matches the cap applied.
+  const maxMove = latestIncluded
+    ? Math.floor(latestIncluded.attendees.size * 0.2)
+    : Math.floor((league.max_players || 36) * 0.2);
 
   const rows = computeStandings({
     league,
@@ -199,14 +220,14 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
       admin_penalty: r.admin_penalty,
       start_rank: r.start_rank == null ? null : Number(r.start_rank),
     })),
-    sessions: included,
+    sessions: basisSessions,
     prevSnapshot,
     latestCompleted: latestIncluded,
     latestCompletedAttendees,
     seedSnapshot: seedRank,
   });
 
-  return { league, roster, sessions, rows, currentSession, included, maxMove, seedRank, seedBaselineUsed: seedBaselineApplies };
+  return { league, roster, sessions, rows, currentSession, included, maxMove, seedRank, seedBaselineUsed: seedBaselineApplies, relaxedBy: rows.relaxedBy || 0, dropSkipped: !!rows.dropSkipped };
 }
 
 // Order players for court assignment / RSVP rank: current standings order
