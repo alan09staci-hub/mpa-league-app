@@ -4983,7 +4983,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!confirm('Remove this free member? (Their league roster spots are not affected.)')) return;
       await api(`/api/admin/members/${b.dataset.memDel}`, { method: 'DELETE' });
       toast('Member removed.');
-      renderAdmin();
+      refreshAdminBody(leagues, league, me);
     };
   });
 
@@ -5085,7 +5085,12 @@ async function renderAdminBody(leagues, league, me) {
         method: 'PATCH', body: JSON.stringify({ feeWaived: b.dataset.waived !== '1' }),
       });
       toast(b.dataset.waived === '1' ? 'Fee waiver removed.' : 'Fee waived.');
-      renderAdmin();
+      // Re-render keeping the page where it is — a bare renderAdmin()
+      // rebuilds the whole page and throws the scroll back to the top
+      // (Alan, Dec 10: Waive fee on a member deep in the list jumped
+      // back to the top every time). Same helper the Registrations
+      // actions already use.
+      refreshAdminBody(leagues, league, me);
     };
   });
   body.querySelectorAll('button[data-p-edit]').forEach((b) => {
@@ -5192,7 +5197,7 @@ async function renderAdminBody(leagues, league, me) {
       if (!confirm('Remove this player from this league only?')) return;
       await api(`/api/admin/leagues/${league.id}/players/${b.dataset.remove}`, { method: 'DELETE' });
       toast('Player removed from this league.');
-      renderAdmin();
+      refreshAdminBody(leagues, league, me);
     };
   });
 

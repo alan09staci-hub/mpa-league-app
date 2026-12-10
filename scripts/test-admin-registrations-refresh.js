@@ -112,6 +112,59 @@ check(typeof refreshAdminBody === 'function', 'refreshAdminBody is a function');
   check(appJs.includes("toast(l.registrationOpen ? 'Registration closed.' : 'Registration opened.');\n      renderAdmin();"),
     'registration-open toggle still calls renderAdmin() (out of scope, untouched)');
 
+  // --- Players waive / Players remove / Members delete (Alan, Dec 10) ---
+  // Same bug, same fix, one list over: the Players "Waive fee" button
+  // (and Undo) jumped the page back to the top after every tap, because
+  // its handler called bare renderAdmin(). The Players Remove and the
+  // Members delete row buttons had the identical bare call. The
+  // Registrations waive handler was already fixed (it uses
+  // refreshAdminBody — see the count-of-4 check above), so it is not
+  // part of this change.
+  const pWaiveBlock = appJs.match(/body\.querySelectorAll\('button\[data-p-waive\]'\)[\s\S]*?body\.querySelectorAll\('button\[data-p-edit\]'\)/);
+  assert.ok(pWaiveBlock, 'Players waive handler block must exist in public/app.js');
+  check(!pWaiveBlock[0].includes('renderAdmin();'), 'Players waive handler no longer calls bare renderAdmin()');
+  check(pWaiveBlock[0].includes('refreshAdminBody(leagues, league, me);'),
+    'Players waive handler refreshes the Admin body (scroll kept)');
+  check(pWaiveBlock[0].includes("api(`/api/admin/leagues/${league.id}/players/${b.dataset.pWaive}`, {"),
+    'Players waive still PATCHes the player endpoint');
+  check(pWaiveBlock[0].includes("feeWaived: b.dataset.waived !== '1'"),
+    'Players waive still sends the flipped feeWaived');
+  check(pWaiveBlock[0].includes("toast(b.dataset.waived === '1' ? 'Fee waiver removed.' : 'Fee waived.');"),
+    'Players waive toast unchanged');
+
+  const pRemoveBlock = appJs.match(/body\.querySelectorAll\('button\[data-remove\]'\)[\s\S]*?\/\/ ---- standings penalties ----/);
+  assert.ok(pRemoveBlock, 'Players remove handler block must exist in public/app.js');
+  check(!pRemoveBlock[0].includes('renderAdmin();'), 'Players remove handler no longer calls bare renderAdmin()');
+  check(pRemoveBlock[0].includes('refreshAdminBody(leagues, league, me);'),
+    'Players remove handler refreshes the Admin body (scroll kept)');
+  check(pRemoveBlock[0].includes("confirm('Remove this player from this league only?')"),
+    'Players remove still asks confirm() before the DELETE');
+  check(pRemoveBlock[0].includes("api(`/api/admin/leagues/${league.id}/players/${b.dataset.remove}`, { method: 'DELETE' })"),
+    'Players remove still issues the DELETE');
+  check(pRemoveBlock[0].includes("toast('Player removed from this league.');"),
+    'Players remove toast unchanged');
+
+  const memDelBlock = appJs.match(/body\.querySelectorAll\('button\[data-mem-del\]'\)[\s\S]*?\/\/ ---- members: quick phone-type tags/);
+  assert.ok(memDelBlock, 'Members delete handler block must exist in public/app.js');
+  check(!memDelBlock[0].includes('renderAdmin();'), 'Members delete handler no longer calls bare renderAdmin()');
+  check(memDelBlock[0].includes('refreshAdminBody(leagues, league, me);'),
+    'Members delete handler refreshes the Admin body (scroll kept)');
+  check(memDelBlock[0].includes("confirm('Remove this free member? (Their league roster spots are not affected.)')"),
+    'Members delete still asks confirm() before the DELETE');
+  check(memDelBlock[0].includes("api(`/api/admin/members/${b.dataset.memDel}`, { method: 'DELETE' })"),
+    'Members delete still issues the DELETE');
+  check(memDelBlock[0].includes("toast('Member removed.');"),
+    'Members delete toast unchanged');
+
+  // --- renderAdminBody re-fetches roster + members (fresh waived state) ---
+  const rosterFetchIdx = appJs.indexOf("({ roster } = await api(`/api/leagues/${league.id}/roster`));");
+  const membersFetchIdx = appJs.indexOf("const { members } = await api('/api/admin/members');");
+  const pWaiveIdx = appJs.indexOf("button[data-p-waive]");
+  check(bodyStart !== -1 && rosterFetchIdx > bodyStart && rosterFetchIdx < pWaiveIdx,
+    'renderAdminBody re-fetches the roster before wiring the Players handlers');
+  check(membersFetchIdx > bodyStart && membersFetchIdx < appJs.indexOf("button[data-mem-del]"),
+    'renderAdminBody re-fetches the members before wiring the Members delete handler');
+
   console.log(`\nAll admin-registrations-refresh tests passed (${count} assertions).`);
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
