@@ -44,6 +44,21 @@ function addHours(date, hours) {
   return new Date(date.getTime() + hours * 3600 * 1000);
 }
 
+// "HH:MM" time-of-day of an instant in the league zone. Used to tell
+// whether a night has a custom start time: a session whose time-of-day
+// differs from the league time was set per-night (Alan, 2026-12-09), so
+// a league-wide time change and a move must leave it alone.
+function timeOfDay(date, tz = TZ) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(date);
+  const get = (t) => parts.find((p) => p.type === t).value;
+  return `${get('hour')}:${get('minute')}`;
+}
+
 function fmtDate(date, tz = TZ) {
   return new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -71,4 +86,4 @@ function fmtShort(date, tz = TZ) {
   }).format(date);
 }
 
-module.exports = { TZ, zonedToUtc, addHours, fmtDate, fmtTime, fmtShort };
+module.exports = { TZ, zonedToUtc, addHours, fmtDate, fmtTime, fmtShort, timeOfDay };

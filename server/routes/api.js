@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { pool } = require('../db');
 const auth = require('../lib/auth');
-const { zonedToUtc, TZ } = require('../lib/time');
+const { zonedToUtc, fmtTime, timeOfDay, TZ } = require('../lib/time');
 const alerts = require('../lib/alerts');
 const { missingProfileFields } = require('../lib/profile');
 const {
@@ -1207,9 +1207,13 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
       await client.query('BEGIN');
       for (const s of [session, ...later]) {
         const d = shift(dateOnly(s.date), deltaDays);
+        // Each night keeps its own time-of-day on the new date — a night
+        // with a per-night start time (Alan, 2026-12-09) stays at that
+        // time; a night on the league time keeps the league time, so this
+        // is identical to the old behavior for uncustomized nights.
         await client.query(
           'UPDATE sessions SET date = $1, starts_at = $2, label = $3 WHERE id = $4',
-          [d, zonedToUtc(d, league.time), `${weekday(d)} Night`, s.id]
+          [d, zonedToUtc(d, timeOfDay(new Date(s.starts_at))), `${weekday(d)} Night`, s.id]
         );
       }
       // Opt-ins do not carry over to the new dates (see the comment above
@@ -1230,7 +1234,8 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
       const movedValue = movedAnnouncement(
         session.session_number,
         weekday(gameDate),
-        existingAnn && existingAnn.kicker ? existingAnn.kicker : league.name
+        existingAnn && existingAnn.kicker ? existingAnn.kicker : league.name,
+        fmtTime(new Date(session.starts_at))
       );
       const { value: movedClean, error: movedError } = validateAnnouncement(movedValue);
       if (movedError) throw new Error('Could not set the moved-night announcement: ' + movedError);
@@ -1268,6 +1273,60 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
     } finally {
       client.release();
     }
+  }, req, res)
+);
+
+// Set one game day's start time (Admin-only). Only that night changes —
+// the league's default time and every other night are untouched. The
+// opt-in deadline (3 hours before starts_at) follows the new time, and
+// the Next Game Day line and game-day page read starts_at, so the new
+// time shows everywhere the night's time shows. A finished night, or a
+// night with scored matches, can't change time — same lock as the move.
+router.patch('/admin/leagues/:id/sessions/:sid/time', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const league = await getLeague(pool, req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const session = await getSession(pool, league.id, req.params.sid);
+    if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    const status = effectiveStatus(session);
+    if (status === 'completed') {
+      return res.status(409).json({ error: 'This game day is already finished and can\'t change time.' });
+    }
+    if (status === 'in_progress') {
+      // A night that started but never played (rained out) can still
+      // change time — but only while no game on it has a score.
+      const matches = await getMatches(pool, session.id);
+      const scored = matches.filter((m) => m.kind === 'match' && m.score1 != null).length;
+      if (scored > 0) {
+        return res.status(409).json({ error: 'This night already has scores and can\'t change time.' });
+      }
+    }
+    const time = typeof req.body.time === 'string' ? req.body.time.trim().slice(0, 5) : '';
+    if (!/^\d{2}:\d{2}$/.test(time)) {
+      return res.status(400).json({ error: 'Pick a time (HH:MM).' });
+    }
+    const [h, mi] = time.split(':').map(Number);
+    if (h > 23 || mi > 59) {
+      return res.status(400).json({ error: 'Pick a valid time.' });
+    }
+    const startsAt = zonedToUtc(dateOnly(session.date), time);
+    if (startsAt <= new Date()) {
+      return res.status(400).json({ error: 'That time is already past.' });
+    }
+    await pool.query('UPDATE sessions SET starts_at = $1 WHERE id = $2', [startsAt, session.id]);
+    const updated = await getSession(pool, league.id, session.id);
+    const now = new Date();
+    res.json({
+      ok: true,
+      session: {
+        id: updated.id,
+        session_number: updated.session_number,
+        date: dateOnly(updated.date),
+        starts_at: updated.starts_at,
+        status: effectiveStatus(updated, now),
+        label: updated.label,
+      },
+    });
   }, req, res)
 );
 

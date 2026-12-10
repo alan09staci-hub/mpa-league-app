@@ -343,6 +343,11 @@ function fmtTimeShort(iso) {
   const d = new Date(iso);
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
+// "HH:MM" for a <input type="time">, in the league zone — the value for
+// a night's start-time control (Admin → Game day tools, Alan 2026-12-09).
+function timeInputValue(iso) {
+  return new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+}
 // Activity times render in the league timezone (America/New_York).
 function fmtActivityTime(iso) {
   const d = new Date(iso);
@@ -3605,6 +3610,13 @@ async function renderAdminBody(leagues, league, me) {
         <h3>Move a game day</h3>
         ${moveHtml}
         <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week. Opt-ins do not carry over: the move clears every opt-in on the moved night and on every night that shifts with it, so players opt in again for the new dates.</p>
+        <h3>Start time</h3>
+        ${toolsSession ? `
+        <p class="fineprint">Set this night's start time on its own — the other nights keep theirs. The opt-in deadline moves with it (3 hours before game time).</p>
+        <label>Start time for Session ${toolsSession.session_number} — ${fmtDateShort(toolsSession.starts_at)}</label>
+        <input type="time" id="gt-time" value="${timeInputValue(toolsSession.starts_at)}" ${toolsSession.status === 'completed' ? 'disabled' : ''}>
+        <div class="btnrow"><button class="btn" id="gt-time-set" ${toolsSession.status === 'completed' ? 'disabled' : ''}>Set start time</button></div>
+        <p class="fineprint" id="gt-time-msg">${toolsSession.status === 'completed' ? 'A finished night\'s time can\'t change.' : ''}</p>` : '<p class="muted">No game days yet.</p>'}
       </div>
       <div id="gt-panel-courts"${toolsTab === 'courts' ? '' : ' hidden'}>
         <div class="btnrow">
@@ -5279,6 +5291,24 @@ async function renderAdminBody(leagues, league, me) {
           await renderAdmin();
           const m2 = document.getElementById('gt-move-msg');
           if (m2) m2.textContent = summary;
+        } catch (e) { msg.textContent = e.message; }
+      };
+    }
+    // ---- per-night start time (Alan, 2026-12-09) ----
+    // Set the picked game day's start time on its own — the other nights
+    // keep theirs, and the opt-in deadline follows the new time.
+    const timeBtn = document.getElementById('gt-time-set');
+    if (timeBtn) {
+      timeBtn.onclick = async () => {
+        const msg = document.getElementById('gt-time-msg');
+        const time = document.getElementById('gt-time').value;
+        if (!time) { msg.textContent = 'Pick a time first.'; return; }
+        try {
+          const r = await api(`/api/admin/leagues/${league.id}/sessions/${sid()}/time`, { method: 'PATCH', body: JSON.stringify({ time }) });
+          toast('Start time set.');
+          await renderAdmin();
+          const m2 = document.getElementById('gt-time-msg');
+          if (m2) m2.textContent = `Session ${r.session.session_number} now starts at ${fmtTimeShort(r.session.starts_at)} on ${fmtDateShort(r.session.date)}. Opt-in closes 3 hours before.`;
         } catch (e) { msg.textContent = e.message; }
       };
     }

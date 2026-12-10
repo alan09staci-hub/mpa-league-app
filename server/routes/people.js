@@ -21,7 +21,7 @@ const {
   canChangeGameDays,
   regenerateSessions,
 } = require('../lib/league');
-const { zonedToUtc } = require('../lib/time');
+const { zonedToUtc, timeOfDay } = require('../lib/time');
 const { getWaitingRows } = require('../lib/alerts');
 const { missingProfileFields } = require('../lib/profile');
 
@@ -1337,6 +1337,11 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
         await regenerateSessions(client, league, newDates, newPickedCount, newTime || String(league.time).slice(0, 5));
       } else if (newTime !== null) {
         const time = newTime;
+        // A night with a per-night start time (Alan, 2026-12-09) keeps
+        // it: only nights still on the OLD league time move to the new
+        // one. A session whose time-of-day differs from the old league
+        // time was set per-night, so it is skipped here.
+        const oldTime = String(league.time).slice(0, 5);
         const { rows: upcoming } = await client.query(
           `SELECT id, starts_at FROM sessions
             WHERE league_id = $1 AND status = 'upcoming' AND starts_at > now()
@@ -1344,6 +1349,7 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
           [league.id]
         );
         for (const s of upcoming) {
+          if (timeOfDay(new Date(s.starts_at)) !== oldTime) continue;
           const d = dateOnly(s.starts_at);
           await client.query('UPDATE sessions SET starts_at = $1 WHERE id = $2', [zonedToUtc(d, time), s.id]);
         }

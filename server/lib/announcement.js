@@ -93,16 +93,22 @@ function announcementDefaults(leagueName) {
 // validates the result with validateAnnouncement before saving; a
 // kicker longer than the limit is trimmed so the auto-set can never
 // fail the move.
-function movedAnnouncement(sessionNumber, weekdayName, kicker) {
+function movedAnnouncement(sessionNumber, weekdayName, kicker, timeText) {
   const t = ANNOUNCEMENT_TEMPLATES.moved;
   const k = typeof kicker === 'string' ? kicker.trim().slice(0, ANNOUNCEMENT_LIMITS.kicker) : '';
+  // The template says "Same time, 6:30 PM" — when the moved night has a
+  // per-night start time (Alan, 2026-12-09), say its real time instead.
+  // With no timeText (or 6:30 PM) the details stay verbatim.
+  const details = typeof timeText === 'string' && timeText && timeText !== '6:30 PM'
+    ? t.details.replace('6:30 PM', timeText)
+    : t.details;
   return {
     enabled: true,
     border: t.border,
     boxColor: t.box,
     kicker: k,
     headline: `📅 Night ${sessionNumber} has moved to ${weekdayName}`,
-    details: t.details,
+    details,
     buttonText: t.buttonText,
     showButton: true,
   };
