@@ -409,8 +409,10 @@ const sessionStarts = (leagueId) =>
     'client has the timeInputValue helper for the time input');
   check(appJs.includes('<h3>Start time</h3>'),
     'Game day tab has a Start time section');
-  check(appJs.includes('<input type="time" id="gt-time"'),
-    'Start time section has a time input');
+  check(appJs.includes('<select id="gt-time"'),
+    'Start time section has a time dropdown (not a native time input)');
+  check(appJs.includes('timeSelectOptions(timeInputValue(toolsSession.starts_at))'),
+    'the dropdown is built from the night\'s current time');
   check(appJs.includes('<button class="btn" id="gt-time-set"'),
     'Start time section has a Set start time button');
   check(appJs.includes("`/api/admin/leagues/${league.id}/sessions/${sid()}/time`"),
@@ -427,8 +429,35 @@ const sessionStarts = (leagueId) =>
     'client has the fmtTimeInput helper for the plain-words readout');
   check(appJs.includes('id="gt-time-readout"'),
     'Start time section has a plain-words readout under the time input');
-  check(appJs.includes("ro.textContent = fmtTimeInput(timeInput.value)"),
-    'the readout updates live as the time input changes');
+  check(appJs.includes('ro.textContent = fmtTimeInput(timeSelect.value)'),
+    'the readout updates live as the dropdown changes');
+  check(appJs.includes('function timeSelectOptions(selected)'),
+    'client has the timeSelectOptions helper for the dropdown');
+  const optsFn = appJs.match(/function timeSelectOptions\(selected\) \{[\s\S]*?\n\}/);
+  check(!!optsFn, 'timeSelectOptions is extractable for unit checks');
+  {
+    const fmtFn2 = appJs.match(/function fmtTimeInput\(hhmm\) \{[\s\S]*?\n\}/);
+    const fmtTimeInput = eval(`(${fmtFn2[0].replace('function fmtTimeInput', 'function ')})`);
+    const timeSelectOptions = eval(`(${optsFn[0].replace('function timeSelectOptions', 'function ')})`);
+    const opts1830 = timeSelectOptions('18:30');
+    check(opts1830.includes('<option value="18:30" selected>6:30 PM</option>'),
+      'dropdown: 6:30 PM is the selected option for an 18:30 night');
+    check(opts1830.includes('<option value="09:00">9:00 AM</option>'),
+      'dropdown: 9:00 AM is an option');
+    check(opts1830.includes('<option value="08:00">8:00 AM</option>'),
+      'dropdown: 8:00 AM is an option');
+    check(opts1830.includes('<option value="06:00">6:00 AM</option>'),
+      'dropdown: starts at 6:00 AM');
+    check(opts1830.includes('<option value="21:30">9:30 PM</option>'),
+      'dropdown: ends at 9:30 PM');
+    check((opts1830.match(/<option /g) || []).length === 32,
+      'dropdown: 32 half-hour options from 6:00 AM to 9:30 PM');
+    const optsOffGrid = timeSelectOptions('18:45');
+    check(optsOffGrid.includes('<option value="18:45" selected>6:45 PM</option>'),
+      'dropdown: an off-grid current time (6:45 PM) is added and selected');
+    check((optsOffGrid.match(/<option /g) || []).length === 33,
+      'dropdown: off-grid time adds one option');
+  }
   const fmtFn = appJs.match(/function fmtTimeInput\(hhmm\) \{[\s\S]*?\n\}/);
   check(!!fmtFn, 'fmtTimeInput is extractable for unit checks');
   {

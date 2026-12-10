@@ -363,6 +363,22 @@ function fmtTimeInput(hhmm) {
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${mm} ${ampm}`;
 }
+// Options for the Start time dropdown (Admin → Game day tools, Alan
+// 2026-12-09): every 30 minutes, 6:00 AM–9:30 PM, each shown in plain
+// 12-hour words so AM/PM is unmistakable. `selected` is the current
+// "HH:MM" — if it is not on the 30-minute grid it is added so the
+// dropdown still shows the night's real time.
+function timeSelectOptions(selected) {
+  const opts = [];
+  for (let mins = 6 * 60; mins <= 21 * 60 + 30; mins += 30) {
+    const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+    const mm = String(mins % 60).padStart(2, '0');
+    opts.push(`${hh}:${mm}`);
+  }
+  if (selected && !opts.includes(selected)) opts.push(selected);
+  opts.sort();
+  return opts.map((v) => `<option value="${v}"${v === selected ? ' selected' : ''}>${fmtTimeInput(v)}</option>`).join('');
+}
 // Activity times render in the league timezone (America/New_York).
 function fmtActivityTime(iso) {
   const d = new Date(iso);
@@ -3629,7 +3645,7 @@ async function renderAdminBody(leagues, league, me) {
         ${toolsSession ? `
         <p class="fineprint">Set this night's start time on its own — the other nights keep theirs. The opt-in deadline moves with it (3 hours before game time).</p>
         <label>Start time for Session ${toolsSession.session_number} — ${fmtDateShort(toolsSession.starts_at)}</label>
-        <input type="time" id="gt-time" value="${timeInputValue(toolsSession.starts_at)}" ${toolsSession.status === 'completed' ? 'disabled' : ''}>
+        <select id="gt-time" ${toolsSession.status === 'completed' ? 'disabled' : ''}>${timeSelectOptions(timeInputValue(toolsSession.starts_at))}</select>
         <p style="margin:6px 0 0;font-size:18px">That is <strong id="gt-time-readout">${fmtTimeInput(timeInputValue(toolsSession.starts_at))}</strong></p>
         <div class="btnrow"><button class="btn" id="gt-time-set" ${toolsSession.status === 'completed' ? 'disabled' : ''}>Set start time</button></div>
         <p class="fineprint" id="gt-time-msg">${toolsSession.status === 'completed' ? 'A finished night\'s time can\'t change.' : ''}</p>` : '<p class="muted">No game days yet.</p>'}
@@ -5313,14 +5329,15 @@ async function renderAdminBody(leagues, league, me) {
     // ---- per-night start time (Alan, 2026-12-09) ----
     // Set the picked game day's start time on its own — the other nights
     // keep theirs, and the opt-in deadline follows the new time.
-    // The native time input's AM/PM is small and easy to misread (Alan
-    // read 6:30 PM as AM), so the big "That is …" readout under the input
-    // updates live as the time changes.
-    const timeInput = document.getElementById('gt-time');
-    if (timeInput) {
-      timeInput.oninput = () => {
+    // The time is a dropdown, not a native time input: Alan read 6:30 PM
+    // as AM in the native box, so every option shows plain 12-hour words
+    // ("9:00 AM", "6:30 PM"). The big "That is …" readout under it updates
+    // live as the dropdown changes.
+    const timeSelect = document.getElementById('gt-time');
+    if (timeSelect) {
+      timeSelect.onchange = () => {
         const ro = document.getElementById('gt-time-readout');
-        if (ro) ro.textContent = fmtTimeInput(timeInput.value) || '—';
+        if (ro) ro.textContent = fmtTimeInput(timeSelect.value) || '—';
       };
     }
     const timeBtn = document.getElementById('gt-time-set');
