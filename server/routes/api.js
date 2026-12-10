@@ -34,7 +34,9 @@ const {
 } = require('../lib/league');
 const {
   announcementJson,
+  getAnnouncement,
   getAnnouncements,
+  movedAnnouncement,
   saveAnnouncement,
   validateAnnouncement,
 } = require('../lib/announcement');
@@ -1217,6 +1219,22 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
         'DELETE FROM session_players WHERE session_id = ANY($1)',
         [[session.id, ...later.map((s) => s.id)]]
       );
+      // Auto-set the announcement for the moved night (Alan, 2026-12-09):
+      // the night was cancelled and moved, so the banner tells players
+      // itself — the organizer doesn't set it by hand. Only the moved
+      // night gets one; the later nights that shift with it keep
+      // whatever they had (usually none). The kicker stays as it was on
+      // this night, or the league name when there was no announcement
+      // yet. Same transaction as the move, so the two can't split.
+      const existingAnn = await getAnnouncement(client, session.id);
+      const movedValue = movedAnnouncement(
+        session.session_number,
+        weekday(gameDate),
+        existingAnn && existingAnn.kicker ? existingAnn.kicker : league.name
+      );
+      const { value: movedClean, error: movedError } = validateAnnouncement(movedValue);
+      if (movedError) throw new Error('Could not set the moved-night announcement: ' + movedError);
+      await saveAnnouncement(client, session.id, movedClean);
       const lastDate = shift(dateOnly(later.length ? later[later.length - 1].date : session.date), deltaDays);
       if (lastDate > dateOnly(league.stop_date)) {
         await client.query('UPDATE leagues SET stop_date = $1 WHERE id = $2', [lastDate, league.id]);

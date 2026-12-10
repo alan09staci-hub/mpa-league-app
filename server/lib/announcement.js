@@ -83,6 +83,31 @@ function announcementDefaults(leagueName) {
   };
 }
 
+// "Night moved" auto-set (Alan, 2026-12-09): when a game day moves, the
+// announcement for the moved night sets itself — Alan doesn't want to
+// set it by hand. The headline is built from the actual night number
+// and the weekday of the NEW date (the template's hardcoded "Night 3
+// ... Thursday" is only the form's starting point). The kicker is
+// preserved from the night's existing announcement, or the league name
+// when there is none — templates never change the kicker. The caller
+// validates the result with validateAnnouncement before saving; a
+// kicker longer than the limit is trimmed so the auto-set can never
+// fail the move.
+function movedAnnouncement(sessionNumber, weekdayName, kicker) {
+  const t = ANNOUNCEMENT_TEMPLATES.moved;
+  const k = typeof kicker === 'string' ? kicker.trim().slice(0, ANNOUNCEMENT_LIMITS.kicker) : '';
+  return {
+    enabled: true,
+    border: t.border,
+    boxColor: t.box,
+    kicker: k,
+    headline: `📅 Night ${sessionNumber} has moved to ${weekdayName}`,
+    details: t.details,
+    buttonText: t.buttonText,
+    showButton: true,
+  };
+}
+
 function asBool(v, fallback) {
   if (v === undefined || v === null) return fallback;
   if (typeof v === 'boolean') return v;
@@ -195,6 +220,7 @@ module.exports = {
   ANNOUNCEMENT_LIMITS,
   ANNOUNCEMENT_TEMPLATES,
   announcementDefaults,
+  movedAnnouncement,
   validateAnnouncement,
   announcementJson,
   getAnnouncement,

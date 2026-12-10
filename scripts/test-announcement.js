@@ -96,6 +96,36 @@ const EXPECTED_TEMPLATES = {
 };
 eq(serverAnn.ANNOUNCEMENT_TEMPLATES, EXPECTED_TEMPLATES, 'server templates match the approved set (moved text corrected)');
 
+// ---- (g) movedAnnouncement helper — the auto-set on a move (Alan, 2026-12-09)
+// When a game day moves, the moved night's announcement sets itself to
+// the "Night moved" template. The headline is built from the actual
+// night number and the weekday of the NEW date — never the template's
+// hardcoded "Night 3 ... Thursday".
+{
+  check(typeof serverAnn.movedAnnouncement === 'function', 'movedAnnouncement is exported');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', "Test League Night's"), {
+    enabled: true, border: 'bluewhite', boxColor: 'blue', kicker: "Test League Night's",
+    headline: '📅 Night 3 has moved to Thursday',
+    details: "The opt-in has been cleared — you'll need to opt in again for the new date. Same time, 6:30 PM, same courts at the YMCA.",
+    buttonText: 'View game day', showButton: true,
+  }, 'movedAnnouncement(3, Thursday) is the moved template with the dynamic headline');
+  eq(serverAnn.movedAnnouncement(5, 'Monday', 'X').headline, '📅 Night 5 has moved to Monday', 'a different night/weekday builds its own headline');
+  eq(serverAnn.movedAnnouncement(1, 'Saturday', 'X').headline, '📅 Night 1 has moved to Saturday', 'Night 1 builds its own headline too');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', "Test League Night's").details, serverAnn.ANNOUNCEMENT_TEMPLATES.moved.details, 'details are the moved template verbatim');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', '  My kicker  ').kicker, 'My kicker', 'kicker is preserved (trimmed)');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', 'x'.repeat(80)).kicker.length, 60, 'a kicker longer than the limit is trimmed, never rejected');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', null).kicker, '', 'a missing kicker becomes empty');
+  eq(serverAnn.movedAnnouncement(3, 'Thursday', 42).kicker, '', 'a non-string kicker becomes empty');
+  // Every built value passes the save validation — the auto-set can
+  // never fail the move on a bad value.
+  for (const [n, day] of [[1, 'Saturday'], [2, 'Sunday'], [3, 'Thursday'], [5, 'Monday'], [8, 'Friday']]) {
+    const v = serverAnn.movedAnnouncement(n, day, "Test League Night's");
+    const { value, error } = serverAnn.validateAnnouncement(v);
+    check(!error, `movedAnnouncement(${n}, ${day}) passes validation, got ${error || 'ok'}`);
+    eq(value, v, `movedAnnouncement(${n}, ${day}) round-trips through validation unchanged`);
+  }
+}
+
 const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
 const annBlock = appJs.match(/\/\/ ---------- Announcement banner ----------[\s\S]*?\/\/ ---------- \/Announcement banner ----------/);
 assert.ok(annBlock, 'Announcement block must exist in public/app.js');

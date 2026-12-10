@@ -41,8 +41,10 @@ const leagues = new Map();
 const sessions = [];
 const matches = [];
 const sessionPlayers = []; // { session_id, person_id, opted_in }
+const announcements = new Map(); // session_id -> row (snake_case, like session_announcements)
 let nextSessionId = 100;
 let nextMatchId = 1000;
+const weekdayOf = (dateStr) => new Date(dateStr + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long' });
 
 function makeLeague(id, firstDate, { completed = [], autoFilledFrom = 7 } = {}) {
   leagues.set(id, {
@@ -117,6 +119,15 @@ optIn(L10[1], 1); optIn(L10[1], 2); optIn(L10[1], 3); // Night 2 (moved) — cle
 optIn(L10[2], 1); optIn(L10[2], 2); // Night 3 (shifts) — cleared
 optIn(L10[3], 1); // Night 4 (shifts) — cleared
 optIn(L7[0], 9); // another league, never moved — untouched
+// League 10 Night 2 already has an announcement with a custom kicker
+// (Alan, 2026-12-09): a move must keep that kicker and only replace
+// the template words with the "Night moved" ones.
+announcements.set(L10[1], {
+  session_id: L10[1], enabled: true, border: 'greengold', box_color: 'green',
+  kicker: 'My custom kicker', headline: '✅ Opt-in for Night 2 closes at 3:30 PM',
+  details: 'Tap your name on the game day page to get in.', button_text: 'Opt in now',
+  show_button: true, updated_at: new Date().toISOString(),
+});
 
 // ---- stubbed db + auth -----------------------------------------------------
 function norm(text) {
@@ -183,6 +194,19 @@ const pool = {
         if (ids.has(sessionPlayers[i].session_id)) sessionPlayers.splice(i, 1);
       }
       return { rows: [], rowCount: before - sessionPlayers.length };
+    }
+    if (sql === 'SELECT * FROM session_announcements WHERE session_id = $1') {
+      const row = announcements.get(+params[0]);
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith('INSERT INTO session_announcements')) {
+      const row = {
+        session_id: params[0], enabled: params[1], border: params[2], box_color: params[3],
+        kicker: params[4], headline: params[5], details: params[6], button_text: params[7],
+        show_button: params[8], updated_at: new Date().toISOString(),
+      };
+      announcements.set(row.session_id, row);
+      return { rows: [row], rowCount: 1 };
     }
     throw new Error('unhandled SQL in stub pool: ' + sql);
   },
@@ -260,6 +284,25 @@ const sessionByNumber = (leagueId, n) =>
     matches.find((m) => m.session_id === L5[1]).score1 === null,
     'the unscored match stays on the moved night, untouched');
 
+  // --- (a2) the move auto-sets the announcement for the moved night -----
+  // (Alan, 2026-12-09): the banner tells players the night moved, so
+  // the organizer doesn't set it by hand. Only the moved night gets
+  // one; the later nights that shift with it keep whatever they had.
+  const ann5 = announcements.get(L5[1]);
+  check(!!ann5, 'the moved night (Night 2) gets an announcement auto-set');
+  check(ann5.headline === `📅 Night 2 has moved to ${weekdayOf(newDate5)}`,
+    'auto-set headline uses the real night number and new weekday, got ' + ann5.headline);
+  check(ann5.border === 'bluewhite' && ann5.box_color === 'blue',
+    'auto-set uses the moved template border/box, got ' + ann5.border + '/' + ann5.box_color);
+  check(ann5.enabled === true && ann5.show_button === true && ann5.button_text === 'View game day',
+    'auto-set is enabled with the button shown');
+  check(ann5.details === "The opt-in has been cleared — you'll need to opt in again for the new date. Same time, 6:30 PM, same courts at the YMCA.",
+    'auto-set details are the moved template verbatim');
+  check(ann5.kicker === 'Move Test League 5',
+    'no prior announcement: kicker falls back to the league name, got ' + ann5.kicker);
+  check(!L5.slice(2).some((id) => announcements.has(id)),
+    'the later nights that shifted with Night 2 get NO announcement auto-set');
+
   // --- (b) moving an in_progress night WITH a scored match is rejected -------
   const before6 = sessionDates(6);
   const l6 = leagues.get(6);
@@ -273,6 +316,7 @@ const sessionByNumber = (leagueId, n) =>
     'rejected scored move moves nothing, got ' + JSON.stringify(sessionDates(6)));
   check(l6.stop_date === oldStop6 && JSON.stringify(l6.game_dates) === JSON.stringify(oldGameDates6),
     'rejected scored move leaves stop_date and game_dates alone');
+  check(!announcements.has(L6[1]), 'a rejected move sets no announcement');
 
   // --- (c) moving a completed night is still rejected -------------------------
   const before7 = sessionDates(7);
@@ -312,6 +356,16 @@ const sessionByNumber = (leagueId, n) =>
   check(r.status === 200, 'upcoming move still succeeds, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(JSON.stringify(sessionDates(8)) === JSON.stringify(before8.map((d) => addDays(d, 1))),
     'upcoming move shifts every night by the same 1 day, got ' + JSON.stringify(sessionDates(8)));
+  // The auto-set works for a different night number and weekday too —
+  // Night 1 moves one day, so the weekday changes.
+  const ann8 = announcements.get(L8[0]);
+  check(!!ann8, 'the upcoming moved night (Night 1) gets an announcement auto-set');
+  check(ann8.headline === `📅 Night 1 has moved to ${weekdayOf(addDays(T, 7))}`,
+    'auto-set headline for Night 1 uses the new weekday, got ' + ann8.headline);
+  check(ann8.kicker === 'Move Test League 8',
+    'Night 1 kicker falls back to the league name, got ' + ann8.kicker);
+  check(!L8.slice(1).some((id) => announcements.has(id)),
+    'the later nights that shifted with Night 1 get NO announcement auto-set');
 
   // --- (f) a move clears the opt-ins on the moved night and every later
   // night that shifts with it (Alan, 2026-12-06) -------------------------
@@ -331,6 +385,19 @@ const sessionByNumber = (leagueId, n) =>
   check(optedIn10(3) === 0 && optedIn10(4) === 0, 'later nights that shifted (Nights 3–4) have their opt-ins cleared, got ' + optedIn10(3) + '/' + optedIn10(4));
   check(sessionPlayers.filter((p) => p.session_id === L7[0]).length === 1,
     'another league keeps its opt-ins');
+  // --- (f2) the auto-set keeps the moved night's existing kicker --------
+  // Night 2 already had an announcement with a custom kicker: the move
+  // replaces the template words but never the kicker.
+  const ann10 = announcements.get(L10[1]);
+  check(!!ann10, 'the moved night (Night 2) gets an announcement auto-set');
+  check(ann10.headline === `📅 Night 2 has moved to ${weekdayOf(addDays(T, 14))}`,
+    'auto-set headline for Night 2 uses the new weekday, got ' + ann10.headline);
+  check(ann10.kicker === 'My custom kicker',
+    'the moved night keeps its existing kicker, got ' + ann10.kicker);
+  check(ann10.border === 'bluewhite' && ann10.box_color === 'blue',
+    'the auto-set replaces the old template words with the moved template');
+  check(!L10.slice(2).some((id) => announcements.has(id)),
+    'the later nights that shifted (Nights 3–8) get NO announcement auto-set');
 
   server.close();
 
@@ -348,6 +415,12 @@ const sessionByNumber = (leagueId, n) =>
     'server decides "has scores" from getMatches, scored = match with a non-null score1');
   check(apiJs.includes('DELETE FROM session_players WHERE session_id = ANY($1)'),
     'server clears opt-ins for the moved and shifted nights on a move');
+  check(apiJs.includes('movedAnnouncement('),
+    'server auto-sets the moved-night announcement on a move');
+  check(apiJs.includes('getAnnouncement(client, session.id)'),
+    "server reads the moved night's existing announcement to keep its kicker");
+  check(apiJs.includes('saveAnnouncement(client, session.id, movedClean)'),
+    'server saves the auto-set announcement inside the move transaction');
   check(!apiJs.includes('Matches and opt-ins are keyed by session, so they move with the night.'),
     'the old "opt-ins move with the night" comment is gone');
 
