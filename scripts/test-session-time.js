@@ -419,6 +419,29 @@ const sessionStarts = (leagueId) =>
     'the confirmation tells Alan the opt-in deadline moves with the new time');
   check(appJs.includes("A finished night\\'s time can\\'t change."),
     'the control is disabled with a note for a finished night');
+  // --- client: the AM/PM readout (Alan read 6:30 PM as AM, Dec 9) ------------
+  // The native time input's AM/PM is small and easy to misread, so a big
+  // plain-words readout under the input shows the selected time and
+  // updates live as it changes.
+  check(appJs.includes('function fmtTimeInput(hhmm)'),
+    'client has the fmtTimeInput helper for the plain-words readout');
+  check(appJs.includes('id="gt-time-readout"'),
+    'Start time section has a plain-words readout under the time input');
+  check(appJs.includes("ro.textContent = fmtTimeInput(timeInput.value)"),
+    'the readout updates live as the time input changes');
+  const fmtFn = appJs.match(/function fmtTimeInput\(hhmm\) \{[\s\S]*?\n\}/);
+  check(!!fmtFn, 'fmtTimeInput is extractable for unit checks');
+  {
+    const fmtTimeInput = eval(`(${fmtFn[0].replace('function fmtTimeInput', 'function ')})`);
+    check(fmtTimeInput('18:30') === '6:30 PM', 'fmtTimeInput: 18:30 -> 6:30 PM');
+    check(fmtTimeInput('06:30') === '6:30 AM', 'fmtTimeInput: 06:30 -> 6:30 AM');
+    check(fmtTimeInput('09:00') === '9:00 AM', 'fmtTimeInput: 09:00 -> 9:00 AM');
+    check(fmtTimeInput('12:00') === '12:00 PM', 'fmtTimeInput: 12:00 -> 12:00 PM');
+    check(fmtTimeInput('00:00') === '12:00 AM', 'fmtTimeInput: 00:00 -> 12:00 AM');
+    check(fmtTimeInput('23:45') === '11:45 PM', 'fmtTimeInput: 23:45 -> 11:45 PM');
+    check(fmtTimeInput('25:00') === '', 'fmtTimeInput: bad hour returns empty');
+    check(fmtTimeInput('') === '', 'fmtTimeInput: empty returns empty');
+  }
 
   console.log(`\n${count} SESSION-TIME CHECKS PASSED`);
   process.exit(0);
