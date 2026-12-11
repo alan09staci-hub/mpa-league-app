@@ -26,16 +26,19 @@
 //   greedy loop runs for everyone else — the drop is exactly maxMove
 //   places, on top of the points penalty. A first miss (missed 1, no
 //   points penalty) keeps [previous, previous + maxMove] and stays
-//   free. A newcomer with no previous rank starts at the bottom
-//   (roster size n): if they played, they take a rank inside
-//   [n - maxMove, n] — at most maxMove spots up from the bottom in
-//   their first night, widened only so every played newcomer fits
-//   when there are more of them than the window holds, and widened
-//   the same way when other players are pinned to the bottom band
-//   (a sitter placed by hand at n-2, n-1 or n, or an enforced drop
-//   landing there) so the band holds them all; if they sat
-//   out, their window is unconstrained and they land at the bottom
-//   naturally.
+//   free. A player who has not played any night in the computation
+//   window goes to the bottom, ordered by their ranking: they take a
+//   rank inside [n - maxMove, n] — at most maxMove spots up from the
+//   bottom — widened only so every bottom-group player fits when there
+//   are more of them than the window holds, and widened the same way
+//   when other players are pinned to the bottom band (a sitter placed
+//   by hand at n-2, n-1 or n, or an enforced drop landing there) so
+//   the band holds them all. A newcomer with no previous rank who HAS
+//   played is capped the same way ([n - maxMove, n]). (Alan,
+//   2026-12-10: "put everyone who has not played by their ranking at
+//   the bottom" — the old rule left never-played players mid-table,
+//   e.g. Keith Blalock 11th on 0 points, and enforced-dropped sitters
+//   at prev+4.)
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
 //   spots from their previous rank, otherwise N. A player who played
 //   and an absent player who was enforced-dropped (missed 2 or more)
@@ -246,15 +249,20 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // the smallest free rank in that wide window is the bottom of the
   // table, not previous + maxMove (Seth Berl, prev 11, landed 40th
   // instead of 15th on Night 2). A first miss keeps [previous,
-  // previous + maxMove] and stays free. A newcomer with no previous
-  // rank (mid-season joiner with no starting rank) starts at the
-  // bottom: if they played, their window is [n - maxMove, n] — at most
-  // maxMove spots up from the bottom in their first night; if they
-  // sat out, their window is unconstrained and they land at the bottom
-  // naturally (a narrow bottom window shared by several sat-out
-  // newcomers would break the complete matching). A joiner placed by
-  // hand has a previous rank (their start rank), so their window
-  // anchors there instead. Because each
+  // previous + maxMove] and stays free. A player who has not played
+  // any night in the window (played == 0) goes to the bottom: their
+  // window is [n - maxMove, n] — the bottom band, widened just enough
+  // to hold every bottom-group player plus every played player pinned
+  // there (see computeBottomLo) — ordered within the band by previous
+  // rank ascending, no previous rank last. This replaces both the old
+  // unconstrained window for no-prev newcomers and the enforced drop
+  // (prev+maxMove) for sitters who never played: a never-played player
+  // does not sit mid-table at prev+4 anymore. A newcomer with no
+  // previous rank who HAS played is capped the same way ([n -
+  // maxMove, n]). A joiner placed by hand has a previous rank (their
+  // start rank), so if they have played their window anchors there
+  // instead; if they have not played yet they join the bottom group,
+  // ordered by that start rank. Because each
   // choice is kept only when the rest can still be matched, the result
   // is always a complete matching — and an inversion of raw order
   // happens only when the windows force it. If no matching exists
@@ -273,26 +281,31 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // window in the normal case.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
-  // Played newcomers all anchor at the bottom (rank n) and share the
-  // bottom window [n - maxMove, n]. That window holds maxMove + 1
-  // ranks, so when more newcomers played than it fits, widen it to
-  // hold them all — otherwise the matching cannot place them and
-  // throws. (maxMove is 0 with fewer than 5 opted in, so a 0-cap
-  // night with two played newcomers needs [n - 1, n], not [n, n].)
-  // The same widening must also make room for any other player whose
-  // whole window lies inside the bottom band — a sitter placed by
-  // hand at the very bottom (a start_rank of n-2, n-1 or n) or an
-  // enforced drop landing there. Those players cannot move up, so
-  // their windows cannot widen; the newcomer window is the only one
-  // with room above the band, so it widens just enough that the band
-  // holds the played newcomers plus every bottom-anchored player.
-  // (Live 2026-12-08: three played newcomers plus Frank, Alberto
-  // and Jezer, placed by start_rank at 56/57/58, needed six ranks
-  // in the five-rank band [54, 58] and the standings threw for JJ
-  // Collins, the first player the greedy processed.) Take the
-  // largest L whose band fits, so the widening is minimal.
-  const playedNewcomers = rows.filter(
-    (r) => r.previous == null && playedLatest && playedLatest.has(r.person_id)
+  // The bottom group all anchors at the bottom (rank n) and shares
+  // the bottom window [bottomLo, n]. Who is in the group: a newcomer
+  // with no previous rank who HAS played (their first night), and
+  // every player who has not played any night in the window (played
+  // == 0), whether they have a previous rank or not — Alan,
+  // 2026-12-10: "put everyone who has not played by their ranking at
+  // the bottom". That window holds maxMove + 1 ranks, so when the
+  // bottom group is bigger than it fits, widen it to hold them all —
+  // otherwise the matching cannot place them and throws. (maxMove is
+  // 0 with fewer than 5 opted in, so a 0-cap night with two bottom
+  // group players needs [n - 1, n], not [n, n].) The same widening
+  // must also make room for any other player whose whole window lies
+  // inside the bottom band — a sitter placed by hand at the very
+  // bottom (a start_rank of n-2, n-1 or n) or an enforced drop landing
+  // there. Those players cannot move up, so their windows cannot
+  // widen; the bottom window is the only one with room above the band,
+  // so it widens just enough that the band holds the bottom group
+  // plus every bottom-anchored player. (Live 2026-12-08: three played
+  // newcomers plus Frank, Alberto and Jezer, placed by start_rank at
+  // 56/57/58, needed six ranks in the five-rank band [54, 58] and the
+  // standings threw for JJ Collins, the first player the greedy
+  // processed.) Take the largest L whose band fits, so the widening
+  // is minimal.
+  const bottomWindowCount = rows.filter(
+    (r) => r.played === 0 || r.previous == null
   ).length;
   // Effective cap for the assignment windows. Normally maxMove. The
   // fallback below (retry loop) widens it by the minimum needed when
@@ -305,48 +318,47 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // skipping it on an infeasible night keeps the cap and the
   // sitter rule intact, where widening the windows would not.
   let useEnforcedDrop = true;
-  // Lower bound of a non-newcomer's window (newcomers are counted
-  // separately and never reach this helper). Enforced players are
-  // anchored to their drop target (original maxMove); everyone else
-  // uses the effective windowMove.
+  // Lower bound of a non-bottom-group player's window (bottom-group
+  // players are counted separately and never reach this helper).
+  // Enforced players are anchored to their drop target (original
+  // maxMove); everyone else uses the effective windowMove.
   const fixedLoOf = (r) => {
-    if (r.previous == null) return null;
+    if (r.previous == null || r.played === 0) return null;
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (useEnforcedDrop && !played && r.missed >= 2) return Math.min(n, r.previous + maxMove);
     return played ? Math.max(1, r.previous - windowMove) : r.previous;
   };
-  // Lower bound of the played-newcomer window [newcomerLo, n]: the
-  // largest L whose band holds the played newcomers plus every
+  // Lower bound of the bottom-group window [bottomLo, n]: the
+  // largest L whose band holds the bottom group plus every
   // bottom-anchored player, so the widening is minimal. Recomputed
   // for each retry (a wider windowMove confines fewer players).
-  let newcomerLo = 1;
-  const computeNewcomerLo = () => {
+  let bottomLo = 1;
+  const computeBottomLo = () => {
     for (let L = Math.max(1, n - windowMove); L >= 1; L--) {
       const confined = rows.filter((r) => {
         const lo = fixedLoOf(r);
         return lo != null && lo >= L;
       }).length;
-      if (n - L + 1 >= playedNewcomers + confined) return L;
+      if (n - L + 1 >= bottomWindowCount + confined) return L;
     }
     return 1;
   };
-  newcomerLo = computeNewcomerLo();
+  bottomLo = computeBottomLo();
   const windowOf = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    if (r.previous == null) {
-      // Newcomer: starts at the bottom (rank n). Played -> window
-      // [newcomerLo, n] — at most maxMove spots up from the bottom,
-      // widened only so every played newcomer fits; sat out ->
-      // unconstrained (lands at the bottom naturally on E/P 0, and
-      // several sat-out newcomers sharing one bottom rank would
-      // break the matching).
-      if (!played) {
-        const all = [];
-        for (let x = 1; x <= n; x++) all.push(x);
-        return all;
-      }
+    if (r.played === 0 || r.previous == null) {
+      // Bottom group: has not played any night in the window, or a
+      // newcomer with no previous rank who HAS played. Window
+      // [bottomLo, n] — at most maxMove spots up from the bottom,
+      // widened only so every bottom-group player fits (see
+      // computeBottomLo). This replaces the old unconstrained window
+      // for sat-out newcomers and the enforced drop (prev+maxMove)
+      // for sitters who never played: a never-played player does not
+      // sit mid-table anymore. Ordered within the band by raw order
+      // (previous rank ascending, no previous rank last — see the
+      // raw sort above). Displayed Previous stays as-is.
       const cands = [];
-      for (let x = newcomerLo; x <= n; x++) cands.push(x);
+      for (let x = bottomLo; x <= n; x++) cands.push(x);
       return cands;
     }
     if (useEnforcedDrop && !played && r.missed >= 2) {
@@ -400,7 +412,9 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // maxMove, n] is the bottom of the table.
   const isEnforced = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    return useEnforcedDrop && r.previous != null && !played && r.missed >= 2;
+    // Never-played players are in the bottom group, not enforced:
+    // they have no prev+maxMove drop (the bottom band replaces it).
+    return useEnforcedDrop && r.previous != null && r.played >= 1 && !played && r.missed >= 2;
   };
   // Assign ranks (Pass 1 enforced, Pass 2 greedy). Throws when no
   // complete matching exists under the current windowMove; the caller
@@ -478,7 +492,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   for (const att of attempts) {
     useEnforcedDrop = att.enforced;
     windowMove = att.move;
-    newcomerLo = computeNewcomerLo();
+    bottomLo = computeBottomLo();
     try {
       assignRanks();
       relaxedBy = att.move - maxMove;
@@ -504,11 +518,13 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // 2 or more) are both measured that way — an absent player who
   // drops the full maxMove shows Y. A first-miss absent player is
   // always N (the enforced drop does not apply and a coincidental
-  // full-maxMove drift is not credited), as is a newcomer who sat
-  // out. A newcomer with no previous rank who played is measured
-  // from the bottom (roster size n): climbed exactly maxMove spots
-  // up from the bottom is 'Y', otherwise 'N'. There is no asterisk
-  // and no blank.
+  // full-maxMove drift is not credited), as is a never-played player
+  // with no previous rank. A newcomer with no previous rank who
+  // played is measured from the bottom (roster size n): climbed
+  // exactly maxMove spots up from the bottom is 'Y', otherwise 'N'.
+  // A never-played player WITH a previous rank is measured from that
+  // rank — they usually move more than maxMove getting to the bottom
+  // band, so they usually show N. There is no asterisk and no blank.
   for (const r of rows) {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (r.previous == null) {
