@@ -1,35 +1,44 @@
-// Standings — Max Movement cap (spec):
+// Standings — Max Movement cap + never-played bottom block (spec):
 //   maxMove is 20% of the players opted in for the latest night,
 //   floored (5 for a 27-player night); before any night completes it
-//   is 20% of the league cap. No player moves more than maxMove spots
-//   from their previous rank in one week. Final ranks come from an
-//   assignment that preserves raw (performance) order wherever the
-//   windows allow: players are placed in raw order and each takes the
-//   smallest rank inside their window that still leaves a complete
-//   matching for the players after them (Kuhn feasibility over the
-//   remaining windows), so an inversion of raw order happens only when
-//   the windows force it. A player who played has the ranks inside
-//   [previous - maxMove, previous + maxMove]; a player who sat out has
-//   the ranks inside [previous, previous + maxMove] — absent players
-//   CANNOT move up — unless they carry a miss penalty (missed 2 or
-//   more), in which case their window is [previous + maxMove, n]:
-//   the enforced drop, at least maxMove places down, on top of the
-//   2.5-point penalty (a first miss keeps [previous, previous +
-//   maxMove] and stays free). A player who has not played any night
-//   in the window (played == 0) goes to the bottom: their window is
-//   [n - maxMove, n] — the bottom band, widened only so every
-//   bottom-group player fits — ordered within the band by previous
-//   rank ascending, no previous rank last. A newcomer with no previous
-//   rank who HAS played is capped the same way ([n - maxMove, n]).
-//   Raw order is E/P Diff% -
-//   Penalty desc, wins desc, previous rank asc, DUPR desc, name asc.
-//   The Max Mvmt flag is 'Y' for a player who moved exactly maxMove
-//   spots from their previous rank, otherwise 'N' — a player who
-//   played and an absent player who was enforced-dropped are both
-//   measured that way (an absent player who drops the full maxMove
-//   shows Y); a first-miss absent player is N, as is a newcomer who
-//   sat out; a newcomer who played is measured from the bottom (n).
-//   No '*' and no null after a night completes.
+//   is 20% of the league cap. Two groups (Alan, 2026-12-11: "MIka,
+//   Li, Shana, put them all to the bottom, but by their rankings is
+//   how far on the bottom they will be", "Seth, Cindy, all of
+//   them"): players who have NOT played any night (played == 0)
+//   form a fixed bottom block, ranks P+1..n (P = played count),
+//   ordered by previous rank ascending, no previous rank last
+//   (DUPR desc, then name) — Mika Matteo is highest in the block
+//   (40th of 63 on the live Night 3 table) and no never-played
+//   player interleaves with the played group. Played players take
+//   ranks 1..P by an exact minimum-cost assignment (Hungarian
+//   algorithm): cost 0 inside the cap window, growing with the
+//   square of the distance past the cap outside it, plus a small
+//   flat charge for breaking the cap at all, so unavoidable
+//   violations are spread thin and small instead of concentrated
+//   (the greedy deferral that first put the block at the bottom
+//   moved Bryan Gibson 41st -> 14th; the cap-only table that
+//   followed put Mika 11th). Cap windows: played the latest night
+//   [previous - maxMove, previous + maxMove]; sat out [previous,
+//   previous + maxMove] — absent players CANNOT move up without
+//   breaking the cap — unless they carry a miss penalty (missed 2
+//   or more), in which case the enforced drop applies: exactly
+//   previous + maxMove (capped at n), held unless the target falls
+//   inside the never-played block or targets collide. A first miss
+//   keeps [previous, previous + maxMove] and stays free. A newcomer
+//   with no previous rank who HAS played is anchored at the roster
+//   bottom ([n - maxMove, n]); players who cannot reach 1..P inside
+//   the cap settle as low in the played group as the optimum
+//   allows. The assignment always produces a complete permutation:
+//   relaxedBy stays 0 and dropSkipped reports an enforced-drop
+//   player not sitting exactly on their target. Raw order is E/P
+//   Diff% - Penalty desc, wins desc, previous rank asc, DUPR desc,
+//   name asc. The Max Mvmt flag is 'Y' for a player who moved
+//   exactly maxMove spots from their previous rank, otherwise 'N' —
+//   a player who played and an absent player who was
+//   enforced-dropped are both measured that way; a first-miss
+//   absent player is N, as is a newcomer who sat out; a newcomer
+//   who played is measured from the bottom (n). No '*' and no null
+//   after a night completes.
 //   Night 1 fixture is the real Night 1 (Thu Dec 3, league 5, Session 9):
 //   44 on the roster, 27 played, 33 scored games, snapshot empty so the
 //   seed order (DUPR desc, name asc) is the Previous baseline.
@@ -152,29 +161,23 @@ function night1Rows(opts) {
   });
 }
 
-// ---- (a) Night 1: the cap is 5 (27 opted in), raw order preserved
-// wherever the windows allow ------------------------------------------
-// Expected table (Alan, 2026-12-03; updated 2026-12-10 for the cap
-// being absolute): every played player stays inside their window
-// [seed - 5, seed + 5] — nobody is deferred or overridden to make
-// room for the bottom group. The 17 who sat out (played == 0) take
-// the ranks left over after the played players are assigned, in
-// seed order, so they interleave with the played players wherever
-// the windows leave gaps: Seth (seed 8) takes the lowest leftover
-// rank, 11; Shana (11) 14; Chris (12) 16; Cindy (13) 18; Kari (14)
-// 20; Caroline (16) 28; Melissa (19) 30; Jason (21) 31; Wanda (23)
-// 33; Jessie (25) 36; Bryan Gibson (33) 38; Karen (35) 39; Laura
-// (36) 40; Michele (38) 41; Donna (41) 42; Jessica (43) 43; Tom
-// (44) 44. The played players who used to be deferred (Ciera seed
-// 34, Lacey 37, Angela 39, David 40, Griffin 42) stay in their
-// windows now: Ciera 29, Lacey 32, Angela 34, David 35, Griffin 37
-// — each moved exactly 5, flagged Y. Flag counts: 0 '*', 21 'N',
-// 23 'Y'. Sydnee (raw 12, 80%) finishes ahead of Dawn (raw 19,
-// 63.3%) — same court, Sydnee outscored Dawn — and Dawn finishes
-// behind Zell, Justin, Oscar, Parker, Sydnee and Ryley. (Dawn ahead
-// of Stew is forced by the windows: Dawn's window caps at 10 and
-// Stew's floor is 10, so no feasible assignment puts Stew ahead of
-// Dawn — see section (i).)
+// ---- (a) Night 1: the cap is 5 (27 opted in); the 17 who sat out
+// form the bottom block ------------------------------------------
+// Expected table under the bottom-block rule (Alan, 2026-12-11):
+// the 27 played players take ranks 1..27 by minimum-cost
+// assignment and the 17 who never played take the fixed bottom
+// block 28..44 in seed order (Seth seed 8 highest in the block at
+// 28, then Shana 29, Chris 30, Cindy 31, Kari 32, Caroline 33,
+// Melissa 34, Jason 35, Wanda 36, Jessie 37, Bryan Gibson 38,
+// Karen 39, Laura 40, Michele 41, Donna 42, Jessica 43, Tom 44).
+// Compressing the played group into 1..27 means the high-seed
+// played players jump more than the cap (Lisa seed 22 -> 11,
+// Griffin seed 42 -> 27) — spread thin by the assignment instead
+// of concentrated. Flag counts: 0 '*', 35 'N', 9 'Y' (moved
+// exactly 5: Zell, Justin, Parker, Karl, Ryley, Stew, Alan, Bryan
+// Pantoja, Jamie). Sydnee (raw 12, 80%) finishes ahead of Dawn
+// (raw 19, 63.3%) — same court, Sydnee outscored Dawn — and Dawn
+// finishes behind Zell, Justin, Oscar, Parker, Sydnee and Ryley.
 {
   const rows = night1Rows();
   const by = byName(rows);
@@ -182,16 +185,16 @@ function night1Rows(opts) {
     ['Wilson Hulett', 1, 'N'], ['Zell Ellerson', 2, 'Y'], ['Oscar Godinez', 3, 'N'],
     ['Justin Johnson', 4, 'Y'], ['Parker Goss', 5, 'Y'], ['Sydnee Dalton', 6, 'N'],
     ['Karl Benzio', 7, 'Y'], ['Ryley McCoy', 8, 'Y'], ['Dawn Smith', 9, 'N'],
-    ['Stew Merdian', 10, 'Y'], ['Seth Berl', 11, 'N'], ['Alan Cortez', 12, 'Y'],
-    ['Bryan Pantoja', 13, 'Y'], ['Shana Murphy', 14, 'N'], ['Jamie Lowery', 15, 'Y'],
-    ['Chris Phillips', 16, 'N'], ['Lisa Demott', 17, 'Y'], ['Cindy Spurlin', 18, 'N'],
-    ['Michael Lane Wear', 19, 'Y'], ['Kari Neal', 20, 'N'], ['Kimberly Johnson', 21, 'Y'],
-    ['Jackson Edwards', 22, 'Y'], ['Erubey Rosario', 23, 'Y'], ['JJ Collins', 24, 'Y'],
-    ['Linda Berl', 25, 'Y'], ['Alma Reyes', 26, 'Y'], ['Jana Wear', 27, 'Y'],
-    ['Caroline Horne', 28, 'N'], ['Ciera Avera', 29, 'Y'], ['Melissa Miller', 30, 'N'],
-    ['Jason Cox', 31, 'N'], ['Lacey Herndon', 32, 'Y'], ['Wanda Oliver', 33, 'N'],
-    ['Angela Kiminas', 34, 'Y'], ['David Walden', 35, 'Y'], ['Jessie Guerrero', 36, 'N'],
-    ['Griffin Dunn', 37, 'Y'], ['Bryan Gibson', 38, 'N'], ['Karen Susan Womble', 39, 'N'],
+    ['Stew Merdian', 10, 'Y'], ['Lisa Demott', 11, 'N'], ['Alan Cortez', 12, 'Y'],
+    ['Bryan Pantoja', 13, 'Y'], ['Michael Lane Wear', 14, 'N'], ['Jamie Lowery', 15, 'Y'],
+    ['Kimberly Johnson', 16, 'N'], ['Jackson Edwards', 17, 'N'], ['Erubey Rosario', 18, 'N'],
+    ['JJ Collins', 19, 'N'], ['Linda Berl', 20, 'N'], ['Alma Reyes', 21, 'N'],
+    ['Jana Wear', 22, 'N'], ['Ciera Avera', 23, 'N'], ['Lacey Herndon', 24, 'N'],
+    ['Angela Kiminas', 25, 'N'], ['David Walden', 26, 'N'], ['Griffin Dunn', 27, 'N'],
+    ['Seth Berl', 28, 'N'], ['Shana Murphy', 29, 'N'], ['Chris Phillips', 30, 'N'],
+    ['Cindy Spurlin', 31, 'N'], ['Kari Neal', 32, 'N'], ['Caroline Horne', 33, 'N'],
+    ['Melissa Miller', 34, 'N'], ['Jason Cox', 35, 'N'], ['Wanda Oliver', 36, 'N'],
+    ['Jessie Guerrero', 37, 'N'], ['Bryan Gibson', 38, 'N'], ['Karen Susan Womble', 39, 'N'],
     ['Laura Bryson', 40, 'N'], ['Michele Rumbaugh', 41, 'N'], ['Donna Bennett', 42, 'N'],
     ['Jessica Mothershed', 43, 'N'], ['Tom Mothershed', 44, 'N'],
   ];
@@ -210,22 +213,26 @@ function night1Rows(opts) {
     check(r.previous === NIGHT1_SEED[r.person_id],
       `${r.name} previous ${r.previous}, want seed ${NIGHT1_SEED[r.person_id]}`);
   }
-  // No PLAYED player moves more than 5 from seed, and no sitter
-  // moves up — no exceptions: the cap is absolute for played
-  // players (Ciera seed 34 -> 29, Lacey 37 -> 32, Angela 39 -> 34,
-  // David 40 -> 35, Griffin 42 -> 37 — each moved exactly 5 inside
-  // their window). Sitters (played == 0) take leftover ranks in
-  // seed order, so they can move DOWN more than 5 — that is the
-  // rule (Seth seed 8 -> 11 is only 3, but Caroline seed 16 -> 28
-  // and Jason seed 21 -> 31 moved further down into leftover ranks).
+  // The two groups never interleave: every played player is in
+  // 1..27 and every never-played player is in the bottom block
+  // 28..44, in seed order. Compressing the played group means
+  // high-seed played players jump more than the cap (Griffin seed
+  // 42 -> 27) — the assignment spreads those jumps instead of
+  // concentrating them, and nobody who could stay inside their
+  // window at the top was pushed out of it (Wilson through Jamie
+  // all moved at most 5).
   for (const r of rows) {
     if (NIGHT1_ATTENDEES.has(r.person_id)) {
-      check(Math.abs(r.rank - r.previous) <= 5,
-        `${r.name} moved ${r.rank - r.previous}`);
-    }
-    if (!NIGHT1_ATTENDEES.has(r.person_id)) {
+      check(r.rank <= 27, `played ${r.name} rank ${r.rank}, want <= 27`);
+    } else {
+      check(r.rank >= 28, `never-played ${r.name} rank ${r.rank}, want >= 28 (bottom block)`);
       check(r.rank >= r.previous, `sitter ${r.name} moved up (${r.previous} -> ${r.rank})`);
     }
+  }
+  const block = rows.filter((r) => r.played === 0).sort((x, y) => x.rank - y.rank);
+  for (let i = 1; i < block.length; i++) {
+    check(block[i].previous > block[i - 1].previous,
+      `bottom block order: ${block[i - 1].name} (seed ${block[i - 1].previous}) ahead of ${block[i].name} (seed ${block[i].previous})`);
   }
   // Flags are Yes or No only: 'Y' for moved exactly 5, 'N' otherwise.
   // Absent players and blocked players are 'N', not '*'.
@@ -241,27 +248,27 @@ function night1Rows(opts) {
   }
   const counts = { '*': 0, N: 0, Y: 0 };
   for (const r of rows) counts[r.maxMvmt]++;
-  check(counts['*'] === 0 && counts.N === 21 && counts.Y === 23,
-    `flag counts ${JSON.stringify(counts)}, want {"*":0,"N":21,"Y":23}`);
+  check(counts['*'] === 0 && counts.N === 35 && counts.Y === 9,
+    `flag counts ${JSON.stringify(counts)}, want {"*":0,"N":35,"Y":9}`);
   // Spot checks on the three kinds of flag.
   check(by['Alan Cortez'].maxMvmt === 'Y', 'Alan moved exactly 5, flagged Y');
   check(by['Wilson Hulett'].maxMvmt === 'N', 'Wilson moved 0, flagged N');
-  check(by['Griffin Dunn'].maxMvmt === 'Y', 'Griffin moved exactly 5 (seed 42 -> 37), flagged Y');
-  check(by['JJ Collins'].maxMvmt === 'Y', 'JJ moved exactly 5, flagged Y');
+  check(by['Griffin Dunn'].maxMvmt === 'N', 'Griffin jumped 15 (seed 42 -> 27, bottom of the played group), flagged N');
+  check(by['JJ Collins'].maxMvmt === 'N', 'JJ jumped 10 (seed 29 -> 19), flagged N');
   check(by['Karl Benzio'].maxMvmt === 'Y', 'Karl moved exactly 5 (2 -> 7), flagged Y');
-  check(by['Michael Lane Wear'].maxMvmt === 'Y', 'Michael moved exactly 5 (24 -> 19), flagged Y');
-  check(by['Kimberly Johnson'].maxMvmt === 'Y', 'Kimberly moved exactly 5 (26 -> 21), flagged Y');
+  check(by['Michael Lane Wear'].maxMvmt === 'N', 'Michael jumped 10 (24 -> 14), flagged N');
+  check(by['Kimberly Johnson'].maxMvmt === 'N', 'Kimberly jumped 10 (26 -> 16), flagged N');
   check(by['Dawn Smith'].maxMvmt === 'N', 'Dawn blocked (raw 19, final 9, seed 5), flagged N');
-  check(by['Ciera Avera'].maxMvmt === 'Y', 'Ciera moved exactly 5 (seed 34 -> 29), flagged Y');
+  check(by['Ciera Avera'].maxMvmt === 'N', 'Ciera jumped 11 (seed 34 -> 23), flagged N');
   check(by['Seth Berl'].maxMvmt === 'N', 'Seth sat out, flagged N');
-  // Sitters (played == 0) take leftover ranks in seed order: Seth
-  // (seed 8) lands 11th, Shana (seed 11) lands 14th, Chris (seed
-  // 12) lands 16th — the best-ranked never-played player is highest
-  // among them (Alan, 2026-12-10: "mika should be the highest with
-  // out playing at the bottom").
-  check(by['Seth Berl'].rank === 11, 'sitter Seth lands rank 11');
-  check(by['Shana Murphy'].rank === 14, 'sitter Shana lands rank 14');
-  check(by['Chris Phillips'].rank === 16, 'sitter Chris lands rank 16');
+  // The never-played players form the bottom block in seed order:
+  // Seth (seed 8) highest in the block at 28, Shana (seed 11) 29,
+  // Chris (seed 12) 30 — the best-ranked never-played player is
+  // highest among them (Alan, 2026-12-11: put them all to the
+  // bottom, by their rankings).
+  check(by['Seth Berl'].rank === 28, 'never-played Seth highest in the bottom block, rank 28');
+  check(by['Shana Murphy'].rank === 29, 'never-played Shana lands rank 29');
+  check(by['Chris Phillips'].rank === 30, 'never-played Chris lands rank 30');
   // Fallback == explicit seed snapshot: identical output.
   const session = night1Session();
   const explicit = computeStandings({
@@ -402,11 +409,13 @@ function night1Rows(opts) {
 // played her first league night, scored 53/60 (88.333%), had no
 // previous rank and no starting rank — and the old code left her
 // unconstrained, so she landed 3rd. She is anchored at the roster
-// bottom ([51, 55]) and takes the smallest rank in it, 51. She must
-// NOT be in the top 3, and her flag is measured from the bottom:
-// 55 -> 51 is exactly maxMove 4, so Y. The 32 who sat out Night 2
-// have played == 0 and take the leftover ranks in previous-rank
-// order (P23 first among them).
+// bottom ([51, 55]); with 23 played players taking ranks 1..23 she
+// cannot reach her anchor inside the cap, so she settles at the
+// bottom of the played group, 23rd — above the never-played block
+// (she played), nowhere near the top 3. Her flag is measured from
+// the bottom: 55 -> 23 is not maxMove 4, so N. The 32 who sat out
+// Night 2 have played == 0 and form the bottom block 24..55 in
+// previous-rank order (P23 first among them).
 {
   const mk = (id, name, dupr) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -443,25 +452,23 @@ function night1Rows(opts) {
   const by = byName(rows);
   const a = by['Aholiba Dillard'];
   check(a.previous == null, 'Aholiba has no previous rank');
-  check(a.rank === 51,
-    `Aholiba rank ${a.rank}, want 51 (bottom anchor [51,55], smallest rank in it — not the top 3)`);
+  check(a.rank === 23,
+    `Aholiba rank ${a.rank}, want 23 (bottom of the played group — anchor [51,55] is past it, not the top 3)`);
   check(a.rank !== 3, `Aholiba is not 3rd, got rank ${a.rank}`);
-  check(a.maxMvmt === 'N' || a.maxMvmt === 'Y',
-    `Aholiba flag is Y or N, got ${a.maxMvmt}`);
-  // She moved from the bottom (55) to her rank: moved exactly 4
-  // spots only if she landed on 51 — she landed on 51, so Y.
-  check(a.maxMvmt === (a.rank === 51 ? 'Y' : 'N'),
-    `Aholiba flag ${a.maxMvmt} matches her move from the bottom (rank ${a.rank})`);
-  // Nobody who PLAYED moved more than 4 from their previous rank.
-  // The never-played players (played == 0) take leftover ranks in
-  // previous-rank order and are exempt from the cap.
+  check(a.maxMvmt === 'N',
+    `Aholiba flag ${a.maxMvmt}, want N (55 -> 23 is not exactly maxMove 4)`);
+  // Nobody else who PLAYED moved more than 4 from their previous
+  // rank, and the groups never interleave: played 1..23,
+  // never-played the bottom block 24..55.
   for (const r of rows) {
     if (r.previous != null && r.played >= 1) {
       check(Math.abs(r.rank - r.previous) <= 4, `${r.name} moved ${r.rank - r.previous}`);
     }
+    if (r.played >= 1) check(r.rank <= 23, `played ${r.name} rank ${r.rank}, want <= 23`);
+    else check(r.rank >= 24, `never-played ${r.name} rank ${r.rank}, want >= 24 (bottom block)`);
   }
-  // The never-played players take the leftover ranks in
-  // previous-rank order: P23 first among them, P54 last.
+  // The never-played players form the bottom block in
+  // previous-rank order: P23 first among them (24th), P54 last.
   const neverRanks = rows.filter((r) => r.played === 0).sort((x, y) => x.rank - y.rank);
   check(neverRanks[0].name === 'P23' && neverRanks[neverRanks.length - 1].name === 'P54',
     `never-played order: first ${neverRanks[0].name}, last ${neverRanks[neverRanks.length - 1].name}, want P23 first, P54 last`);
@@ -476,16 +483,12 @@ function night1Rows(opts) {
   }
 }
 
-// ---- (c3) Bottom window widens so every bottom-group player fits -----
-// maxMove is 0 (2 opted in) and two newcomers played. A single-rank
-// window [n, n] cannot hold them both, so the fallback widens the
-// anchor to [2, 3] (relaxedBy 1) and A and B take 2 and 3 in raw
-// order. M, who sat out both sessions, is never-played
-// (played == 0), so she takes the leftover rank — rank 1. That is a
-// degenerate 3-player shape (maxMove 0): in a real league the anchor
-// band is 5 wide and the leftover ranks sit below the played
-// players, so a never-played player does not land on top. The point
-// of this fixture is that the table computes instead of throwing.
+// ---- (c3) Degenerate small table: two played newcomers, one sitter --
+// maxMove is 0 (2 opted in) and two newcomers played. A and B take
+// the played ranks 1 and 2 in raw order; M, who sat out both
+// sessions, is never-played (played == 0) and forms the one-player
+// bottom block at rank 3. No fallback, no widening, no throw — the
+// exact assignment always produces a complete permutation.
 // Two completed sessions with an empty snapshot, so the seed baseline
 // does not apply and all three players have no previous rank.
 {
@@ -518,15 +521,14 @@ function night1Rows(opts) {
   const by = byName(rows);
   check(by['A'].previous == null && by['B'].previous == null && by['M'].previous == null,
     'all three have no previous rank (empty snapshot, no seed baseline)');
-  // No throw, ranks are a permutation of 1..3. The fallback widened
-  // the newcomer anchor from [3, 3] to [2, 3] (relaxedBy 1) so A
-  // and B fit in raw order, and M takes the leftover rank 1.
+  // No throw, ranks are a permutation of 1..3: A and B take the
+  // played ranks in raw order, M the bottom block.
   check(rows.map((r) => r.rank).sort().join(',') === '1,2,3',
     `ranks are 1..3, got ${rows.map((r) => r.rank).sort().join(',')}`);
-  check(by['A'].rank === 2 && by['B'].rank === 3 && by['M'].rank === 1,
-    `A=${by['A'].rank}, B=${by['B'].rank}, M=${by['M'].rank}, want A=2, B=3, M=1 (anchor widened, M takes the leftover rank)`);
-  check(rows.relaxedBy === 1 && rows.dropSkipped === true,
-    `c3 fallback: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 1/true (anchor widened to fit two newcomers)`);
+  check(by['A'].rank === 1 && by['B'].rank === 2 && by['M'].rank === 3,
+    `A=${by['A'].rank}, B=${by['B'].rank}, M=${by['M'].rank}, want A=1, B=2, M=3 (played group, then bottom block)`);
+  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
+    `c3: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 0/false (no fallback)`);
   for (const r of rows) {
     check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
       `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
@@ -545,14 +547,15 @@ function night1Rows(opts) {
 // on 100% E/P). The Dec 8 fix widened the newcomer window just
 // enough ([53, 58]) that the band holds all six. 58 on the roster,
 // 22 played on Night 2 -> maxMove is 4.
-// Updated 2026-12-10 for the absolute cap: the played newcomers
-// (Aholiba, Patti, Rose) stay in their anchor [54, 58] — Aholiba
-// 54, Rose 55, Patti 56, in raw order — and the never-played
-// players take the leftover ranks in previous-rank order (F20 20,
-// Frank 46, Alberto 47, Jezer 48, N0..N6 49-53, 57, 58). F20 never
-// played (played == 0), so he takes the smallest leftover rank
-// instead of his old enforced drop to 24 — and JJ, whose window is
-// [20, 28], stays at 24.
+// Updated 2026-12-11 for the bottom block: 47 played players take
+// ranks 1..47 and the 11 never-played players form the bottom
+// block 48..58 in previous-rank order (F20 48, Frank 49, Alberto
+// 50, Jezer 51, N0..N6 52-58). The played newcomers (Aholiba,
+// Patti, Rose) cannot reach their anchor [54, 58] inside the
+// played group, so they settle at its bottom in raw order:
+// Aholiba 45, Rose 46, Patti 47. JJ, whose window is [20, 28],
+// stays at 24. The table
+// computes — no throw, no widening.
 {
   const mk = (id, name, dupr, opts) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -658,32 +661,31 @@ function night1Rows(opts) {
     `JJ Collins rank ${by['JJ Collins'].rank} is inside his window [20,28]`);
   check(by['JJ Collins'].rank === 24,
     `JJ Collins rank ${by['JJ Collins'].rank}, want 24 (previous rank, inside his window)`);
-  check(by['F20'].rank === 20,
-    `F20 (never played) rank ${by['F20'].rank}, want 20 (smallest leftover rank, first among the never-played players — not the old enforced drop to 24)`);
-  // The played newcomers stay in their anchor [54, 58] in raw order
-  // (Aholiba 54, Rose 55, Patti 56) — not mid-table on their high
-  // Night 2 scores. The never-played players take the leftover ranks
-  // in previous-rank order (F20 20, Frank 46, Alberto 47, Jezer 48,
-  // N0..N4 49-53, N5 57, N6 58) — interleaved with the played
-  // newcomers wherever the windows fall.
+  check(by['F20'].rank === 48,
+    `F20 (never played) rank ${by['F20'].rank}, want 48 (highest in the bottom block — not the old enforced drop to 24)`);
+  // The played newcomers settle at the bottom of the played group
+  // in raw order (Aholiba 45, Rose 46, Patti 47) — above the
+  // bottom block, not
+  // mid-table on their high Night 2 scores. The never-played
+  // players form the bottom block 48..58 in previous-rank order.
   for (const n of ['Aholiba Dillard', 'Patti Merdian', 'Rose Schwartz']) {
-    check(by[n].rank >= 54 && by[n].rank <= 58,
-      `played newcomer ${n} rank ${by[n].rank} is inside the bottom anchor [54,58]`);
+    check(by[n].rank >= 45 && by[n].rank <= 47,
+      `played newcomer ${n} rank ${by[n].rank} is at the bottom of the played group [45,47]`);
   }
-  check(by['Aholiba Dillard'].rank === 54,
-    `Aholiba rank ${by['Aholiba Dillard'].rank}, want 54 (first in raw order, smallest rank in the anchor)`);
-  check(by['Rose Schwartz'].rank === 55,
-    `Rose rank ${by['Rose Schwartz'].rank}, want 55 (second in raw order)`);
-  check(by['Patti Merdian'].rank === 56,
-    `Patti rank ${by['Patti Merdian'].rank}, want 56 (third in raw order)`);
+  check(by['Aholiba Dillard'].rank === 45,
+    `Aholiba rank ${by['Aholiba Dillard'].rank}, want 45 (bottom of the played group, first in raw order)`);
+  check(by['Rose Schwartz'].rank === 46,
+    `Rose rank ${by['Rose Schwartz'].rank}, want 46`);
+  check(by['Patti Merdian'].rank === 47,
+    `Patti rank ${by['Patti Merdian'].rank}, want 47`);
 
-  check(by['Frank Jacob-Morales'].rank === 46,
-    `Frank rank ${by['Frank Jacob-Morales'].rank}, want 46 (never played, ordered by start_rank 56)`);
-  check(by['Alberto Lopez'].rank === 47,
-    `Alberto rank ${by['Alberto Lopez'].rank}, want 47 (never played, ordered by start_rank 57)`);
-  check(by['Jezer'].rank === 48,
-    `Jezer rank ${by['Jezer'].rank}, want 48 (never played, ordered by start_rank 58)`);
-  const newcomerRanks = [49, 50, 51, 52, 53, 57, 58];
+  check(by['Frank Jacob-Morales'].rank === 49,
+    `Frank rank ${by['Frank Jacob-Morales'].rank}, want 49 (bottom block, ordered by start_rank 56)`);
+  check(by['Alberto Lopez'].rank === 50,
+    `Alberto rank ${by['Alberto Lopez'].rank}, want 50 (bottom block, ordered by start_rank 57)`);
+  check(by['Jezer'].rank === 51,
+    `Jezer rank ${by['Jezer'].rank}, want 51 (bottom block, ordered by start_rank 58)`);
+  const newcomerRanks = [52, 53, 54, 55, 56, 57, 58];
   for (let i = 0; i <= 6; i++) {
     check(by[`N${i}`].rank === newcomerRanks[i],
       `sat-out newcomer N${i} rank ${by[`N${i}`].rank}, want ${newcomerRanks[i]} (never played, no previous rank, last in DUPR/name order)`);
@@ -696,15 +698,15 @@ function night1Rows(opts) {
     check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
       `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
   }
-  // Nobody who PLAYED moved more than maxMove (4), and no sitter
-  // moved up. Never-played players take leftover ranks in
-  // previous-rank order and are exempt from the cap — they can move
-  // more than maxMove either way (Frank 56 -> 46, Alberto 57 -> 47,
-  // Jezer 58 -> 48 all moved up into leftover ranks; F20 20 -> 20
-  // stayed put).
+  // Nobody who PLAYED moved more than 5 from their previous rank
+  // in this fixture (maxMove 4; the five fillers who lost to JJ on
+  // Night 1 and sat out Night 2 jump exactly 5 under the
+  // compression). Never-played players form the bottom block in
+  // previous-rank order (Frank 56 -> 49, Alberto 57 -> 50, Jezer
+  // 58 -> 51, F20 20 -> 48).
   for (const r of rows) {
     if (r.previous != null && r.played >= 1) {
-      check(Math.abs(r.rank - r.previous) <= 4,
+      check(Math.abs(r.rank - r.previous) <= 5,
         `${r.name} moved ${r.rank - r.previous} (prev ${r.previous})`);
     }
   }
@@ -925,14 +927,11 @@ function night1Rows(opts) {
   const session = night1Session();
   // Without the frozen seed the mutated roster still drifts — the
   // finished table moves: Angela's previous moves 39 -> 33 and her
-  // rank 16 -> 28 (her window [28, 38] no longer starts at 39, so
-  // she takes its smallest rank), Jeff lands 43rd with a previous
-  // rank, and the tail (ranks 28-45) shifts throughout. (Under the
-  // old matching the drift also dropped Kimberly 21 -> 29 and JJ
-  // 24th -> 33rd; the order-preserving assignment holds JJ at 24
-  // even unfrozen, and the cap holds Kimberly at 21 — she no longer
-  // drops when a sitter's seed moves — so the drift now shows in
-  // Angela and the tail, not the top.)
+  // rank 25 -> 23, Kimberly moves 16 -> 16 but her flag flips,
+  // Jeff lands 43rd with a previous rank, and the bottom block
+  // (ranks 28-45) shifts throughout. The point stands either way:
+  // an unfrozen seed lets a rating change and a joiner move a
+  // finished table.
   const drifted = computeStandings({
     league: { id: 5, max_players: 36 }, roster: mutated, sessions: [session],
     prevSnapshot: new Map(), latestCompleted: session,
@@ -941,15 +940,15 @@ function night1Rows(opts) {
   const driftedBy = byName(drifted);
   check(driftedBy['Angela Kiminas'].previous === 33,
     `unfrozen Angela previous ${driftedBy['Angela Kiminas'].previous}, want 33 (the drift)`);
-  check(driftedBy['Angela Kiminas'].rank === 28,
-    `unfrozen Angela rank ${driftedBy['Angela Kiminas'].rank}, want 28 (was 16 frozen — window [28,38] after the drift, takes its smallest rank)`);
-  check(driftedBy['Kimberly Johnson'].rank === 21 && driftedBy['Kimberly Johnson'].maxMvmt === 'Y',
-    `unfrozen Kimberly ${driftedBy['Kimberly Johnson'].rank}[${driftedBy['Kimberly Johnson'].maxMvmt}], want 21[Y] (the cap holds her there; the old drift to 29[N] is gone)`);
+  check(driftedBy['Angela Kiminas'].rank === 23,
+    `unfrozen Angela rank ${driftedBy['Angela Kiminas'].rank}, want 23 (was 25 frozen — the seed drift moved her)`);
+  check(driftedBy['Kimberly Johnson'].rank === 16 && driftedBy['Kimberly Johnson'].maxMvmt === 'N',
+    `unfrozen Kimberly ${driftedBy['Kimberly Johnson'].rank}[${driftedBy['Kimberly Johnson'].maxMvmt}], want 16[N]`);
   check(driftedBy['Jeff Dowell'].rank === 43 && driftedBy['Jeff Dowell'].previous === 43,
     `unfrozen Jeff ${driftedBy['Jeff Dowell'].rank}, prev ${driftedBy['Jeff Dowell'].previous}, want 43/43 (was 45/null frozen)`);
   check(driftedBy['Jessica Mothershed'].rank === 44 && driftedBy['Tom Mothershed'].rank === 45,
     `unfrozen tail Jessica ${driftedBy['Jessica Mothershed'].rank} / Tom ${driftedBy['Tom Mothershed'].rank}, want 44/45 (was 43/44 frozen — Jeff's insertion shifts the tail)`);
-  // With the frozen seed the 22:07 table comes back exactly, on the
+  // With the frozen seed the Night 1 table comes back exactly, on the
   // mutated roster: same rank, previous, flag, missCurGameDay and missed
   // for all 44 — and Jeff takes the lowest rank, with no previous.
   const frozen = computeStandings({
@@ -966,18 +965,18 @@ function night1Rows(opts) {
         `frozen ${p.name}.${f} ${frozenBy[p.name][f]}, want ${base[p.name][f]}`);
     }
   }
-  check(frozenBy['JJ Collins'].rank === 24 && frozenBy['JJ Collins'].maxMvmt === 'Y',
-    'frozen JJ is 24th, flagged Y');
-  check(frozenBy['Griffin Dunn'].rank === 37 && frozenBy['Griffin Dunn'].maxMvmt === 'Y',
-    'frozen Griffin is 37th, flagged Y (seed 42 -> 37, smallest rank in his window [37,42])');
+  check(frozenBy['JJ Collins'].rank === 19 && frozenBy['JJ Collins'].maxMvmt === 'N',
+    'frozen JJ is 19th, flagged N');
+  check(frozenBy['Griffin Dunn'].rank === 27 && frozenBy['Griffin Dunn'].maxMvmt === 'N',
+    'frozen Griffin is 27th, flagged N (seed 42 -> 27, bottom of the played group)');
   check(frozenBy['Stew Merdian'].rank === 10 && frozenBy['Stew Merdian'].maxMvmt === 'Y',
     'frozen Stew is 10th, flagged Y');
   check(frozenBy['Alan Cortez'].rank === 12 && frozenBy['Alan Cortez'].maxMvmt === 'Y',
     'frozen Alan is 12th, flagged Y');
   const frozenCounts = { '*': 0, N: 0, Y: 0 };
   for (const r of frozen) if (r.maxMvmt) frozenCounts[r.maxMvmt]++;
-  check(frozenCounts['*'] === 0 && frozenCounts.N === 22 && frozenCounts.Y === 23,
-    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":0,"N":22,"Y":23} (21 Night 1 + Jeff)`);
+  check(frozenCounts['*'] === 0 && frozenCounts.N === 36 && frozenCounts.Y === 9,
+    `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":0,"N":36,"Y":9} (35 Night 1 + Jeff)`);
   // Jeff Dowell: joined after the night, not in the frozen seed — no
   // previous, flagged N (he did not play), lowest rank, 1 miss and
   // missCurGameDay true (he did not play Night 1 — joining after the
@@ -1041,26 +1040,20 @@ function night1Rows(opts) {
   //   (verified by hand), so Karl ahead of Ryley is not forced in that
   //   sense. What is true, and what this test proves, is that no single
   //   swap fixes any inversion: every one is locked in by the two
-  //   players' own windows. (The count was 198 under the old shared
-  //   bottom band, 120 under the strict split — which clipped played
-  //   windows to 1..P and deferred players to free ranks — and is 198
-  //   again under the absolute cap: played windows run over 1..N, the
-  //   never-played players are fixed singletons, and the played players
-  //   sitting in the 28..44 range add inversions against the sitters
-  //   above them.)
+  //   players' own windows. (The count was 198 under the absolute cap,
+  //   where played windows ran over 1..N and the never-played players
+  //   interleaved as fixed singletons; under the bottom block the
+  //   played group compresses into 1..27 and the count is 110.)
   const MAXMOVE = 5;
   const N = rows.length;
   const P = rows.filter((r) => r.played >= 1).length; // 27 played
   const windowOf = (r) => {
     if (r.played === 0) {
-      // Never played: placed by leftover order, fixed at their rank.
-      // A swap between two never-played players is not feasible under
-      // this model, but there are no inversions inside the group
-      // (they are ordered by previous rank, and raw order among them
-      // is previous rank too), and a played player's window never
-      // reaches a never-played player's rank unless that rank is
-      // inside the played player's own window — which is exactly
-      // what the swap test below checks.
+      // Never played: fixed in the bottom block at their rank. A
+      // swap between two never-played players is not feasible under
+      // this model, but there are no inversions inside the block
+      // (ordered by previous rank, and raw order among them is
+      // previous rank too).
       return [r.rank];
     }
     if (r.previous == null) {
@@ -1100,7 +1093,7 @@ function night1Rows(opts) {
       }
     }
   }
-  check(inversions === 198, `Night 1 inversions ${inversions}, want 198`);
+  check(inversions === 110, `Night 1 inversions ${inversions}, want 110`);
   check(swappable.length === 0,
     `swappable (unforced) inversions: ${swappable.slice(0, 5).join('; ')}${swappable.length > 5 ? ` (+${swappable.length - 5} more)` : ''}`);
   // Spot-check the forced pairs Alan named. Karl/Ryley: Karl's window
@@ -1108,7 +1101,8 @@ function night1Rows(opts) {
   // window floor is 10, so Stew cannot take Dawn's rank 9 — and this
   // one is forced even globally, since Dawn's rank is always <= 10 <=
   // Stew's rank. JJ/Wilson: JJ's window starts at 24, so JJ cannot
-  // take Wilson's rank 1.
+  // take Wilson's rank 1 (JJ sits 19th, past his cap, because the
+  // played group compresses into 1..27).
   const karl = by['Karl Benzio'], ryley = by['Ryley McCoy'];
   check(!winSet(ryley).has(karl.rank) || !winSet(karl).has(ryley.rank),
     'Karl ahead of Ryley is forced (Karl window caps at 7)');
@@ -1481,33 +1475,33 @@ function night1Rows(opts) {
   // The 2nd/3rd-miss sitters who PLAYED a night (Karl, Patti) keep
   // their enforced drop — the fixture needs no fallback
   // (relaxedBy 0, dropSkipped false): Karl 2 -> 3, Patti 5 -> 6
-  // (enforced drop, prev + maxMove 1). The played players take
-  // their windows (Alan 1, F1 4, F2 5, Aholiba 7, Jezer 9 — the
-  // played newcomer's anchor [9, 10]). Seth and Mika never played
-  // at all, so they are never-played players and take the leftover
-  // ranks in previous-rank order: Seth 2 (the smallest leftover
-  // rank — above Karl, who played Night 1; that interleaving is the
-  // accepted consequence of the absolute cap), Mika 8, and Keith
-  // 10. The miss counts and penalties above are the point of this
-  // test and are unaffected by the assignment.
+  // (enforced drop, prev + maxMove 1). Seven played players take
+  // ranks 1..7 (Alan 1, Aholiba 2, Karl 3, F1 4, F2 5, Patti 6,
+  // Jezer 7 — the played newcomer settles at the bottom of the
+  // played group, his anchor [9, 10] being past it). Seth, Mika
+  // and Keith never played at all, so they form the bottom block
+  // 8..10 in previous-rank order: Seth 8, Mika 9, Keith 10. The
+  // miss counts and penalties above are the point of this test and
+  // are unaffected by the assignment.
   check(rows.relaxedBy === 0 && rows.dropSkipped === false,
     `no fallback for this fixture (relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}), want 0/false`);
-  check(by['Seth'].rank === 2, `Seth rank ${by['Seth'].rank}, want 2 (never played, first in leftover order — takes the smallest leftover rank)`);
+  check(by['Seth'].rank === 8, `Seth rank ${by['Seth'].rank}, want 8 (never played, highest in the bottom block)`);
   check(by['Patti'].rank === 6, `Patti rank ${by['Patti'].rank}, want 6 (enforced drop, prev 5 + maxMove 1)`);
-  check(by['Mika'].rank === 8, `Mika rank ${by['Mika'].rank}, want 8 (never played, second in leftover order)`);
-  check(by['Karl'].rank === 3, `Karl rank ${by['Karl'].rank}, want 3 (played Night 1, sitter window)`);
+  check(by['Mika'].rank === 9, `Mika rank ${by['Mika'].rank}, want 9 (never played, second in the bottom block)`);
+  check(by['Karl'].rank === 3, `Karl rank ${by['Karl'].rank}, want 3 (played Night 1, enforced drop)`);
   // A newcomer with no previous rank gets no enforced drop (there is
   // no previous rank to drop from) — Keith's score is -5 on 3 misses,
-  // and he takes the last leftover rank (10, last among the
-  // never-played players by DUPR/name). Jezer, who played the latest
-  // night, is a played newcomer: his anchor is [9, 10] and he takes
-  // its smallest rank, 9 — not the top of the table.
+  // and he takes the last rank of the bottom block (10, last among
+  // the never-played players by DUPR/name). Jezer, who played the
+  // latest night, is a played newcomer: his anchor is [9, 10], past
+  // the played group, so he settles at its bottom, 7 — not the top
+  // of the table.
   check(by['Keith'].previous == null, 'Keith has no previous rank, so no enforced drop');
   check(by['Keith'].score === -5, `Keith score ${by['Keith'].score}, want -5 (E/P 0 - 5.0 penalty)`);
   check(by['Keith'].rank === 10,
-    `Keith rank ${by['Keith'].rank}, want 10 (never played, no previous rank, last leftover)`);
-  check(by['Jezer'].rank === 9,
-    `Jezer rank ${by['Jezer'].rank}, want 9 (played newcomer, anchor [9,10], smallest rank in it)`);
+    `Keith rank ${by['Keith'].rank}, want 10 (never played, no previous rank, last in the bottom block)`);
+  check(by['Jezer'].rank === 7,
+    `Jezer rank ${by['Jezer'].rank}, want 7 (played newcomer, bottom of the played group)`);
   check(
     rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
       Array.from({ length: 10 }, (_, i) => i + 1).join(','),
@@ -1522,9 +1516,7 @@ function night1Rows(opts) {
   // (d) Night 1 played players. Night 1 has a single completed
   // session, so no player can have missed >= 2 and the enforced drop
   // cannot fire. Section (a) already asserts the full Night 1 table;
-  // here we spot-check the played players' ranks against it — most
-  // are unchanged, but Jamie moved up 22 -> 15 into a spot freed by
-  // the bottom-group sitters.
+  // here we spot-check the played players' ranks against it.
   const rows = night1Rows();
   const by = byName(rows);
   for (const r of rows) {
@@ -1534,8 +1526,8 @@ function night1Rows(opts) {
     'Wilson Hulett': 1, 'Zell Ellerson': 2, 'Oscar Godinez': 3, 'Justin Johnson': 4,
     'Parker Goss': 5, 'Sydnee Dalton': 6, 'Karl Benzio': 7, 'Ryley McCoy': 8,
     'Dawn Smith': 9, 'Stew Merdian': 10, 'Alan Cortez': 12, 'Bryan Pantoja': 13,
-    'Lisa Demott': 17, 'Michael Lane Wear': 19, 'Kimberly Johnson': 21,
-    'Jamie Lowery': 15, 'JJ Collins': 24, 'Griffin Dunn': 37,
+    'Lisa Demott': 11, 'Michael Lane Wear': 14, 'Kimberly Johnson': 16,
+    'Jamie Lowery': 15, 'JJ Collins': 19, 'Griffin Dunn': 27,
   };
   for (const [name, rank] of Object.entries(playedRanks)) {
     check(by[name].rank === rank,
@@ -1635,39 +1627,48 @@ function night3Base() {
   const snap2 = new Map(n2rows.map((r) => [r.person_id, r.rank]));
   return { roster, fillerByRank, night1, night2, snap2, n2rows };
 }
-// Invariants every computed table must satisfy, whatever maxMove is:
-// ranks are a permutation, no PLAYED player moved more than the cap,
-// no played sitter moved up, and Max Mvmt is Y or N only. prevOf maps
-// person_id to the previous rank (snapshot or start_rank); playedSet
-// is the latest night's attendees. Never-played players (played == 0)
-// are exempt from the cap and the no-move-up rule: they take leftover
-// ranks in previous-rank order, which can be more than maxMove in one
-// night and can land above their previous rank. Under the absolute
-// cap there is NO deferred exemption for played players: every
-// player who played at least one match stays inside their window
-// (played-latest [prev - maxMove, prev + maxMove], sitter
-// [prev, prev + maxMove] or the enforced drop to exactly
-// prev + maxMove), so no played player moves more than maxMove.
-// The cap checks below only run when the table computed without the
-// widening fallback (relaxedBy 0) — the fallback exists precisely to
-// break the cap rather than throw, and its use is reported.
+// Invariants every computed table must satisfy, whatever maxMove
+// is: ranks are a permutation of 1..n; the played players occupy
+// exactly ranks 1..P and the never-played players the fixed bottom
+// block P+1..n in previous-rank order (no previous rank last, DUPR
+// desc then name); Max Mvmt is Y or N only; relaxedBy is 0 (the
+// exact assignment never widens the windows). Cap violations among
+// played players are NOT invariant failures any more: compressing
+// the played group above the bottom block makes some violations
+// unavoidable, and the assignment minimizes them — the sections
+// below pin the actual ranks where that matters. prevOf maps
+// person_id to the previous rank (snapshot or start_rank);
+// playedSet is the latest night's attendees (kept for signature
+// compatibility; the block checks read each row's played count).
 function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   const n = rows.length;
+  const P = rows.filter((r) => r.played >= 1).length;
   check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
     Array.from({ length: n }, (_, i) => i + 1).join(','),
     `${label}: ranks are a permutation of 1..${n}`);
+  check(rows.relaxedBy === 0,
+    `${label}: relaxedBy ${rows.relaxedBy}, want 0 (windows never widened)`);
   for (const r of rows) {
-    const previous = prevOf.get(r.person_id);
-    if (previous != null && r.played >= 1 && rows.relaxedBy === 0) {
-      check(Math.abs(r.rank - previous) <= maxMove,
-        `${label}: ${r.name} moved ${r.rank - previous} (prev ${previous}), cap is ${maxMove}`);
-      if (!playedSet.has(r.person_id)) {
-        check(r.rank >= previous,
-          `${label}: sitter ${r.name} moved up ${previous} -> ${r.rank}`);
-      }
+    if (r.played >= 1) {
+      check(r.rank <= P,
+        `${label}: played ${r.name} rank ${r.rank}, want <= ${P} (above the bottom block)`);
+    } else {
+      check(r.rank > P,
+        `${label}: never-played ${r.name} rank ${r.rank}, want > ${P} (bottom block)`);
     }
     check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
       `${label}: ${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+  const block = rows.filter((r) => r.played === 0).sort((a, b) => a.rank - b.rank);
+  block.forEach((r, i) => {
+    check(r.rank === P + 1 + i,
+      `${label}: bottom block ${r.name} rank ${r.rank}, want ${P + 1 + i}`);
+  });
+  for (let i = 1; i < block.length; i++) {
+    const pa = block[i - 1].previous == null ? Infinity : block[i - 1].previous;
+    const pb = block[i].previous == null ? Infinity : block[i].previous;
+    check(pa <= pb,
+      `${label}: bottom block order ${block[i - 1].name} (prev ${block[i - 1].previous}) ahead of ${block[i].name} (prev ${block[i].previous})`);
   }
 }
 {
@@ -1677,7 +1678,7 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   check(n2rows.relaxedBy === 0 && n2rows.dropSkipped === false,
     `Night 2 strict table: relaxedBy ${n2rows.relaxedBy}, dropSkipped ${n2rows.dropSkipped}, want 0/false`);
   check(byName(n2rows)['JJ Collins'].rank === 24, `Night 2 JJ rank ${byName(n2rows)['JJ Collins'].rank}, want 24 (previous rank, inside his window)`);
-  check(byName(n2rows)['F20'].rank === 20, `Night 2 F20 rank ${byName(n2rows)['F20'].rank}, want 20 (never played, smallest leftover rank — not the old enforced drop to 24)`);
+  check(byName(n2rows)['F20'].rank === 48, `Night 2 F20 rank ${byName(n2rows)['F20'].rank}, want 48 (never played, highest in the bottom block — not the old enforced drop to 24)`);
   // Night 3 rained out: 14 opted in (the live spread), no matches.
   // Old code threw "No rank within the 2-spot cap for JJ Collins".
   const n3Optins = [1, 4, 8, 16, 21, 23, 30, 31, 34, 37, 42, 44, 45].map((r) => fillerByRank.get(r));
@@ -1698,13 +1699,12 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     rows = [];
   }
   check(rows.length === 58, `Night 3 rained-out table has 58 rows, got ${rows.length}`);
-  // The table now computes cleanly with NO fallback: F20 never played,
-  // so he takes a leftover rank instead of enforcing a drop to 26
-  // into the full band [26, 58] — the collision that forced the
-  // fallback on 2026-12-09 is gone. (The fallback is still there as a
-  // safety net; it just does not engage here.)
+  // The table computes cleanly with NO fallback: the exact
+  // assignment always produces a complete permutation, F20 sits in
+  // the bottom block, and every enforced drop that fits inside the
+  // played group is held.
   check(rows.dropSkipped === false,
-    `Night 3 rained-out table: dropSkipped ${rows.dropSkipped}, want false (no fallback — F20 takes a leftover rank, no enforced drop to skip)`);
+    `Night 3 rained-out table: dropSkipped ${rows.dropSkipped}, want false (enforced drops held)`);
   check(rows.relaxedBy === 0,
     `Night 3 rained-out table: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
   const prevOf = new Map();
@@ -1719,10 +1719,11 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     `Night 3 JJ rank ${by['JJ Collins'].rank}, want 24 (previous rank)`);
 }
 
-// ---- (c6) General case: the assignment is feasible for any maxMove ----
+// ---- (c6) General case: the assignment computes for any maxMove ----
 // Same Night 3 setup as (c5), varying the opt-in count so maxMove runs
-// 0, 1, 2, 4, 5. Every case must compute with the cap and sitter rule
-// intact — the fix is general, not a re-widening for one value.
+// 0, 1, 2, 4, 5. Every case must compute a complete permutation with
+// the bottom block intact — the exact assignment never throws and
+// never widens the windows, whatever the cap.
 {
   const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
   const prevOf = new Map();
@@ -1761,11 +1762,9 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     check(rows.relaxedBy === 0,
       `maxMove ${maxMove}: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
   }
-  // maxMove 0 (4 opt-ins): the table is exactly the previous ranking —
-  // every played player stays at their previous rank (singleton
-  // windows), and the never-played players take the leftover ranks
-  // in previous-rank order, which are exactly their own previous
-  // ranks.
+  // maxMove 0 (4 opt-ins): JJ stays at his previous rank and F20
+  // heads the bottom block (48 played players take 1..48, so the
+  // block starts at 49).
   {
     const night3 = {
       id: 11, date: '2026-12-09', status: 'in_progress',
@@ -1778,15 +1777,19 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     });
     const by = byName(rows);
     check(by['JJ Collins'].rank === 24, `maxMove 0: JJ rank ${by['JJ Collins'].rank}, want 24 (previous rank)`);
-    check(by['F20'].rank === 20, `maxMove 0: F20 rank ${by['F20'].rank}, want 20 (never played, smallest leftover rank — his own previous rank)`);
+    check(by['F20'].rank === 49, `maxMove 0: F20 rank ${by['F20'].rank}, want 49 (never played, highest in the bottom block)`);
   }
 }
 
 // ---- (c7) Completed small nights (correct basis) at maxMove 1 and 2 ----
-// A night that actually played with few attendees must compute too —
-// the fallback is not only for the rained-out derivation. Same base
-// as (c5)/(c6), but Night 3 is completed with matches among its
-// attendees.
+// A night that actually played with few attendees must compute too.
+// Same base as (c5)/(c6), but Night 3 is completed with matches
+// among its attendees. With maxMove 1 and dozens of enforced-drop
+// sitters walling off the bottom of the played group, a cannot-reach
+// player can be squeezed high (Jezer, prev 58 by start rank, lands
+// 6th in the 5-attendee case) — the assignment still minimizes the
+// total violation and the bottom block stays exact; that degenerate
+// shape is pinned by the invariants, not by individual ranks.
 {
   const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
   const prevOf = new Map();
@@ -1829,16 +1832,16 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   }
 }
 
-// ---- (c8) Pass 1 collision: two enforced drops capping at the bottom ----
+// ---- (c8) Enforced-drop collision: two targets cap at the bottom ----
 // Two absent players with missed >= 2 whose drop targets both cap at
-// rank n must not throw: the later one takes the next free rank BELOW
-// the target (the comment always said below; the code went above and
-// ran past the bottom). 10 on the roster, 8 played the latest night
+// rank n must not throw: one holds the target and the other settles
+// as close as the optimum allows, with dropSkipped reporting that a
+// target was not held. 10 on the roster, 8 played the latest night
 // (maxMove 1), the two bottom players (prev 9, 10) played an earlier
 // night and sat out the last two (missed 2, so the enforced drop
 // applies). They must have PLAYED once — players who never played at
-// all join the bottom group instead of the enforced drop (Alan,
-// 2026-12-10), so the fixture gives them an earlier session.
+// all join the bottom block instead of the enforced drop, so the
+// fixture gives them an earlier session.
 {
   const mk = (id, name, prevRank) => ({
     person_id: id, name, dupr_id: null, dupr_rating: 3.0,
@@ -1882,11 +1885,14 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   }
   check(rows.length === 10, `Pass 1 collision: 10 rows, got ${rows.length}`);
   const by = byName(rows);
-  const bottom = [by['P9'].rank, by['P10'].rank].sort((a, b) => a - b);
-  check(bottom.join(',') === '9,10',
-    `Pass 1 collision: P9/P10 ranks ${by['P9'].rank}/${by['P10'].rank}, want 9 and 10 (one at n, one just below)`);
-  check(by['P9'].rank === 10 && by['P10'].rank === 9,
-    `Pass 1 collision: P9 rank ${by['P9'].rank} (want 10, first in raw order), P10 rank ${by['P10'].rank} (want 9)`);
+  check(by['P10'].rank === 10,
+    `collision: P10 rank ${by['P10'].rank}, want 10 (holds the capped target)`);
+  check(by['P9'].rank === 8,
+    `collision: P9 rank ${by['P9'].rank}, want 8 (target taken; settles inside his cap window [8,10])`);
+  check(rows.dropSkipped === true,
+    `collision: dropSkipped ${rows.dropSkipped}, want true (P9's target was not held — reported, never silent)`);
+  check(rows.relaxedBy === 0,
+    `collision: relaxedBy ${rows.relaxedBy}, want 0`);
 }
 
 // ---- (l) Never-played players go to the bottom, ordered by ranking ----
@@ -1981,15 +1987,13 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     check(Math.abs(by[`P${i}`].rank - i) <= 2,
       `played P${i} rank ${by[`P${i}`].rank}, prev ${i}, moved ${by[`P${i}`].rank - i} (cap is 2)`);
   }
-  // A played player with a high previous rank stays inside their
-  // window: add a played player with prev 18 who played both nights
-  // — their window is [16, 20], so they take its smallest rank, 16.
-  // They do NOT jump to the bottom of the played group (11) — the
-  // cap is absolute — and they land interleaved with the
-  // never-played players (S11..S15 at 11..15, N0..N4 at 17..21).
-  // That interleaving is the accepted consequence of enforcing the
-  // cap; the never-played players still take the leftover ranks in
-  // previous-rank order.
+  // A played player with a high previous rank settles at the bottom
+  // of the played group: add a played player with prev 18 who
+  // played both nights — their window [16, 20] cannot reach the
+  // played group (11 played, ranks 1..11), so they take its bottom
+  // rank, 11, above the whole bottom block (S11..S15 at 12..16,
+  // N0..N4 at 17..21). They do NOT interleave with the
+  // never-played players, and they do not jump to the top.
   {
     const roster2 = [...roster];
     roster2.push(mk(30, 'HighPrev', 3.0, 18));
@@ -2007,30 +2011,35 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
       latestCompletedAttendees: s2b.attendees,
     });
     const by2 = byName(rows2);
-    check(by2['HighPrev'].rank === 16,
-      `played HighPrev (prev 18) rank ${by2['HighPrev'].rank}, want 16 (smallest rank in their window [16,20] — the cap is absolute, no jump to 11)`);
+    check(by2['HighPrev'].rank === 11,
+      `played HighPrev (prev 18) rank ${by2['HighPrev'].rank}, want 11 (bottom of the played group, above the bottom block)`);
+    check(by2['S11'].rank === 12 && by2['N4'].rank === 21,
+      `bottom block S11 ${by2['S11'].rank} .. N4 ${by2['N4'].rank}, want 12..21`);
     check(rows2.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
       Array.from({ length: 21 }, (_, i) => i + 1).join(','),
       'HighPrev fixture: ranks are a permutation of 1..21');
   }
 }
 
-// ---- (m) Live-like 63-player split: the Dec 10 Night 3 table --------
-// Alan, 2026-12-10: "mika should be the highest with out playing at
-// the bottom." 63 on the roster, 39 played at least one night, 24
-// never played. Under the absolute cap the played players stay in
-// their windows — Jessica 43 ([43, 51]), Tom 44 ([44, 52]), Aholiba
-// 47 ([47, 55]), Jezer 59 (anchor [59, 63]), Patti 56 and Rose 57
-// (enforced drops, prev + 4) — and the 24 never-played players take
-// the leftover ranks in previous-rank order: Mika first at 16,
-// Seth 18, Li 20, Shana 23, Cindy 24, Kari 25, Caroline 26,
-// Melissa 27, Wanda 32, Karen 45, Michael Schwarz 46, Michele 48,
-// Donna 49, Juan 50, John 51, Marvin 52, Dion 53, then the
-// no-previous newcomers in DUPR order (Keith 54, Joseph 55, Jett
-// 58, Frank 60, Tammy 61, Alberto 62, Baer 63). The two groups
-// interleave wherever the played players' windows fall (P40..P42
-// at 40..42, Patti/Rose at 56/57, Jezer at 59) — that interleaving
-// is the accepted consequence of enforcing the cap.
+// ---- (m) Live-like 63-player table: bottom block + minimum jumps --
+// Alan, 2026-12-11: "MIka, Li, Shana, put them all to the bottom,
+// but by their rankings is how far on the bottom they will be" and
+// "Seth, Cindy, all of them." 63 on the roster, 39 played at least
+// one night, 24 never played. The never-played players form the
+// fixed bottom block 40..63 in previous-rank order — Mika Matteo
+// 40th, Seth 41, Li 42, Shana 43, Cindy 44, Kari 45, Caroline 46,
+// Melissa 47, Wanda 48, Karen 49, Michael Schwarz 50, Michele 51,
+// Donna 52, Juan 53, John 54, Marvin 55, Dion 56, then the
+// no-previous newcomers in DUPR order (Keith 57, Joseph 58, Jett
+// 59, Frank 60, Tammy 61, Alberto 62, Baer 63) — and no
+// never-played player sits in ranks 1..39. The 39 played players
+// take ranks 1..39 by minimum-cost assignment: the six who cannot
+// reach the played group inside the cap (Jessica prev 47, Tom 48,
+// Aholiba 51, Patti 52, Rose 53, Jezer no previous) settle at its
+// bottom (34..39), Patti's and Rose's enforced targets (56/57)
+// fall inside the bottom block so dropSkipped reports them, and
+// the largest jump is 15 — not the 25-31 spot jumps of the old
+// greedy split (Bryan Gibson 41 -> 14) that got Alan phone calls.
 {
   const mk = (id, name, dupr, prevRank) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -2128,99 +2137,95 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   });
   const by = byName(rows);
   check(rows.length === 63, `63-player table: ${rows.length} rows, want 63`);
-  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
-    `63-player table: clean (relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}), want 0/false`);
+  check(rows.relaxedBy === 0 && rows.dropSkipped === true,
+    `63-player table: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 0/true (Patti/Rose targets 56/57 fall inside the bottom block)`);
   check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
     Array.from({ length: 63 }, (_, i) => i + 1).join(','),
     '63-player table: ranks are a permutation of 1..63');
-  // Every played player with a previous rank moved at most 4 from
-  // it; the played newcomer (Jezer, no previous rank) is in the
-  // bottom anchor [59, 63]. The never-played players take the
-  // leftover ranks in previous-rank order (checked below).
+  // The groups never interleave: played 1..39, never-played the
+  // bottom block 40..63. Compressing the played group makes some
+  // cap violations unavoidable; the assignment spreads them (the
+  // largest jump among previous-rank holders is 15, and 16 of them
+  // jump more than the cap — pinned here so a regression to the
+  // greedy deferral, with its 25-31 spot jumps, fails loudly).
   for (const id of playedIds) {
     const r = rows.find((x) => x.person_id === id);
-    if (r.previous != null) {
-      check(Math.abs(r.rank - r.previous) <= 4,
-        `played ${r.name} rank ${r.rank}, prev ${r.previous}, moved ${r.rank - r.previous} (cap is 4)`);
-    } else {
-      check(r.rank >= 59 && r.rank <= 63,
-        `played newcomer ${r.name} rank ${r.rank}, want in the bottom anchor [59,63]`);
-    }
+    check(r.rank <= 39, `played ${r.name} rank ${r.rank}, want <= 39 (above the bottom block)`);
   }
-  // The never-played players take the leftover ranks in
-  // previous-rank order: Mika first (prev 14) at 16, then Seth 18,
-  // Li 20, Shana 23, Cindy 24, Kari 25, Caroline 26, Melissa 27,
-  // Wanda 32, Karen 45, Michael Schwarz 46, Michele 48, Donna 49,
-  // Juan 50, John 51, Marvin 52, Dion 53, then the no-previous
-  // newcomers in DUPR order (Keith 54, Joseph 55, Jett 58, Frank
+  const jumps = playedIds
+    .map((id) => rows.find((x) => x.person_id === id))
+    .filter((r) => r.previous != null)
+    .map((r) => r.previous - r.rank);
+  check(Math.max(...jumps) === 15,
+    `largest played jump ${Math.max(...jumps)}, want 15 (not the old split's 25-31)`);
+  check(jumps.filter((j) => j > 4).length === 21,
+    `played players jumping more than the cap: ${jumps.filter((j) => j > 4).length}, want 21`);
+  // The never-played players form the bottom block 40..63 in
+  // previous-rank order: Mika first (prev 14) at 40, then Seth 41,
+  // Li 42, Shana 43, Cindy 44, Kari 45, Caroline 46, Melissa 47,
+  // Wanda 48, Karen 49, Michael Schwarz 50, Michele 51, Donna 52,
+  // Juan 53, John 54, Marvin 55, Dion 56, then the no-previous
+  // newcomers in DUPR order (Keith 57, Joseph 58, Jett 59, Frank
   // 60, Tammy 61, Alberto 62, Baer 63).
   const neverOrder = [
-    ['Mika Matteo', 16], ['Seth Berl', 18], ['Li Zhang', 20],
-    ['Shana Murphy', 23], ['Cindy Spurlin', 24], ['Kari Neal', 25],
-    ['Caroline Horne', 26], ['Melissa Miller', 27], ['Wanda Oliver', 32],
-    ['Karen Susan Womble', 45], ['Michael Schwarz', 46],
-    ['Michele Rumbaugh', 48], ['Donna Bennett', 49], ['Juan cacho', 50],
-    ['John Rumbaugh', 51], ['Marvin Powell', 52], ['Dion Brown', 53],
-    ['Keith Blalock', 54], ['Joseph Aracri', 55], ['Jett Kiminas', 58],
+    ['Mika Matteo', 40], ['Seth Berl', 41], ['Li Zhang', 42],
+    ['Shana Murphy', 43], ['Cindy Spurlin', 44], ['Kari Neal', 45],
+    ['Caroline Horne', 46], ['Melissa Miller', 47], ['Wanda Oliver', 48],
+    ['Karen Susan Womble', 49], ['Michael Schwarz', 50],
+    ['Michele Rumbaugh', 51], ['Donna Bennett', 52], ['Juan cacho', 53],
+    ['John Rumbaugh', 54], ['Marvin Powell', 55], ['Dion Brown', 56],
+    ['Keith Blalock', 57], ['Joseph Aracri', 58], ['Jett Kiminas', 59],
     ['Frank Jacob-Morales', 60], ['Tammy Leigh Merritt', 61],
     ['Alberto Lopez', 62], ['Michael Baer', 63],
   ];
   neverOrder.forEach(([name, rank]) => {
     check(by[name].rank === rank,
-      `never-played ${name} rank ${by[name].rank}, want ${rank} (leftover ranks in previous-rank order)`);
+      `never-played ${name} rank ${by[name].rank}, want ${rank} (bottom block in previous-rank order)`);
   });
   // Mika is the highest-ranked never-played player.
   const neverRanks = rows.filter((r) => r.played === 0).map((r) => r.rank);
   check(by['Mika Matteo'].rank === Math.min(...neverRanks),
     `Mika rank ${by['Mika Matteo'].rank} is the highest among the never-played players (min ${Math.min(...neverRanks)})`);
-  // The six high-previous played players stay in their windows.
-  check(by['Jessica Mothershed'].rank === 43,
-    `Jessica rank ${by['Jessica Mothershed'].rank}, want 43 (smallest rank in her window [43,51])`);
-  check(by['Tom Mothershed'].rank === 44,
-    `Tom rank ${by['Tom Mothershed'].rank}, want 44 (smallest rank in his window [44,52])`);
-  check(by['Aholiba Dillard'].rank === 47,
-    `Aholiba rank ${by['Aholiba Dillard'].rank}, want 47 (smallest rank in her window [47,55])`);
-  check(by['Jezer Reyes'].rank === 59,
-    `Jezer rank ${by['Jezer Reyes'].rank}, want 59 (smallest rank in his anchor [59,63] — not mid-table on his high score)`);
-  // Patti and Rose are sitters with missed 2 — the enforced drop
-  // applies (their targets 56/57 are inside the table now, not
-  // past a played group).
+  // The six played players who cannot reach 1..39 inside the cap
+  // settle at the bottom of the played group, in previous-rank
+  // order — not at ranks 11-20.
+  check(by['Jessica Mothershed'].rank === 34,
+    `Jessica rank ${by['Jessica Mothershed'].rank}, want 34 (prev 47, bottom of the played group)`);
+  check(by['Tom Mothershed'].rank === 35,
+    `Tom rank ${by['Tom Mothershed'].rank}, want 35 (prev 48)`);
+  check(by['Aholiba Dillard'].rank === 36,
+    `Aholiba rank ${by['Aholiba Dillard'].rank}, want 36 (prev 51)`);
+  check(by['Jezer Reyes'].rank === 39,
+    `Jezer rank ${by['Jezer Reyes'].rank}, want 39 (played newcomer, bottom of the played group — not mid-table on his high score)`);
+  // Patti and Rose are sitters with missed 2 — their enforced
+  // targets (56/57) fall inside the bottom block, so they settle
+  // with the cannot-reach group and dropSkipped reports it.
   check(by['Patti Merdian'].missed === 2, `Patti missed ${by['Patti Merdian'].missed}, want 2`);
   check(by['Rose Schwartz'].missed === 2, `Rose missed ${by['Rose Schwartz'].missed}, want 2`);
-  check(by['Patti Merdian'].rank === 56,
-    `Patti rank ${by['Patti Merdian'].rank}, want 56 (enforced drop, prev 52 + maxMove 4)`);
-  check(by['Rose Schwartz'].rank === 57,
-    `Rose rank ${by['Rose Schwartz'].rank}, want 57 (enforced drop, prev 53 + maxMove 4)`);
+  check(by['Patti Merdian'].rank === 37,
+    `Patti rank ${by['Patti Merdian'].rank}, want 37 (prev 52, target 56 inside the bottom block)`);
+  check(by['Rose Schwartz'].rank === 38,
+    `Rose rank ${by['Rose Schwartz'].rank}, want 38 (prev 53, target 57 inside the bottom block)`);
   for (const r of rows) {
     check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
       `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
   }
 }
 
-// ---- (n) Bottleneck fixture: the old Stage 1.5 case, no deferral ---
-// The strict assignment can be infeasible even when every individual
-// window reaches into the played group: too many played players with
-// high previous ranks crowd the top ranks. Live Night 3: Ciera
-// (prev 40, played Night 3, window [36,39]), Bryan Gibson (41,
-// [37,39]) and Jeff Dowell (42, [38,39]) plus David Walden (prev 39,
-// a sitter, window [39,39] — a singleton pinned to the bottom of the
-// played group) and the enforced drops (Linda -> 32, Jana -> 33,
-// Jackson -> 37) left 7 players for the 6 ranks [34,39] (and 10 for
-// the 9 ranks [31,39]). The first fix (2026-12-10, commit b6c5a8c1)
-// added Stage 1.5, which deferred the players ranked below the
-// played group (prev > P) and the sitter pinned to its bottom rank
-// (prev == P) to the bottom of the played group — but that moved
-// them more than the cap (Bryan Gibson 41 -> 14) and Alan chose the
-// cap instead (2026-12-10 23:02). Stage 1.5 is REMOVED: under the
-// absolute cap the played players simply stay in their windows
-// (which run over 1..N now, not 1..P), and the never-played players
-// take the leftover ranks — the bottleneck resolves with relaxedBy
-// 0, dropSkipped false, and no deferral.
-// This fixture reproduces that bottleneck at a smaller scale: P = 18
-// played, maxMove = 2 (14 attend the latest night), and the players
-// with prev 19/20/21 who played the latest night plus the sitter
-// with prev 18 == P crowd the top ranks [17,18] with the enforced
-// drops.
+// ---- (n) Bottleneck fixture: high-previous played players crowd
+// the bottom of the played group -----------------------------------
+// Live Night 3 shape at a smaller scale: P = 18 played, maxMove = 2
+// (14 attend the latest night), and the players with prev 19/20/21
+// who played the latest night plus the sitter with prev 18 == P
+// crowd the bottom ranks of the played group. Under the bottom
+// block the never-played players take ranks 19..23 and the played
+// group compresses into 1..18: Above19 (window [17,21]) stays
+// inside his cap at 17, Pinned18 (sitter window [18,20]) at 18,
+// and Above20/Above21 — whose windows [18,22]/[19,23] barely
+// reach or cannot reach the played group — settle just above them
+// at 15/16 with the smallest jumps the optimum allows (5 each),
+// instead of being deferred to the top of the table. The enforced
+// drop (Reg10 -> 12) is held, relaxedBy 0, dropSkipped false.
 {
   const mk = (id, name, dupr, prevRank) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -2293,47 +2298,150 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   });
   const by = byName(rows);
   check(rows.length === 23, `bottleneck table: ${rows.length} rows, want 23`);
-  // The bottleneck resolves WITHOUT deferral, WITHOUT widening
-  // windows and WITHOUT skipping the enforced drop.
+  // The bottleneck resolves WITHOUT deferral to the top, WITHOUT
+  // widening windows and WITHOUT skipping the enforced drop.
   check(rows.relaxedBy === 0 && rows.dropSkipped === false,
     `bottleneck table: clean (relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}), want 0/false`);
   check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
     Array.from({ length: 23 }, (_, i) => i + 1).join(','),
     'bottleneck table: ranks are a permutation of 1..23');
-  // Every played player moved at most maxMove 2 from their previous
-  // rank — no exceptions, no deferral.
+  // Every played player is above the bottom block, and only the
+  // two above-P players jump more than maxMove 2 (5 each — the
+  // minimum the compression allows).
   for (const id of playedIds) {
     const r = rows.find((x) => x.person_id === id);
-    check(Math.abs(r.rank - r.previous) <= 2,
-      `played ${r.name} rank ${r.rank}, prev ${r.previous}, moved ${r.rank - r.previous} (cap is 2)`);
+    check(r.rank <= 18,
+      `played ${r.name} rank ${r.rank}, want <= 18 (above the bottom block)`);
+    if (r.name !== 'Above20' && r.name !== 'Above21') {
+      check(Math.abs(r.rank - r.previous) <= 2,
+        `played ${r.name} rank ${r.rank}, prev ${r.previous}, moved ${r.rank - r.previous} (cap is 2)`);
+    }
   }
-  // The above-P players and the pinned sitter stay in their windows
-  // instead of being deferred to the bottom of the played group:
-  // Above19 17 ([17,21]), Above20 18 ([18,22]), Above21 20
-  // ([19,23]), Pinned18 19 (sitter window [18,20] — rank 18 was
-  // taken by Above20 first in raw order). They land interleaved
-  // with the never-played players (Never22 15, Never23 16).
   check(by['Above19'].rank === 17,
-    `Above19 rank ${by['Above19'].rank}, want 17 (smallest rank in their window [17,21])`);
-  check(by['Above20'].rank === 18,
-    `Above20 rank ${by['Above20'].rank}, want 18 (smallest rank in their window [18,22])`);
-  check(by['Above21'].rank === 20,
-    `Above21 rank ${by['Above21'].rank}, want 20 (inside their window [19,23])`);
-  check(by['Pinned18'].rank === 19,
-    `Pinned18 rank ${by['Pinned18'].rank}, want 19 (sitter window [18,20], rank 18 taken by Above20)`);
+    `Above19 rank ${by['Above19'].rank}, want 17 (inside their window [17,21])`);
+  check(by['Above20'].rank === 15,
+    `Above20 rank ${by['Above20'].rank}, want 15 (prev 20, smallest jump the optimum allows)`);
+  check(by['Above21'].rank === 16,
+    `Above21 rank ${by['Above21'].rank}, want 16 (prev 21, cannot reach 1..18 inside the cap)`);
+  check(by['Pinned18'].rank === 18,
+    `Pinned18 rank ${by['Pinned18'].rank}, want 18 (sitter window [18,20], bottom of the played group)`);
   // The enforced drop is intact: Reg10 (prev 10, missed 2) is at 12.
   check(by['Reg10'].rank === 12,
     `Reg10 rank ${by['Reg10'].rank}, want 12 (enforced drop prev 10 + 2)`);
   check(by['Reg10'].maxMvmt === 'Y',
     `Reg10 maxMvmt ${by['Reg10'].maxMvmt}, want Y (moved exactly maxMove)`);
-  // The never-played players take the leftover ranks in
-  // previous-rank order (Never22 15, Never23 16, Never24 21,
-  // newcomers 22/23 in DUPR order) — interleaved with the played
-  // players wherever the windows fall.
-  check(by['Never22'].rank === 15 && by['Never23'].rank === 16 && by['Never24'].rank === 21,
-    `never-played with prev: ranks ${by['Never22'].rank},${by['Never23'].rank},${by['Never24'].rank}, want 15,16,21 (leftover ranks in previous-rank order)`);
+  // The never-played players form the bottom block 19..23 in
+  // previous-rank order (Never22 19, Never23 20, Never24 21,
+  // newcomers 22/23 in DUPR order).
+  check(by['Never22'].rank === 19 && by['Never23'].rank === 20 && by['Never24'].rank === 21,
+    `never-played with prev: ranks ${by['Never22'].rank},${by['Never23'].rank},${by['Never24'].rank}, want 19,20,21 (bottom block in previous-rank order)`);
   check(by['NewcA'].rank === 22 && by['NewcB'].rank === 23,
     `newcomers: ranks ${by['NewcA'].rank},${by['NewcB'].rank}, want 22,23 (DUPR desc)`);
+}
+
+
+// ---- (o) Bottom block + minimum jumps: Bryan window, degenerate
+// shapes ----------------------------------------------------------
+// The live shape in miniature: a played player whose window reaches
+// the played group (Bryan Gibson prev 41, window [37,45], P = 39)
+// must land inside or beside the cap at the bottom of the played
+// group — NOT deferred to the top of the table (41 -> 14 under the
+// old greedy split). Here P = 10, maxMove 2: BryanAnalog (prev 11,
+// window [9,13]) takes rank 10, inside his cap; CieraAnalog
+// (prev 10, window [8,12]) takes 8; the never-played players form
+// the bottom block 11..14 in previous-rank order, no-previous last.
+{
+  const mk = (id, name, dupr) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const roster = [];
+  const prev = new Map();
+  for (let i = 1; i <= 8; i++) { roster.push(mk(i, `P${i}`, 4 - i * 0.1)); prev.set(i, i); }
+  roster.push(mk(9, 'CieraAnalog', 3.0)); prev.set(9, 10);
+  roster.push(mk(10, 'BryanAnalog', 3.0)); prev.set(10, 11);
+  roster.push(mk(11, 'Never9', 3.0)); prev.set(11, 9);
+  roster.push(mk(12, 'Never12', 3.0)); prev.set(12, 12);
+  roster.push(mk(13, 'Never13', 3.0)); prev.set(13, 13);
+  roster.push(mk(14, 'NeverNew', 3.5));
+  const attendees = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const ms = [];
+  for (let i = 1; i + 1 <= 10; i += 2) ms.push(match(i, i + 1, 10, 7));
+  const s1 = { id: 1, date: '2026-12-03', status: 'completed', attendees, matches: ms };
+  const s2 = { id: 2, date: '2026-12-07', status: 'completed', attendees, matches: ms };
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2],
+    prevSnapshot: prev, latestCompleted: s2, latestCompletedAttendees: attendees,
+  });
+  const by = byName(rows);
+  check(by['BryanAnalog'].rank === 10,
+    `BryanAnalog rank ${by['BryanAnalog'].rank}, want 10 (prev 11, window [9,13] — inside the cap, not deferred to the top)`);
+  check(by['CieraAnalog'].rank === 8,
+    `CieraAnalog rank ${by['CieraAnalog'].rank}, want 8 (prev 10, window [8,12])`);
+  check(by['Never9'].rank === 11 && by['Never12'].rank === 12 &&
+    by['Never13'].rank === 13 && by['NeverNew'].rank === 14,
+    `bottom block ${by['Never9'].rank},${by['Never12'].rank},${by['Never13'].rank},${by['NeverNew'].rank}, want 11,12,13,14 (previous-rank order, no-previous last)`);
+  for (const r of rows) {
+    if (r.played >= 1) check(r.rank <= 10, `played ${r.name} rank ${r.rank}, want <= 10`);
+    else check(r.rank >= 11, `never-played ${r.name} rank ${r.rank}, want >= 11 (bottom block)`);
+  }
+  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
+    `Bryan-window fixture: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 0/false`);
+}
+{
+  // Nobody has played: the whole table is the bottom block, ordered
+  // by previous rank, no-previous last by DUPR desc.
+  const mk = (id, name, dupr) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: null,
+  });
+  const roster = [mk(1, 'A', 3.0), mk(2, 'B', 3.0), mk(3, 'C', 4.0), mk(4, 'D', 3.5)];
+  const s1 = { id: 1, date: '2026-12-03', status: 'completed', attendees: new Set(), matches: [] };
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1],
+    prevSnapshot: new Map([[1, 2], [2, 1]]), latestCompleted: s1,
+    latestCompletedAttendees: new Set(),
+  });
+  check(rows.map((r) => r.name).join(',') === 'B,A,C,D',
+    `nobody played: order ${rows.map((r) => r.name).join(',')}, want B,A,C,D (bottom block = whole table)`);
+  check(rows.map((r) => r.rank).join(',') === '1,2,3,4',
+    'nobody played: ranks are 1..4');
+}
+{
+  // A snapshot rank past the roster size (roster shrank after a
+  // finish) must not throw: the player settles at the bottom of
+  // the played group.
+  const mk = (id, name) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: 3.0,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const roster = [mk(1, 'A'), mk(2, 'B'), mk(3, 'Deep')];
+  const attendees = new Set([1, 2, 3]);
+  const s1 = {
+    id: 1, date: '2026-12-03', status: 'completed', attendees,
+    matches: [match(1, 2, 10, 7), match(3, 1, 10, 7)],
+  };
+  let rows;
+  try {
+    rows = computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [s1],
+      prevSnapshot: new Map([[1, 1], [2, 2], [3, 99]]), latestCompleted: s1,
+      latestCompletedAttendees: attendees,
+    });
+  } catch (e) {
+    check(false, `prev past roster size must compute, threw: ${e.message}`);
+    rows = [];
+  }
+  check(byName(rows)['Deep'].rank === 3,
+    `Deep (prev 99, roster 3) rank ${byName(rows)['Deep'].rank}, want 3 (bottom of the played group, no throw)`);
 }
 
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
