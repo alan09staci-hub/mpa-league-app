@@ -12,13 +12,20 @@
 //   "MIka, Li, Shana, put them all to the bottom, but by their rankings
 //   is how far on the bottom they will be", "Seth, Cindy, all of
 //   them"): players who have NOT played any night (played == 0) form a
-//   fixed bottom block, ranks P+1..n where P is the number of played
-//   players and n the roster size, ordered by previous rank ascending
-//   with no previous rank last (DUPR desc, then name) — the
-//   best-ranked never-played player is highest in the block ("mika
-//   should be the highest with out playing at the bottom"). No
-//   never-played player ever interleaves with the played group.
-//   Played players take ranks 1..P, assigned by an exact minimum-cost
+//   fixed bottom block below the assignment group, ordered by
+//   previous rank ascending with no previous rank last (DUPR desc,
+//   then name) — the best-ranked never-played player is highest in
+//   the block ("mika should be the highest with out playing at the
+//   bottom"). One exception (Alan, 2026-12-11, placing Leo just
+//   above Karl Benzio before Leo's first night): a never-played
+//   player Alan has placed by hand (start_rank set) joins the
+//   assignment group instead, with the starting rank as their
+//   previous rank for cap-window / enforced-drop purposes, so the
+//   entered number can lift them above the block. Unplaced
+//   never-played players never interleave with the assignment group.
+//   The assignment group (played players plus any placed
+//   never-played players) takes ranks 1..A, assigned by an exact
+//   minimum-cost
 //   assignment (Hungarian algorithm) that keeps every jump as small
 //   as possible: the cost of a rank inside the player's cap window is
 //   zero, and outside the window it grows with the square of how far
@@ -40,7 +47,7 @@
 //   case the enforced drop applies: exactly previous + maxMove
 //   (capped at the roster bottom n), held by a penalty so large the
 //   assignment only misses the target when it cannot be reached
-//   inside 1..P or targets collide. A first miss (missed 1, no points
+//   inside 1..A or targets collide. A first miss (missed 1, no points
 //   penalty) keeps [previous, previous + maxMove] and stays free. A
 //   newcomer with no previous rank who HAS played is anchored at the
 //   roster bottom ([n - maxMove, n]) — a high first-night score
@@ -268,6 +275,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       epDiff,
       score: epDiff - penalty,
       previous: previousOf(p),
+      start_rank: p.start_rank == null ? null : Number(p.start_rank),
       // "Miss Cur Game Day" is read against the latest COMPLETED game
       // day: true when the player did not play it, whenever they
       // joined the roster (same rule as the missed count above).
@@ -307,12 +315,18 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     return a.name.localeCompare(b.name);
   });
 
-  // Assign final ranks. Never-played players (played == 0) form the
-  // fixed bottom block, ranks P+1..n (P = played count), in
-  // previous-rank order — Mika Matteo is highest in the block, and no
-  // never-played player interleaves with the played group (Alan,
-  // 2026-12-11). Played players take ranks 1..P by an exact
-  // minimum-cost assignment (Hungarian algorithm over a P x P cost
+  // Assign final ranks. Unplaced never-played players (played == 0
+  // and no start_rank) form the fixed bottom block, ranks A+1..n
+  // (A = assignment-group count), in previous-rank order — Mika
+  // Matteo is highest in the block, and no unplaced never-played
+  // player interleaves with the assignment group (Alan,
+  // 2026-12-11). A never-played player WITH a start_rank Alan set
+  // by hand joins the assignment group (Alan, 2026-12-11: Leo,
+  // placed just above Karl Benzio before his first night), their
+  // starting rank serving as previous rank for the cap window /
+  // enforced drop below. The assignment group takes ranks 1..A by
+  // an exact minimum-cost assignment (Hungarian algorithm over an
+  // A x A cost
   // matrix) that keeps every jump as small as possible: cost 0
   // inside the cap window, growing with the square of the distance
   // past the cap outside it, plus a small flat charge for breaking
@@ -326,13 +340,13 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // cap); sat out with a miss penalty (missed 2 or more) the
   // enforced drop, exactly previous + maxMove capped at n, held by
   // a penalty so large the assignment misses the target only when it
-  // falls outside 1..P (inside the never-played block) or targets
+  // falls outside 1..A (inside the never-played block) or targets
   // collide; played newcomer with no previous rank anchored at the
   // roster bottom [n - maxMove, n]. A joiner placed by hand has a
-  // previous rank (their start rank), so their window anchors there;
-  // if they have not played yet they join the bottom block, ordered
-  // by that start rank. Cost ties break toward raw order for players
-  // whose window reaches 1..P, and toward previous-rank order for
+  // previous rank (their start rank), so their window anchors there
+  // and they are assigned with the group even before their first
+  // night. Cost ties break toward raw order for players
+  // whose window reaches 1..A, and toward previous-rank order for
   // players who cannot reach it, so the cannot-reach players settle
   // at the bottom of the played group in ranking order. The result
   // is always a complete permutation of 1..n: no staged fallback, no
@@ -341,8 +355,12 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // exactly on their target, so that table is visible, never silent.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
-  const playedRows = rows.filter((r) => r.played >= 1);
-  const neverRows = rows.filter((r) => r.played === 0);
+  const playedRows = rows.filter(
+    (r) => r.played >= 1 || r.start_rank != null
+  );
+  const neverRows = rows.filter(
+    (r) => r.played === 0 && r.start_rank == null
+  );
   const P = playedRows.length;
   // Bottom-block order: previous rank ascending; no previous rank
   // last (DUPR descending, then name) — the raw-order tie-breakers.
@@ -416,10 +434,17 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       for (let rank = 1; rank <= P; rank++) {
         const jb = jumpBeyondOf(r, rank);
         let c = (jb * jb + (violationOf(r, rank) > 0 ? 25 : 0)) * SCALE;
-        // A player who cannot reach the played group inside the cap
-        // settles as low in it as possible, rather than being
-        // pulled up to shave a tier-mate's violation.
-        if (cannotReach) c += 10 * (P - rank) * SCALE;
+        // A player who cannot reach the assignment group inside the
+        // cap settles as low in it as possible, rather than being
+        // pulled up to shave a tier-mate's violation. A player Alan
+        // placed by hand with a start_rank past the group (Karl
+        // Benzio, start_rank 63, parked directly above Mika) pulls
+        // harder toward the bottom than an unplaced cannot-reach
+        // player (Jezer Reyes's newcomer anchor), so the hand
+        // placement holds the last assignment rank.
+        if (cannotReach) {
+          c += (r.start_rank != null ? 100 : 10) * (P - rank) * SCALE;
+        }
         if (target != null && target <= P && rank !== target) {
           c += ENFORCED_PENALTY;
         }
