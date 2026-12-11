@@ -1,21 +1,23 @@
 // Admin panels — click once to open, click again to close.
 //
-// The member Edit form and the player Starting rank card use fixed IDs
-// (me-leagues, me-history, me-first, ... and ps-rank), so two open panels
+// The member Edit form and the player Starting rank / Previous rank
+// cards use fixed IDs (me-leagues, me-history, me-first, ... ps-rank,
+// pp-rank), so two open panels
 // would share those IDs and the second panel's fetches
 // (document.getElementById) would update the first panel's elements,
 // leaving the second stuck on "Loading…" forever. Alan hit this on
 // 2026-12-04: Patti's form was already open when he opened Juan's and
 // John's, and both stayed on loading. Only one Admin panel is open at a
-// time — a member Edit form, the Add member form, or a Starting rank
-// card — and each button toggles its own panel closed on a second click
+// time — a member Edit form, the Add member form, a Starting rank
+// card, or a Previous rank card — and each button toggles its own
+// panel closed on a second click
 // (Alan, 2026-12-04).
 //
 // Client (public/app.js): closeOtherAdminPanels clears every other
 // panel slot (mem-edit-*, p-edit-*, mem-add-slot) and cancels any
 // in-flight open (the opening marker). panelToggleClose closes a panel
 // that is already open or still loading, and says whether the click
-// closed something. The three button handlers call both before opening.
+// closed something. The four button handlers call both before opening.
 // Run: node scripts/test-member-edit-form.js
 const assert = require('assert');
 const fs = require('fs');
@@ -105,7 +107,7 @@ function makeSlot(id, html, opening) {
   check(clearSavedCalls === 2, 'an opening click does not forget the saved place');
 }
 
-// --- wiring: the three button handlers toggle before any fetch ---
+// --- wiring: the four button handlers toggle before any fetch ---
 {
   // Member Edit: toggle + close-others + opening marker all run before
   // the /api/admin/members fetch; the marker is checked after it, so a
@@ -145,9 +147,23 @@ function makeSlot(id, html, opening) {
   check(rankClose !== -1 && rankClose < rankFetch, 'Starting rank: other panels close before the fetch');
   check(rankMark !== -1 && rankMark < rankFetch, 'Starting rank: opening marker is set before the fetch');
   check(rankGuard !== -1 && rankFetch < rankGuard && rankGuard < rankRender, 'Starting rank: a close during loading suppresses the render');
-  // Exactly three call sites each — one per panel button.
-  check(appJs.split('closeOtherAdminPanels(slot);').length - 1 === 3, 'closeOtherAdminPanels has exactly three call sites (the three panel buttons)');
-  check(appJs.split('if (panelToggleClose(slot)) return;').length - 1 === 3, 'panelToggleClose has exactly three call sites (the three panel buttons)');
+  // Previous rank: same toggle + close-others + opening guard around
+  // the roster fetch.
+  const prevIdx = appJs.indexOf('button[data-p-prevrank]');
+  check(prevIdx !== -1, 'Previous rank buttons are wired');
+  const prevToggle = appJs.indexOf('if (panelToggleClose(slot)) return;', prevIdx);
+  const prevClose = appJs.indexOf('closeOtherAdminPanels(slot);', prevIdx);
+  const prevMark = appJs.indexOf("slot.dataset.opening = '1';", prevIdx);
+  const prevFetch = appJs.indexOf("api(`/api/leagues/${league.id}/roster`)", prevIdx);
+  const prevGuard = appJs.indexOf('if (!slot.dataset.opening) return;', prevIdx);
+  const prevRender = appJs.indexOf('slot.innerHTML = `<div class="card">', prevIdx);
+  check(prevToggle !== -1 && prevToggle < prevFetch, 'Previous rank: toggle check runs before the fetch (closing costs no request)');
+  check(prevClose !== -1 && prevClose < prevFetch, 'Previous rank: other panels close before the fetch');
+  check(prevMark !== -1 && prevMark < prevFetch, 'Previous rank: opening marker is set before the fetch');
+  check(prevGuard !== -1 && prevFetch < prevGuard && prevGuard < prevRender, 'Previous rank: a close during loading suppresses the render');
+  // Exactly four call sites each — one per panel button.
+  check(appJs.split('closeOtherAdminPanels(slot);').length - 1 === 4, 'closeOtherAdminPanels has exactly four call sites (the four panel buttons)');
+  check(appJs.split('if (panelToggleClose(slot)) return;').length - 1 === 4, 'panelToggleClose has exactly four call sites (the four panel buttons)');
   check(!appJs.includes('closeOtherMemberEdits'), 'the old member-only helper name is gone');
 }
 

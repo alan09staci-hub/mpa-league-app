@@ -82,7 +82,8 @@
 //   league: { id, max_players }
 //   roster: [{ person_id, name, dupr_id, dupr_rating, joined_at (Date),
 //              admin_penalty, start_rank (null unless Alan placed the
-//              newcomer by hand) }]
+//              newcomer by hand), previous_rank_display (null unless
+//              Alan filled the Previous column by hand; display only) }]
 //   sessions: [{ id, date (YYYY-MM-DD), status ('completed'|'in_progress'),
 //                attendees: Set<person_id>,
 //                matches: [{ kind, team1_p1, team1_p2, team2_p1, team2_p2,
@@ -203,9 +204,18 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // session is completed (the first night). Later weeks read the snapshot.
   const useSeedBaseline =
     (!prevSnapshot || prevSnapshot.size === 0) && completedCount === 1;
-  // "Previous" precedence: a manually set starting rank first, then the
-  // rank snapshot from the last completed week, then the frozen seed
-  // (first completed night only, when the seed has them), then null.
+  // Assignment "Previous" precedence: a manually set starting rank
+  // first, then the rank snapshot from the last completed week, then
+  // the frozen seed (first completed night only, when the seed has
+  // them), then null. A hand-entered previous_rank_display is NOT an
+  // assignment previous: it only fills the displayed Previous column
+  // (and the Max Mvmt measurement) when this precedence yields null,
+  // after ranks are assigned, so entering it can never move anyone
+  // (Alan, 2026-12-11: Jezer Reyes had a dash for Previous; filling
+  // it must not move Jezer ahead of Tom Mothershed or disturb
+  // Leo/Karl/Mika). A real start_rank, snapshot, or seed therefore
+  // always wins over the display number — Leo's Previous stays his
+  // starting rank 39 and Karl's stays 63.
   // A set start_rank MOVES any rostered player — it overrides their Night
   // 1 rank or seed, so Alan can move a player who already has a rank
   // (Laura Bryson: seed 36, start_rank 14 → Previous 14). It places them
@@ -276,6 +286,8 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       score: epDiff - penalty,
       previous: previousOf(p),
       start_rank: p.start_rank == null ? null : Number(p.start_rank),
+      previous_rank_display:
+        p.previous_rank_display == null ? null : Number(p.previous_rank_display),
       // "Miss Cur Game Day" is read against the latest COMPLETED game
       // day: true when the player did not play it, whenever they
       // joined the roster (same rule as the missed count above).
@@ -298,6 +310,11 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     rows.forEach((r, i) => {
       r.rank = i + 1;
       r.maxMvmt = null;
+      // Display-only Previous fill (see previousOf comment): the seed
+      // order above never reads it, so it cannot move anyone.
+      if (r.previous == null && r.previous_rank_display != null) {
+        r.previous = r.previous_rank_display;
+      }
     });
     return rows;
   }
@@ -515,6 +532,24 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     // Played, or absent with an enforced drop (missed >= 2): Y when
     // the rank moved exactly maxMove spots from the previous rank.
     r.maxMvmt = Math.abs(r.rank - r.previous) === maxMove ? 'Y' : 'N';
+  }
+
+  // Display-only Previous fill, applied only after every rank is
+  // assigned: a hand-entered previous_rank_display replaces the dash
+  // when there is no assignment previous (no start_rank, snapshot, or
+  // seed), and Max Mvmt is then measured from the entered number
+  // (Jezer Reyes rank 38, entered 39 -> moved 1 -> N; entered 42 ->
+  // moved exactly maxMove 4 -> Y). It never enters raw order, cap
+  // windows, enforced-drop targets, bottom-block order, or Hungarian
+  // cost, so the ranks are byte-identical with or without it. The
+  // first-miss absent rule still applies: a free first miss is N.
+  for (const r of rows) {
+    if (r.previous != null || r.previous_rank_display == null) continue;
+    r.previous = r.previous_rank_display;
+    const played = playedLatest ? playedLatest.has(r.person_id) : false;
+    r.maxMvmt = !played && r.missed < 2
+      ? 'N'
+      : (Math.abs(r.rank - r.previous) === maxMove ? 'Y' : 'N');
   }
 
   rows.sort((a, b) => a.rank - b.rank);

@@ -1445,7 +1445,7 @@ function parseAdminPlace(raw) {
   }
   let panel = null;
   if (parsed.panel && typeof parsed.panel === 'object') {
-    const kinds = ['mem-edit', 'p-edit', 'p-name', 'p-startrank', 'mem-add'];
+    const kinds = ['mem-edit', 'p-edit', 'p-name', 'p-startrank', 'p-prevrank', 'mem-add'];
     if (kinds.includes(parsed.panel.kind) && (parsed.panel.id == null || Number.isInteger(parsed.panel.id))) {
       panel = { kind: parsed.panel.kind, id: parsed.panel.id == null ? null : parsed.panel.id };
     }
@@ -1493,12 +1493,12 @@ function clearAdminPlace(storage) {
 // player panels in Players.
 function adminPanelSection(kind) {
   if (kind === 'mem-edit' || kind === 'mem-add') return 'members';
-  if (kind === 'p-edit' || kind === 'p-name' || kind === 'p-startrank') return 'players';
+  if (kind === 'p-edit' || kind === 'p-name' || kind === 'p-startrank' || kind === 'p-prevrank') return 'players';
   return null;
 }
 // Derive the open panel from a slot element: the Players slot
-// p-edit-<id> is shared by Edit DUPR, Rename, and Starting rank, so the
-// kind comes from the form inside it.
+// p-edit-<id> is shared by Edit DUPR, Rename, Starting rank, and
+// Previous rank, so the kind comes from the form inside it.
 function adminPanelFromSlot(slot) {
   if (!slot || !slot.innerHTML) return null;
   const m = String(slot.id || '').match(/^(mem-edit|p-edit)-(\d+)$/);
@@ -1508,6 +1508,7 @@ function adminPanelFromSlot(slot) {
   if (html.includes('id="pe-dupr"')) return { kind: 'p-edit', id: +m[2] };
   if (html.includes('id="pn-name"')) return { kind: 'p-name', id: +m[2] };
   if (html.includes('id="ps-rank"')) return { kind: 'p-startrank', id: +m[2] };
+  if (html.includes('id="pp-rank"')) return { kind: 'p-prevrank', id: +m[2] };
   return null;
 }
 // The one open Admin panel right now, from the live DOM (panels are
@@ -1529,6 +1530,7 @@ function adminPanelButtonSelector(panel) {
   if (panel.kind === 'p-edit') return `button[data-p-edit="${panel.id}"]`;
   if (panel.kind === 'p-name') return `button[data-p-name="${panel.id}"]`;
   if (panel.kind === 'p-startrank') return `button[data-p-startrank="${panel.id}"]`;
+  if (panel.kind === 'p-prevrank') return `button[data-p-prevrank="${panel.id}"]`;
   if (panel.kind === 'mem-add') return '#mem-add-btn';
   return null;
 }
@@ -3882,12 +3884,13 @@ async function renderAdminBody(leagues, league, me) {
       <p class="fineprint" id="ap-err"></p>
       <h3>Roster (${roster.length} of ${league.max_players || '—'})${roster.length >= (league.max_players || Infinity) ? ' — league is full' : ''}</h3>
       ${roster.map((p) => `<div class="person-row"><span class="who"><span class="nm">${esc(p.name)}</span>
-        <div class="fp">${p.dupr_id ? `DUPR ${esc(p.dupr_id)} · ${p.dupr_rating ?? ''}` : 'No DUPR on file'}${p.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}${p.start_rank != null ? ` · Starting rank ${p.start_rank}` : ''}</div></span>
+        <div class="fp">${p.dupr_id ? `DUPR ${esc(p.dupr_id)} · ${p.dupr_rating ?? ''}` : 'No DUPR on file'}${p.fee_waived ? ' · <span class="fee-waived">Fee waived</span>' : ''}${p.start_rank != null ? ` · Starting rank ${p.start_rank}` : ''}${p.previous_rank_display != null ? ` · Previous rank ${p.previous_rank_display}` : ''}</div></span>
         <span class="rowbtns">
           <button class="btn secondary small" data-p-waive="${p.person_id}" data-waived="${p.fee_waived ? 1 : 0}">${p.fee_waived ? 'Undo fee waiver' : 'Waive fee'}</button>
           <button class="btn secondary small" data-p-edit="${p.person_id}">Edit DUPR</button>
           <button class="btn secondary small" data-p-name="${p.person_id}">Edit name</button>
           <button class="btn secondary small" data-p-startrank="${p.person_id}">Starting rank</button>
+          <button class="btn secondary small" data-p-prevrank="${p.person_id}">Previous rank</button>
           <button class="btn secondary small" data-remove="${p.person_id}">Remove</button>
         </span></div>
       <div class="edit-slot" id="p-edit-${p.person_id}"></div>`).join('') || '<p class="muted">No players yet.</p>'}`;
@@ -5482,6 +5485,46 @@ async function renderAdminBody(leagues, league, me) {
         save(raw === '' ? null : Number(raw));
       };
       document.getElementById('ps-clear').onclick = () => save(null);
+    };
+  });
+  body.querySelectorAll('button[data-p-prevrank]').forEach((b) => {
+    b.onclick = async () => {
+      const slot = document.getElementById(`p-edit-${b.dataset.pPrevrank}`);
+      if (!slot) return;
+      // Toggle like the other player panels: a second click closes
+      // the card; a click while the first open is still loading
+      // cancels it instead of opening a second copy.
+      if (panelToggleClose(slot)) return;
+      closeOtherAdminPanels(slot);
+      slot.dataset.opening = '1';
+      const { roster } = await api(`/api/leagues/${league.id}/roster`);
+      if (!slot.dataset.opening) return;
+      delete slot.dataset.opening;
+      const p = roster.find((x) => x.person_id === +b.dataset.pPrevrank);
+      if (!p) return;
+      slot.innerHTML = `<div class="card">
+        <label>Previous rank</label><input type="number" min="1" id="pp-rank" value="${p.previous_rank_display ?? ''}" placeholder="Blank = dash">
+        <p class="fineprint">Only fills the Previous column in the standings — it does not move this player. Use it when Previous shows a dash. Blank clears it back to the dash.</p>
+        <div class="btnrow"><button class="btn small" id="pp-save">Save Previous rank</button><button class="btn secondary small" id="pp-clear">Clear</button></div>
+        <p class="fineprint" id="pp-err"></p></div>`;
+      saveAdminPlace();
+      const save = async (value) => {
+        const err = document.getElementById('pp-err');
+        if (value !== null && (!Number.isInteger(value) || value < 1)) { err.textContent = 'Previous rank must be a whole number of 1 or more.'; return; }
+        try {
+          await api(`/api/admin/leagues/${league.id}/players/${p.person_id}`, {
+            method: 'PATCH', body: JSON.stringify({ previousRankDisplay: value }),
+          });
+          toast(value == null ? 'Previous rank cleared.' : 'Previous rank saved.');
+          clearSavedAdminPanel();
+          renderAdmin();
+        } catch (e) { err.textContent = e.message; }
+      };
+      document.getElementById('pp-save').onclick = () => {
+        const raw = document.getElementById('pp-rank').value.trim();
+        save(raw === '' ? null : Number(raw));
+      };
+      document.getElementById('pp-clear').onclick = () => save(null);
     };
   });
   body.querySelectorAll('button[data-remove]').forEach((b) => {

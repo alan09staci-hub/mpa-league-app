@@ -168,6 +168,7 @@ check(H.adminPanelSection('mem-add') === 'members', 'mem-add lives in Members');
 check(H.adminPanelSection('p-edit') === 'players', 'p-edit lives in Players');
 check(H.adminPanelSection('p-name') === 'players', 'p-name lives in Players');
 check(H.adminPanelSection('p-startrank') === 'players', 'p-startrank lives in Players');
+check(H.adminPanelSection('p-prevrank') === 'players', 'p-prevrank lives in Players');
 check(H.adminPanelSection('bogus') === null, 'unknown kind → no section');
 
 // --- adminPanelFromSlot ---
@@ -176,6 +177,7 @@ check(H.adminPanelFromSlot(makeSlot('mem-edit-5', '')) === null, 'empty mem-edit
 check(JSON.stringify(H.adminPanelFromSlot(makeSlot('p-edit-7', '<input id="pe-dupr">'))) === JSON.stringify({ kind: 'p-edit', id: 7 }), 'p-edit slot with DUPR fields → p-edit panel');
 check(JSON.stringify(H.adminPanelFromSlot(makeSlot('p-edit-7', '<input id="pn-name">'))) === JSON.stringify({ kind: 'p-name', id: 7 }), 'p-edit slot with rename field → p-name panel');
 check(JSON.stringify(H.adminPanelFromSlot(makeSlot('p-edit-7', '<input id="ps-rank">'))) === JSON.stringify({ kind: 'p-startrank', id: 7 }), 'p-edit slot with rank field → p-startrank panel');
+check(JSON.stringify(H.adminPanelFromSlot(makeSlot('p-edit-7', '<input id="pp-rank">'))) === JSON.stringify({ kind: 'p-prevrank', id: 7 }), 'p-edit slot with Previous-rank field → p-prevrank panel');
 check(H.adminPanelFromSlot(makeSlot('p-edit-7', '<div></div>')) === null, 'p-edit slot with no known form → no panel');
 check(H.adminPanelFromSlot(makeSlot('other-1', 'x')) === null, 'unrelated slot id → no panel');
 check(H.adminPanelFromSlot(null) === null, 'null slot → no panel');
@@ -192,6 +194,7 @@ check(H.adminPanelButtonSelector({ kind: 'mem-edit', id: 5 }) === 'button[data-m
 check(H.adminPanelButtonSelector({ kind: 'p-edit', id: 7 }) === 'button[data-p-edit="7"]', 'p-edit button selector');
 check(H.adminPanelButtonSelector({ kind: 'p-name', id: 7 }) === 'button[data-p-name="7"]', 'p-name button selector');
 check(H.adminPanelButtonSelector({ kind: 'p-startrank', id: 7 }) === 'button[data-p-startrank="7"]', 'p-startrank button selector');
+check(H.adminPanelButtonSelector({ kind: 'p-prevrank', id: 7 }) === 'button[data-p-prevrank="7"]', 'p-prevrank button selector');
 check(H.adminPanelButtonSelector({ kind: 'mem-add', id: null }) === '#mem-add-btn', 'mem-add button selector');
 check(H.adminPanelButtonSelector(null) === null, 'null panel → null selector');
 check(H.adminPanelButtonSelector({ kind: 'bogus', id: 1 }) === null, 'unknown kind → null selector');

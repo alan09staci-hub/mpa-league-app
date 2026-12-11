@@ -89,7 +89,7 @@ async function getMatches(client, sessionId) {
 
 async function getRoster(client, leagueId) {
   const { rows } = await client.query(
-    `SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank,
+    `SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, pl.previous_rank_display,
             p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type
        FROM player_leagues pl JOIN people p ON p.id = pl.person_id
       WHERE pl.league_id = $1 ORDER BY p.name ASC`,
@@ -219,6 +219,8 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
       joined_at: r.joined_at,
       admin_penalty: r.admin_penalty,
       start_rank: r.start_rank == null ? null : Number(r.start_rank),
+      previous_rank_display:
+        r.previous_rank_display == null ? null : Number(r.previous_rank_display),
     })),
     sessions: basisSessions,
     prevSnapshot,
@@ -351,30 +353,45 @@ async function rosterCount(client, leagueId) {
   return rows[0] ? rows[0].n : 0;
 }
 
-// Starting rank for a manually placed newcomer (2026-12-04): Alan sets
-// where a new player starts instead of the bottom. Valid values: an
-// integer >= 1, or null to clear it / leave the player unplaced.
-// Returns { provided, value } — provided is false when the field was
-// absent from the request (leave it alone); value is null when cleared.
-// Anything else throws a 400 (the route wrapper sends e.status).
-// maxRank caps the rank at the roster size after the add: a rank past
-// the end of the table would leave the player with no rank inside
-// their cap window and break the standings computation.
-function parseStartRank(value, maxRank) {
+// Hand-entered rank numbers share one validation shape. Valid values:
+// an integer >= 1, or null to clear it. Returns { provided, value } —
+// provided is false when the field was absent from the request (leave
+// it alone); value is null when cleared. Anything else throws a 400
+// (the route wrapper sends e.status). maxRank caps the number at the
+// roster size: a rank past the end of the table is not a real rank.
+function parseRankNumber(value, maxRank, label) {
   if (value === undefined) return { provided: false, value: null };
   if (value === null || value === '') return { provided: true, value: null };
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) {
-    const e = new Error('Starting rank must be a whole number of 1 or more.');
+    const e = new Error(`${label} must be a whole number of 1 or more.`);
     e.status = 400;
     throw e;
   }
   if (maxRank != null && n > maxRank) {
-    const e = new Error(`Starting rank must be between 1 and ${maxRank} for this league.`);
+    const e = new Error(`${label} must be between 1 and ${maxRank} for this league.`);
     e.status = 400;
     throw e;
   }
   return { provided: true, value: n };
+}
+
+// Starting rank for a manually placed newcomer (2026-12-04): Alan sets
+// where a new player starts instead of the bottom. It MOVES the player
+// (cap window anchors there); the rank must fit the table once they
+// are on it, or they would have no rank inside their cap window.
+function parseStartRank(value, maxRank) {
+  return parseRankNumber(value, maxRank, 'Starting rank');
+}
+
+// Previous rank display (Alan, 2026-12-11): a number Alan types only
+// to fill the Previous column for a player who has no previous rank
+// yet (Jezer Reyes showed a dash). Unlike a starting rank it does NOT
+// move the player — computeStandings applies it after ranks are
+// assigned, only when there is no start_rank, snapshot, or seed
+// previous, and measures Max Mvmt from it. Same validation shape.
+function parsePreviousRankDisplay(value, maxRank) {
+  return parseRankNumber(value, maxRank, 'Previous rank');
 }
 
 // League threshold — auto-close REMOVED (Alan, 2026-12-03): registration
@@ -566,6 +583,7 @@ module.exports = {
   findOrCreatePerson,
   rosterCount,
   parseStartRank,
+  parsePreviousRankDisplay,
   maybeCloseRegistration,
   weeklyDates,
   weekdayName,

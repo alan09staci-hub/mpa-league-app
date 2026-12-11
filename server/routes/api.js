@@ -27,6 +27,7 @@ const {
   findOrCreatePerson,
   rosterCount,
   parseStartRank,
+  parsePreviousRankDisplay,
   maybeCloseRegistration,
   createLeagueWithSessions,
   dateOnly,
@@ -978,6 +979,19 @@ router.patch('/admin/leagues/:id/players/:personId', auth.requireAdmin, (req, re
         [startRank.value, league.id, personId]
       );
     }
+    // Previous rank display: fills the Previous column for a player
+    // with no previous rank yet (Jezer Reyes showed a dash), without
+    // moving them — unlike a starting rank, it never enters the
+    // standings assignment. Null clears it back to the dash. The
+    // number must fit the current table.
+    if (req.body.previousRankDisplay !== undefined) {
+      const count = await rosterCount(pool, league.id);
+      const previousRankDisplay = parsePreviousRankDisplay(req.body.previousRankDisplay, count);
+      await pool.query(
+        'UPDATE player_leagues SET previous_rank_display = $1 WHERE league_id = $2 AND person_id = $3',
+        [previousRankDisplay.value, league.id, personId]
+      );
+    }
     res.json({ ok: true });
   }, req, res)
 );
@@ -1094,6 +1108,15 @@ router.post('/admin/leagues/:id/sessions/:sid/finish', auth.requireAdmin, (req, 
     // after the night keeps their placement for the next night.
     await pool.query(
       `UPDATE player_leagues SET start_rank = NULL WHERE league_id = $1 AND start_rank IS NOT NULL
+         AND person_id IN (SELECT person_id FROM rank_snapshots WHERE league_id = $1 AND session_id = $2)`,
+      [league.id, session.id]
+    );
+    // Same consumption for the display-only Previous rank: once the
+    // player has a snapshot in the finished session, the real
+    // snapshot Previous takes over and the hand-typed number is
+    // cleared. A player who joined after the night keeps theirs.
+    await pool.query(
+      `UPDATE player_leagues SET previous_rank_display = NULL WHERE league_id = $1 AND previous_rank_display IS NOT NULL
          AND person_id IN (SELECT person_id FROM rank_snapshots WHERE league_id = $1 AND session_id = $2)`,
       [league.id, session.id]
     );

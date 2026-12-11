@@ -2539,5 +2539,119 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
 }
 
 
+// ---- (q) Display-only Previous rank: fill Jezer's dash, move nobody --
+// Alan, 2026-12-11: Jezer Reyes played his first night with no
+// starting rank and no previous snapshot, so Previous showed a dash.
+// Alan wanted "that slash out of his name" without moving Jezer
+// ahead of Tom Mothershed (Tom earned 56/60 to Jezer's 47/60) or
+// disturbing Leo/Karl/Mika. Every starting-rank value that filled
+// the dash also moved Jezer, so previous_rank_display is display
+// only: applied after assignment, only when there is no start_rank,
+// snapshot, or seed previous, with Max Mvmt measured from the
+// entered number. Live-shape 64-player fixture: 37 regular played,
+// Jezer (played newcomer, no previous), Leo (never played, starting
+// rank 39), Karl (starting rank 63), then the 24-player never-played
+// block headed by Mika. Latest night 20 attend, so maxMove is 4.
+{
+  const mk = (id, name, opts = {}) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: 3.0,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0,
+    start_rank: opts.start_rank ?? null,
+    previous_rank_display: opts.previous_rank_display ?? null,
+  });
+  const match = (a, b, s1, s2, target = 15) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: target,
+  });
+  const build = (jezerDisplay) => {
+    const roster = [];
+    const prev = new Map();
+    for (let i = 1; i <= 37; i++) {
+      roster.push(mk(i, i === 31 ? 'Tom Mothershed' : `P${i}`,
+        i === 1 ? { previous_rank_display: 1 } : {}));
+      prev.set(i, i);
+    }
+    roster.push(mk(38, 'Jezer Reyes', { previous_rank_display: jezerDisplay }));
+    roster.push(mk(39, 'leo Exposito', { start_rank: 39, previous_rank_display: 1 }));
+    roster.push(mk(40, 'Karl Benzio', { start_rank: 63, previous_rank_display: 1 }));
+    prev.set(40, 9);
+    roster.push(mk(41, 'Mika Matteo')); prev.set(41, 14);
+    roster.push(mk(42, 'Seth Berl')); prev.set(42, 15);
+    roster.push(mk(43, 'Li Zhang')); prev.set(43, 16);
+    for (let i = 0; i < 20; i++) {
+      roster.push(mk(44 + i, `N${i + 1}`));
+      prev.set(44 + i, 17 + i);
+    }
+    // A never-played player with no previous rank and a display
+    // number: it fills Previous but must not lift or reorder him.
+    roster.push(mk(64, 'No Previous', { previous_rank_display: 1 }));
+    const regulars = Array.from({ length: 37 }, (_, i) => i + 1);
+    const pairMatches = (ids) => {
+      const ms = [];
+      for (let i = 0; i + 1 < ids.length; i += 2) ms.push(match(ids[i], ids[i + 1], 10, 7));
+      return ms;
+    };
+    const s1 = {
+      id: 1, date: '2026-12-03', status: 'completed',
+      attendees: new Set([...regulars, 40]), matches: pairMatches(regulars),
+    };
+    const s2 = {
+      id: 2, date: '2026-12-07', status: 'completed',
+      attendees: new Set(regulars), matches: pairMatches(regulars),
+    };
+    const latest = [...regulars.slice(0, 19), 38];
+    const s3 = {
+      id: 3, date: '2026-12-10', status: 'completed',
+      attendees: new Set(latest),
+      matches: [...pairMatches(regulars.slice(0, 18)), match(38, 19, 47, 51, 60)],
+    };
+    return computeStandings({
+      league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3],
+      prevSnapshot: prev, latestCompleted: s3,
+      latestCompletedAttendees: s3.attendees,
+    });
+  };
+  const rankMap = (rows) => Object.fromEntries(rows.map((r) => [r.name, r.rank]));
+  const baseline = build(null);
+  const baseBy = byName(baseline);
+  check(baseline.length === 64, `display fixture has 64 rows, got ${baseline.length}`);
+  check(baseBy['Jezer Reyes'].rank === 38 && baseBy['leo Exposito'].rank === 39 &&
+    baseBy['Karl Benzio'].rank === 40 && baseBy['Mika Matteo'].rank === 41,
+    `baseline Jezer/Leo/Karl/Mika ${baseBy['Jezer Reyes'].rank}/${baseBy['leo Exposito'].rank}/${baseBy['Karl Benzio'].rank}/${baseBy['Mika Matteo'].rank}, want 38/39/40/41`);
+  check(baseBy['Jezer Reyes'].previous == null,
+    `baseline Jezer Previous is the dash (null), got ${baseBy['Jezer Reyes'].previous}`);
+  check(baseBy['Tom Mothershed'].rank < baseBy['Jezer Reyes'].rank,
+    'Tom stays ahead of Jezer in the baseline');
+  // Entered 39 (Alan's logic: Jezer started 39th, above Mika): dash
+  // filled, moved 1 spot, flag N, and every rank byte-identical.
+  const entered39 = build(39);
+  const by39 = byName(entered39);
+  check(JSON.stringify(rankMap(entered39)) === JSON.stringify(rankMap(baseline)),
+    'entering Previous 39 moves nobody (all 64 ranks identical)');
+  check(by39['Jezer Reyes'].previous === 39 && by39['Jezer Reyes'].maxMvmt === 'N',
+    `Jezer entered 39: Previous ${by39['Jezer Reyes'].previous}, flag ${by39['Jezer Reyes'].maxMvmt}, want 39/N (moved 1)`);
+  // Entered 42: moved exactly maxMove 4, flag Y, ranks still identical.
+  const entered42 = build(42);
+  const by42 = byName(entered42);
+  check(JSON.stringify(rankMap(entered42)) === JSON.stringify(rankMap(baseline)),
+    'entering Previous 42 moves nobody (all 64 ranks identical)');
+  check(by42['Jezer Reyes'].previous === 42 && by42['Jezer Reyes'].maxMvmt === 'Y',
+    `Jezer entered 42: Previous ${by42['Jezer Reyes'].previous}, flag ${by42['Jezer Reyes'].maxMvmt}, want 42/Y (moved exactly 4)`);
+  // Precedence: a real previous always wins over the display number.
+  check(by39['leo Exposito'].previous === 39,
+    `Leo Previous ${by39['leo Exposito'].previous}, want starting rank 39 (display 1 ignored)`);
+  check(by39['Karl Benzio'].previous === 63,
+    `Karl Previous ${by39['Karl Benzio'].previous}, want starting rank 63 (display 1 ignored)`);
+  check(by39['P1'].previous === 1 && by39['P1'].rank === baseBy['P1'].rank,
+    'snapshot Previous wins over a display number');
+  // A display number never lifts a never-played player out of the
+  // bottom block or reorders the block.
+  check(by39['No Previous'].rank === 64 && by39['No Previous'].previous === 1,
+    `No Previous rank/Previous ${by39['No Previous'].rank}/${by39['No Previous'].previous}, want 64/1 (dash filled, still last)`);
+  check(by39['Mika Matteo'].rank === 41 && by39['Seth Berl'].rank === 42 && by39['Li Zhang'].rank === 43,
+    'Mika/Seth/Li head the never-played block unchanged');
+}
+
+
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
 process.exit(0);

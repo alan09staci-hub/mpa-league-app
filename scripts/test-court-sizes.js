@@ -266,11 +266,11 @@ const pool = {
         .sort((a, b) => a.name.localeCompare(b.name));
       return { rows, rowCount: rows.length };
     }
-    if (sql === 'SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type FROM player_leagues pl JOIN people p ON p.id = pl.person_id WHERE pl.league_id = $1 ORDER BY p.name ASC') {
+    if (sql === 'SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, pl.previous_rank_display, p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type FROM player_leagues pl JOIN people p ON p.id = pl.person_id WHERE pl.league_id = $1 ORDER BY p.name ASC') {
       const rows = players
         .map((p) => ({
           person_id: p.person_id, joined_at: p.joined_at, admin_penalty: p.admin_penalty,
-          fee_waived: false, start_rank: p.start_rank, name: p.name, dupr_id: p.dupr_id,
+          fee_waived: false, start_rank: p.start_rank, previous_rank_display: null, name: p.name, dupr_id: p.dupr_id,
           dupr_rating: p.dupr_rating, dupr_profile_url: null, phone_type: null,
         }))
         .sort((a, b) => a.name.localeCompare(b.name));

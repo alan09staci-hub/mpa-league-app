@@ -1,7 +1,12 @@
 'use strict';
 // Starting rank — manual newcomer placement (Alan, 2026-12-04): Alan
 // sets where each newcomer starts instead of the bottom, so a strong
-// new player does not play their first night with beginners.
+// new player does not play their first night with beginners. Also
+// covers Previous rank display (Alan, 2026-12-11): a hand-typed
+// number that only fills the Previous column (Jezer Reyes showed a
+// dash) and never moves the player — see test-standings.js (q) for
+// the assignment invariance; here the endpoint, validation, finish
+// consumption, auth, migration, and Admin controls are pinned.
 //
 //   start_rank on player_leagues, threaded into Previous (start_rank >
 //   snapshot > frozen seed > null), so a set placement moves ANY
@@ -41,8 +46,8 @@ const leagues = new Map([
 ]);
 // League 5 starts 2/36.
 const playerLeagues = [
-  { person_id: 1, league_id: 5, fee_waived: false, start_rank: null },
-  { person_id: 2, league_id: 5, fee_waived: false, start_rank: null },
+  { person_id: 1, league_id: 5, fee_waived: false, start_rank: null, previous_rank_display: null },
+  { person_id: 2, league_id: 5, fee_waived: false, start_rank: null, previous_rank_display: null },
 ];
 // One game day (Session 9) and the snapshot tables the finish endpoint
 // writes, for the clear-on-finish coverage below.
@@ -92,19 +97,24 @@ const pool = {
     if (sql === 'INSERT INTO player_leagues (person_id, league_id, joined_at, start_rank) VALUES ($1,$2, COALESCE($3, now()), $4) ON CONFLICT (person_id, league_id) DO NOTHING RETURNING *') {
       const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
       if (found) return { rows: [], rowCount: 0 };
-      const row = { person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[3] };
+      const row = { person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[3], previous_rank_display: null };
       playerLeagues.push(row);
       return { rows: [row], rowCount: 1 };
     }
     if (sql === 'INSERT INTO player_leagues (person_id, league_id, fee_waived, start_rank) VALUES ($1,$2,FALSE,$3) ON CONFLICT (person_id, league_id) DO NOTHING') {
       const found = playerLeagues.find((x) => x.person_id === +params[0] && x.league_id === +params[1]);
       if (found) return { rows: [], rowCount: 0 };
-      playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[2] });
+      playerLeagues.push({ person_id: +params[0], league_id: +params[1], fee_waived: false, start_rank: params[2], previous_rank_display: null });
       return { rows: [], rowCount: 1 };
     }
     if (sql === 'UPDATE player_leagues SET start_rank = $1 WHERE league_id = $2 AND person_id = $3') {
       const row = playerLeagues.find((x) => x.league_id === +params[1] && x.person_id === +params[2]);
       if (row) row.start_rank = params[0];
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql === 'UPDATE player_leagues SET previous_rank_display = $1 WHERE league_id = $2 AND person_id = $3') {
+      const row = playerLeagues.find((x) => x.league_id === +params[1] && x.person_id === +params[2]);
+      if (row) row.previous_rank_display = params[0];
       return { rows: [], rowCount: row ? 1 : 0 };
     }
     if (sql === 'SELECT * FROM sessions WHERE id = $1 AND league_id = $2') {
@@ -133,12 +143,12 @@ const pool = {
         .sort((a, b) => a.name.localeCompare(b.name));
       return { rows, rowCount: rows.length };
     }
-    if (sql === 'SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type FROM player_leagues pl JOIN people p ON p.id = pl.person_id WHERE pl.league_id = $1 ORDER BY p.name ASC') {
+    if (sql === 'SELECT pl.person_id, pl.joined_at, pl.admin_penalty, pl.fee_waived, pl.start_rank, pl.previous_rank_display, p.name, p.dupr_id, p.dupr_rating, p.dupr_profile_url, p.phone_type FROM player_leagues pl JOIN people p ON p.id = pl.person_id WHERE pl.league_id = $1 ORDER BY p.name ASC') {
       const rows = playerLeagues
         .filter((x) => x.league_id === +params[0])
         .map((x) => {
           const p = people.find((pp) => pp.id === x.person_id) || {};
-          return { person_id: x.person_id, joined_at: new Date('2026-11-01'), admin_penalty: 0, fee_waived: x.fee_waived, start_rank: x.start_rank, name: p.name, dupr_id: p.dupr_id, dupr_rating: p.dupr_rating, dupr_profile_url: p.dupr_profile_url || null, phone_type: p.phone_type || null };
+          return { person_id: x.person_id, joined_at: new Date('2026-11-01'), admin_penalty: 0, fee_waived: x.fee_waived, start_rank: x.start_rank, previous_rank_display: x.previous_rank_display ?? null, name: p.name, dupr_id: p.dupr_id, dupr_rating: p.dupr_rating, dupr_profile_url: p.dupr_profile_url || null, phone_type: p.phone_type || null };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
       return { rows, rowCount: rows.length };
@@ -173,6 +183,17 @@ const pool = {
       }
       return { rows: [], rowCount: n };
     }
+    if (sql === 'UPDATE player_leagues SET previous_rank_display = NULL WHERE league_id = $1 AND previous_rank_display IS NOT NULL AND person_id IN (SELECT person_id FROM rank_snapshots WHERE league_id = $1 AND session_id = $2)') {
+      const snapIds = new Set(rankSnapshots.filter((s) => s.league_id === +params[0] && s.session_id === +params[1]).map((s) => s.person_id));
+      let n = 0;
+      for (const row of playerLeagues) {
+        if (row.league_id === +params[0] && row.previous_rank_display != null && snapIds.has(row.person_id)) {
+          row.previous_rank_display = null;
+          n++;
+        }
+      }
+      return { rows: [], rowCount: n };
+    }
     throw new Error('unhandled SQL in stub pool: ' + sql);
   },
   async connect() {
@@ -196,7 +217,7 @@ const app = express();
 app.use(express.json());
 app.use('/api', require('../server/routes/api'));
 app.use('/api', require('../server/routes/people'));
-const { parseStartRank } = require('../server/lib/league');
+const { parseStartRank, parsePreviousRankDisplay } = require('../server/lib/league');
 
 let server;
 let count = 0;
@@ -244,6 +265,18 @@ function throws400(fn, label) {
   throws400(() => parseStartRank('abc', 10), 'non-numeric startRank is rejected');
   throws400(() => parseStartRank(11, 10), 'startRank past the roster size is rejected');
   throws400(() => parseStartRank(NaN, 10), 'NaN startRank is rejected');
+  check(parsePreviousRankDisplay(undefined, 10).provided === false, 'absent previousRankDisplay is not provided');
+  check(parsePreviousRankDisplay(null, 10).value === null, 'null previousRankDisplay clears to null');
+  check(parsePreviousRankDisplay('', 10).value === null, 'blank previousRankDisplay clears to null');
+  check(parsePreviousRankDisplay(39, 64).value === 39, 'integer previousRankDisplay passes through');
+  check(parsePreviousRankDisplay('39', 64).value === 39, 'string "39" previousRankDisplay coerces to 39');
+  check(parsePreviousRankDisplay(64, 64).value === 64, 'previousRankDisplay equal to the roster size is allowed');
+  throws400(() => parsePreviousRankDisplay(0, 64), 'previousRankDisplay 0 is rejected');
+  throws400(() => parsePreviousRankDisplay(-1, 64), 'negative previousRankDisplay is rejected');
+  throws400(() => parsePreviousRankDisplay(2.5, 64), 'fractional previousRankDisplay is rejected');
+  throws400(() => parsePreviousRankDisplay('abc', 64), 'non-numeric previousRankDisplay is rejected');
+  throws400(() => parsePreviousRankDisplay(65, 64), 'previousRankDisplay past the roster size is rejected');
+  throws400(() => parsePreviousRankDisplay(NaN, 64), 'NaN previousRankDisplay is rejected');
 
   // --- Admin Players add with a starting rank --------------------------------
   let r = await req('POST', '/api/admin/leagues/5/players', { personId: 20, startRank: 2 });
@@ -277,6 +310,24 @@ function throws400(fn, label) {
     check(plRow(20).start_rank === null, `rejected PATCH startRank ${JSON.stringify(bad)} leaves the row alone`);
   }
 
+  // --- PATCH Previous rank display: set, clear, reject ------------------------
+  // Display only: setting it must not touch start_rank (placement).
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { previousRankDisplay: 3 });
+  check(r.status === 200, 'PATCH previousRankDisplay 3 is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).previous_rank_display === 3, 'PATCH stores previous_rank_display 3, got ' + JSON.stringify(plRow(20)));
+  check(plRow(20).start_rank === null, 'PATCH previousRankDisplay leaves start_rank alone');
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { previousRankDisplay: null });
+  check(r.status === 200, 'PATCH previousRankDisplay null is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).previous_rank_display === null, 'PATCH null clears previous_rank_display, got ' + JSON.stringify(plRow(20)));
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { previousRankDisplay: '' });
+  check(r.status === 200 && plRow(20).previous_rank_display === null,
+    'PATCH blank previousRankDisplay clears to null, got ' + r.status + ' ' + JSON.stringify(plRow(20)));
+  for (const bad of [0, -2, 1.5, 99]) {
+    r = await req('PATCH', '/api/admin/leagues/5/players/20', { previousRankDisplay: bad });
+    check(r.status === 400, `PATCH previousRankDisplay ${JSON.stringify(bad)} is 400, got ` + r.status + ' ' + JSON.stringify(r.body));
+    check(plRow(20).previous_rank_display === null, `rejected PATCH previousRankDisplay ${JSON.stringify(bad)} leaves the row alone`);
+  }
+
   // --- Members-page override add with a starting rank --------------------------
   r = await req('POST', '/api/admin/members/22/leagues', { leagueId: 5, startRank: 2 });
   check(r.status === 201, 'Members override add with startRank 2 is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
@@ -299,18 +350,27 @@ function throws400(fn, label) {
   r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: 4 });
   check(r.status === 200, 'PATCH sets Nell startRank 4 before finish, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(plRow(20).start_rank === 4, 'Nell start_rank 4 stored before finish, got ' + JSON.stringify(plRow(20)));
+  r = await req('PATCH', '/api/admin/leagues/5/players/20', { previousRankDisplay: 6 });
+  check(r.status === 200, 'PATCH sets Nell previousRankDisplay 6 before finish, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(20).previous_rank_display === 6, 'Nell previous_rank_display 6 stored before finish, got ' + JSON.stringify(plRow(20)));
   r = await req('POST', '/api/admin/leagues/5/sessions/9/finish', {});
   check(r.status === 200, 'finish is 200, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(rankSnapshots.filter((s) => s.league_id === 5 && s.session_id === 9).length === 6,
     'finish writes a snapshot row per roster player, got ' + JSON.stringify(rankSnapshots));
   check(plRow(20).start_rank === null,
     'finish clears start_rank for a player with a snapshot in the finished session, got ' + JSON.stringify(plRow(20)));
+  check(plRow(20).previous_rank_display === null,
+    'finish clears previous_rank_display for a player with a snapshot in the finished session, got ' + JSON.stringify(plRow(20)));
   // A player who joins the roster AFTER the night keeps their placement:
   // Fifth Finn joins with start_rank 2 and has no snapshot in session 9.
   r = await req('POST', '/api/admin/leagues/5/players', { personId: 24, startRank: 2 });
   check(r.status === 201, 'post-night Players add with startRank 2 is 201, got ' + r.status + ' ' + JSON.stringify(r.body));
   check(plRow(24).start_rank === 2,
     'a post-night join keeps start_rank (no snapshot in the finished session), got ' + JSON.stringify(plRow(24)));
+  r = await req('PATCH', '/api/admin/leagues/5/players/24', { previousRankDisplay: 2 });
+  check(r.status === 200, 'PATCH sets post-night Finn previousRankDisplay 2, got ' + r.status + ' ' + JSON.stringify(r.body));
+  check(plRow(24).previous_rank_display === 2,
+    'a post-night join keeps previous_rank_display until a finish snapshots them, got ' + JSON.stringify(plRow(24)));
   server.close();
 
   // --- server: non-admin is 401 ----------------------------------------------
@@ -333,6 +393,9 @@ function throws400(fn, label) {
   r = await req('PATCH', '/api/admin/leagues/5/players/20', { startRank: 1 });
   check(r.status === 401, 'non-admin PATCH startRank is 401, got ' + r.status);
   check(plRow(20).start_rank === null, 'rejected non-admin PATCH changes nothing');
+  r = await req('PATCH', '/api/admin/leagues/5/players/24', { previousRankDisplay: 1 });
+  check(r.status === 401, 'non-admin PATCH previousRankDisplay is 401, got ' + r.status);
+  check(plRow(24).previous_rank_display === 2, 'rejected non-admin PATCH previousRankDisplay changes nothing');
   r = await req('POST', '/api/admin/leagues/5/players', { personId: 21, startRank: 1 });
   check(r.status === 401, 'non-admin Players add is 401, got ' + r.status);
   r = await req('POST', '/api/admin/members/22/leagues', { leagueId: 5, startRank: 1 });
@@ -351,6 +414,12 @@ function throws400(fn, label) {
     'PATCH validates startRank against the current roster size');
   check(apiJs.includes('UPDATE player_leagues SET start_rank = $1 WHERE league_id = $2 AND person_id = $3'),
     'PATCH writes start_rank');
+  check(apiJs.includes('parsePreviousRankDisplay(req.body.previousRankDisplay, count)'),
+    'PATCH validates previousRankDisplay against the current roster size');
+  check(apiJs.includes('UPDATE player_leagues SET previous_rank_display = $1 WHERE league_id = $2 AND person_id = $3'),
+    'PATCH writes previous_rank_display');
+  check(apiJs.includes('UPDATE player_leagues SET previous_rank_display = NULL WHERE league_id = $1'),
+    'finish clears previous_rank_display for players with a snapshot in the finished session');
   const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
   check(peopleJs.includes("router.post('/admin/members/:memberId/leagues', auth.requireAdmin"),
     'POST /admin/members/:memberId/leagues is Admin-only');
@@ -362,6 +431,9 @@ function throws400(fn, label) {
   check(leagueJs.includes('pl.start_rank'), 'getRoster selects start_rank');
   check(leagueJs.includes('start_rank: r.start_rank == null ? null : Number(r.start_rank)'),
     'loadStandingsData threads start_rank into the standings roster');
+  check(leagueJs.includes('pl.previous_rank_display'), 'getRoster selects previous_rank_display');
+  check(leagueJs.includes('previous_rank_display:') && leagueJs.includes('Number(r.previous_rank_display)'),
+    'loadStandingsData threads previous_rank_display into the standings roster');
   const standingsJs = fs.readFileSync(require.resolve('../server/lib/standings.js'), 'utf8');
   check(standingsJs.includes('if (p.start_rank != null) return p.start_rank;'),
     'previousOf checks start_rank first — a set placement moves any rostered player');
@@ -372,6 +444,11 @@ function throws400(fn, label) {
   check(fs.readFileSync(require.resolve('../server/migrations/026_start_rank.sql'), 'utf8')
     .includes('ADD COLUMN IF NOT EXISTS start_rank INTEGER'),
     'migration 026 adds the start_rank column');
+  check(fs.existsSync(require.resolve('../server/migrations/032_previous_rank_display.sql')),
+    'migration 032 exists');
+  check(fs.readFileSync(require.resolve('../server/migrations/032_previous_rank_display.sql'), 'utf8')
+    .includes('ADD COLUMN IF NOT EXISTS previous_rank_display INTEGER'),
+    'migration 032 adds the previous_rank_display column');
 
   // --- client: the Starting-rank controls on Admin ------------------------------
   const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
@@ -387,6 +464,16 @@ function throws400(fn, label) {
     'Starting-rank edit card has rank input, Save, and Clear');
   check(appJs.includes("method: 'PATCH', body: JSON.stringify({ startRank: value })"),
     'Starting-rank save PATCHes startRank');
+  check(appJs.includes('data-p-prevrank='),
+    'Players list has a Previous rank button per row');
+  check(appJs.includes('Previous rank ${p.previous_rank_display}'),
+    'Players list shows a set Previous rank on the row');
+  check(appJs.includes('id="pp-rank"') && appJs.includes('id="pp-save"') && appJs.includes('id="pp-clear"'),
+    'Previous-rank card has rank input, Save, and Clear');
+  check(appJs.includes('Only fills the Previous column in the standings — it does not move this player.'),
+    'Previous-rank card says plainly that it does not move the player');
+  check(appJs.includes("method: 'PATCH', body: JSON.stringify({ previousRankDisplay: value })"),
+    'Previous-rank save PATCHes previousRankDisplay');
   check(appJs.includes('JSON.stringify({ leagueId: lid, startRank })'),
     'Member Edit Add-to-league posts startRank');
   const apStart = appJs.indexOf("document.getElementById('ap-add')");
