@@ -31,7 +31,7 @@ const serverSchedule = require('../server/lib/schedule.js');
 // --- the Sheet courts block is extractable and gives both functions ---
 const block = sheetHtml.match(/\/\/ ---------- Sheet courts ----------[\s\S]*?\/\/ ---------- \/Sheet courts ----------/);
 assert.ok(block, 'Sheet courts block must exist in public/check-in-sheet.html');
-const fns = eval(`(function () { ${block[0]}\n; return { partitionCourts, sheetCourts, blankWriteInHtml, WRITEIN_COURTS, WRITEIN_SLOTS }; })()`);
+const fns = eval(`(function () { ${block[0]}\n; return { partitionCourts, sheetCourts, blankWriteInHtml, WRITEIN_COURTS, WRITEIN_SLOTS, isSheetLoaded }; })()`);
 
 // --- (a) the Print Court Sheet button opens the check-in sheet in a new tab ---
 check(appJs.includes('<button class="btn secondary" id="gt-sheet">Print Court Sheet</button>'), 'Game Day Tools keeps the Print Court Sheet button with that label');
@@ -139,10 +139,68 @@ check(sheetHtml.includes('Not enough players opted in to build courts yet'), 'th
   const blankAt = sheetHtml.indexOf('blankWriteInHtml();');
   const footerAt = sheetHtml.indexOf('class="footer"');
   check(courtsAt > -1 && blankAt > courtsAt && footerAt > blankAt, 'blank: the write-in section is inserted after the courts loop and before the footer');
-  check(sheetHtml.includes('.writein { page-break-before: always; }'), 'blank: the write-in section starts on a fresh printed page');
+  check(sheetHtml.includes('.writein { break-before: page; page-break-before: always; }'), 'blank: the write-in section starts on a fresh printed page');
   check(sheetHtml.includes('.row .writeline { flex: 1; border-bottom: 1.5px solid #999; height: 26px; }'), 'blank: the write-in line renders as a horizontal line');
   check(sheetHtml.includes('.court h2 .num-blank { display: inline-block; min-width: 64px; border-bottom: 2px solid #111; height: 20px; vertical-align: bottom; }'), 'blank: the court-number blank renders as a horizontal line');
   check(sheetHtml.includes('<span class="rank">${esc(p.rank)}</span><span class="name">${esc(p.name)}</span><span class="box"></span>'), 'real courts: each row is still rank + name + check-off box');
+}
+
+// --- (f) print reliability: the blank page was the loading state ---
+// Alan, 2026-12-04 (reported twice): printing the sheet produced only
+// one blank page. Diagnosis (verified): the page takes ~30 seconds to load
+// on a cold start and he printed while it still said "Loading the
+// check-in sheet…" — a print-to-PDF of the FULLY LOADED page came out 2
+// pages with all courts/names + the blank write-in courts, so the loaded
+// page prints fine. The page's own Print button only renders after load,
+// but the browser's print (Cmd/Ctrl+P) can be hit before load finishes.
+{
+  // (a) the loading text tells him to wait for the names before printing,
+  // so an early print says what to do instead of looking blank.
+  check(sheetHtml.includes('<p class="loading">Loading the check-in sheet… Please wait for the names to appear before printing.</p>'), 'loading text tells him to wait for the names before printing');
+  check(!sheetHtml.includes('<p class="loading">Loading the check-in sheet…</p>'), 'the bare loading text is gone');
+
+  // (b) isSheetLoaded is true only once court blocks have rendered.
+  check(typeof fns.isSheetLoaded === 'function', 'isSheetLoaded is extracted and callable');
+  check(fns.isSheetLoaded('<p class="loading">Loading the check-in sheet… Please wait for the names to appear before printing.</p>') === false, 'loaded check: the loading placeholder is not loaded');
+  check(fns.isSheetLoaded('') === false, 'loaded check: empty sheet is not loaded');
+  check(fns.isSheetLoaded(null) === false && fns.isSheetLoaded(undefined) === false, 'loaded check: a missing sheet is not loaded');
+  check(fns.isSheetLoaded('<p class="error">Could not load the sheet (league 500). The app can take about 30 seconds to wake up — wait a moment and refresh.</p>') === false, 'loaded check: the fetch-error state is not loaded');
+  check(fns.isSheetLoaded('<h1>League — Check-in</h1><div class="court"><h2>Court 1</h2></div>') === true, 'loaded check: a rendered court is loaded');
+  check(fns.isSheetLoaded(fns.blankWriteInHtml()) === true, 'loaded check: the write-in courts alone count as loaded (they render even when fewer than 4 opted in)');
+  const loadedSample = '<h1>League — Check-in</h1><div class="toolbar"><button onclick="window.print()">Print this sheet</button></div><div class="court"><h2>Court 1</h2><div class="row"><span class="rank">1</span><span class="name">P1</span><span class="box"></span></div></div>' + fns.blankWriteInHtml() + '<p class="footer">5 opted in</p>';
+  check(fns.isSheetLoaded(loadedSample) === true, 'loaded check: a fully rendered sheet (courts + write-in + footer) is loaded');
+
+  // (c) the beforeprint guard is wired up and warns only when not loaded.
+  check(sheetHtml.includes("window.addEventListener('beforeprint'"), 'beforeprint guard is wired up');
+  const guard = sheetHtml.match(/window\.addEventListener\('beforeprint', \(\) => \{[\s\S]*?\}\);/);
+  assert.ok(guard, 'the beforeprint handler exists');
+  check(guard[0].includes('isSheetLoaded'), 'beforeprint guard checks whether the sheet has loaded');
+  check(guard[0].includes("alert('The check-in sheet is still loading — please wait for the names to appear before printing.')"), 'beforeprint guard alerts him to wait for the names when the sheet has not loaded');
+  check(guard[0].includes("document.getElementById('sheet')"), 'beforeprint guard reads the #sheet element');
+  check(sheetHtml.indexOf("window.addEventListener('beforeprint'") < sheetHtml.indexOf('load();'), 'beforeprint guard is registered before load() starts');
+
+  // (d) the loaded page's print output is unchanged: courts + names +
+  // blank write-in courts, with the same print CSS.
+  check(sheetHtml.includes('@media print'), 'print CSS is still there');
+  check(sheetHtml.includes('.toolbar, .note.draft { display: none !important; }'), 'print still hides only the toolbar and the draft note');
+  check(sheetHtml.includes('.writein { break-before: page; page-break-before: always; }'), 'print still starts the write-in section on a fresh page');
+  check(sheetHtml.includes('.court { margin: 0 0 22px; page-break-inside: avoid; }'), 'print still keeps each court on one page');
+  check(sheetHtml.includes('courts.forEach') && sheetHtml.includes('blankWriteInHtml();'), 'the loaded sheet still renders the real courts and then the write-in courts');
+  check((sheetHtml.match(/display: none/g) || []).length === 1, 'nothing else is hidden in print');
+  // (e) Safari blank-print hardening (Alan, 2026-12-11): preview was
+  // correct but physical pages were blank. Force light, black-on-white
+  // print output and table rows instead of flex rows in print.
+  check(sheetHtml.includes('<meta name="color-scheme" content="light">'), 'print: page declares a light color scheme');
+  check(sheetHtml.includes(':root { color-scheme: light; }'), 'print: CSS forces the light color scheme');
+  check(sheetHtml.includes('@page { size: Letter portrait; margin: 0.45in; }'), 'print: Letter portrait page setup is explicit');
+  check(sheetHtml.includes('html, body { background: #fff !important; color: #000 !important; }'), 'print: body is forced black on white');
+  check(sheetHtml.includes('#sheet, #sheet * {'), 'print: sheet descendants are forced to print colors');
+  check(sheetHtml.includes('color: #000 !important;'), 'print: sheet text is forced black');
+  check(sheetHtml.includes('-webkit-print-color-adjust: exact;'), 'print: Safari print color adjustment is exact');
+  check(sheetHtml.includes('print-color-adjust: exact;'), 'print: standard print color adjustment is exact');
+  check(sheetHtml.includes('visibility: visible !important;'), 'print: sheet visibility is forced visible');
+  check(sheetHtml.includes('opacity: 1 !important;'), 'print: sheet opacity is forced opaque');
+  check(sheetHtml.includes('.row {\n      display: table;'), 'print: player rows use table layout instead of flex');
 }
 
 console.log(`test-check-in-sheet: ${count} checks passed`);
