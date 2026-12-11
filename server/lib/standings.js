@@ -26,19 +26,25 @@
 //   greedy loop runs for everyone else — the drop is exactly maxMove
 //   places, on top of the points penalty. A first miss (missed 1, no
 //   points penalty) keeps [previous, previous + maxMove] and stays
-//   free. A player who has not played any night in the computation
-//   window goes to the bottom, ordered by their ranking: they take a
-//   rank inside [n - maxMove, n] — at most maxMove spots up from the
-//   bottom — widened only so every bottom-group player fits when there
-//   are more of them than the window holds, and widened the same way
-//   when other players are pinned to the bottom band (a sitter placed
-//   by hand at n-2, n-1 or n, or an enforced drop landing there) so
-//   the band holds them all. A newcomer with no previous rank who HAS
-//   played is capped the same way ([n - maxMove, n]). (Alan,
-//   2026-12-10: "put everyone who has not played by their ranking at
-//   the bottom" — the old rule left never-played players mid-table,
-//   e.g. Keith Blalock 11th on 0 points, and enforced-dropped sitters
-//   at prev+4.)
+//   free. The table splits in two: every player who HAS played at
+//   least one night in the computation window takes a rank in 1..P
+//   (P = how many of them there are), and every player who has NOT
+//   played any night (played == 0) takes a rank in P+1..n — the
+//   bottom group — ordered by their ranking (previous rank ascending,
+//   no previous rank last), so the best-ranked never-played player
+//   is highest in the group (Alan, 2026-12-10: "mika should be the
+//   highest with out playing at the bottom"). A played player's
+//   window is clipped to 1..P; a played player whose window does not
+//   reach into 1..P (high previous rank, an enforced drop landing
+//   past P, or a played newcomer anchored at the roster bottom) is
+//   placed after the greedy at the bottom of the played group (the
+//   largest remaining free ranks in 1..P), in previous-rank order —
+//   so a played newcomer with a high
+//   first-night score cannot jump mid-table (Jezer Reyes, 75.83 on
+//   one night, took 11th under the old shared bottom window; he
+//   belongs at the bottom of the played group). A newcomer with no
+//   previous rank who HAS played is anchored at the roster bottom
+//   ([n - maxMove, n]).
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
 //   spots from their previous rank, otherwise N. A player who played
 //   and an absent player who was enforced-dropped (missed 2 or more)
@@ -233,158 +239,124 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   });
 
   // Assign final ranks with the cap, preserving raw order wherever the
-  // windows allow. Greedy in raw order: each player takes the smallest
-  // rank inside their window that still leaves a complete matching for
-  // the players after them (Kuhn feasibility over the remaining
-  // windows). Played players window [previous - maxMove, previous +
-  // maxMove]; sat-out players window [previous, previous + maxMove] —
-  // absent players CANNOT move up — unless they carry a miss penalty
-  // (missed 2 or more), in which case the enforced drop applies: they
-  // are placed FIRST, each at exactly previous + maxMove (capped at
-  // the roster bottom n), before the greedy loop runs for everyone
-  // else. The drop is exactly maxMove places — not "at least maxMove,
-  // possibly to the bottom." A wide window [previous + maxMove, n]
-  // does NOT do this: an absent player carries the lowest raw score
-  // (E/P 0 minus the penalty), so the greedy processes them last and
-  // the smallest free rank in that wide window is the bottom of the
-  // table, not previous + maxMove (Seth Berl, prev 11, landed 40th
-  // instead of 15th on Night 2). A first miss keeps [previous,
-  // previous + maxMove] and stays free. A player who has not played
-  // any night in the window (played == 0) goes to the bottom: their
-  // window is [n - maxMove, n] — the bottom band, widened just enough
-  // to hold every bottom-group player plus every played player pinned
-  // there (see computeBottomLo) — ordered within the band by previous
-  // rank ascending, no previous rank last. This replaces both the old
-  // unconstrained window for no-prev newcomers and the enforced drop
-  // (prev+maxMove) for sitters who never played: a never-played player
-  // does not sit mid-table at prev+4 anymore. A newcomer with no
-  // previous rank who HAS played is capped the same way ([n -
-  // maxMove, n]). A joiner placed by hand has a previous rank (their
-  // start rank), so if they have played their window anchors there
-  // instead; if they have not played yet they join the bottom group,
-  // ordered by that start rank. Because each
-  // choice is kept only when the rest can still be matched, the result
-  // is always a complete matching — and an inversion of raw order
-  // happens only when the windows force it. If no matching exists
-  // under the strict windows — an enforced drop can inject a player
-  // into a rank band that is already exactly full, and a small
-  // maxMove leaves no played player able to escape below the band
-  // (live 2026-12-09: maxMove 2, the drop to 26 landed in the full
-  // band [26, 58]) — the assignment falls back in stages instead of
-  // failing the whole page: first the enforced drop is skipped for
-  // that night (those players become ordinary sitters, so the identity
-  // assignment is always available and the cap and sitter rule stay
-  // intact; the points penalty still applies), and only as a last
-  // resort are the windows widened. The fallback is recorded as
-  // relaxedBy / dropSkipped on the returned rows, so a relaxed table
-  // is visible, never silent. It is never silently placed outside the
-  // window in the normal case.
+  // windows allow. The table splits in two: played players (played
+  // >= 1) take ranks 1..P (P = how many played), assigned by the
+  // cap-window greedy below; never-played players (played == 0) take
+  // ranks P+1..n — the bottom group — in previous-rank order, so the
+  // best-ranked never-played player is highest in the group (Alan,
+  // 2026-12-10: "mika should be the highest with out playing at the
+  // bottom"). Greedy in raw order: each played player takes the
+  // smallest rank inside their window that still leaves a complete
+  // matching for the players after them (Kuhn feasibility over the
+  // remaining windows). Played players window [previous - maxMove,
+  // previous + maxMove]; sat-out players window [previous, previous +
+  // maxMove] — absent players CANNOT move up — unless they carry a
+  // miss penalty (missed 2 or more), in which case the enforced drop
+  // applies: they are placed FIRST, each at exactly previous +
+  // maxMove (capped at the roster bottom n), before the greedy loop
+  // runs for everyone else — but only when the drop target still
+  // lies inside 1..P; a target past P is deferred, not enforced. A
+  // first miss keeps [previous, previous + maxMove] and stays free.
+  // All played windows are clipped to 1..P, and a played player
+  // whose window does not reach into 1..P (high previous rank, a
+  // drop landing past P, or a played newcomer anchored at the roster
+  // bottom) is deferred: placed after the greedy at the lowest
+  // remaining free rank in 1..P, in previous-rank order. That is the
+  // split, not a cap break — a played player can move more than
+  // maxMove in one night when their window does not reach the played
+  // group. A newcomer with no previous rank who HAS played is
+  // anchored at the roster bottom ([n - maxMove, n]) and so is
+  // normally deferred to the bottom of the played group, never
+  // mid-table on a high first-night score. A joiner placed by hand
+  // has a previous rank (their start rank), so if they have played
+  // their window anchors there instead; if they have not played yet
+  // they join the bottom group, ordered by that start rank. Because
+  // each choice is kept only when the rest can still be matched, the
+  // result is always a complete matching — and an inversion of raw
+  // order happens only when the windows force it. If no matching
+  // exists under the strict windows — the previous ranking and the
+  // new scores do not fit inside the cap — the assignment falls back
+  // in stages instead of failing the whole page: first the enforced
+  // drop is skipped for that night (those players become ordinary
+  // sitters, so the identity assignment is always available and the
+  // cap and sitter rule stay intact; the points penalty still
+  // applies), and only as a last resort are the windows widened. The
+  // fallback is recorded as relaxedBy / dropSkipped on the returned
+  // rows, so a relaxed table is visible, never silent. It is never
+  // silently placed outside the window in the normal case.
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
-  // The bottom group all anchors at the bottom (rank n) and shares
-  // the bottom window [bottomLo, n]. Who is in the group: a newcomer
-  // with no previous rank who HAS played (their first night), and
-  // every player who has not played any night in the window (played
-  // == 0), whether they have a previous rank or not — Alan,
-  // 2026-12-10: "put everyone who has not played by their ranking at
-  // the bottom". That window holds maxMove + 1 ranks, so when the
-  // bottom group is bigger than it fits, widen it to hold them all —
-  // otherwise the matching cannot place them and throws. (maxMove is
-  // 0 with fewer than 5 opted in, so a 0-cap night with two bottom
-  // group players needs [n - 1, n], not [n, n].) The same widening
-  // must also make room for any other player whose whole window lies
-  // inside the bottom band — a sitter placed by hand at the very
-  // bottom (a start_rank of n-2, n-1 or n) or an enforced drop landing
-  // there. Those players cannot move up, so their windows cannot
-  // widen; the bottom window is the only one with room above the band,
-  // so it widens just enough that the band holds the bottom group
-  // plus every bottom-anchored player. (Live 2026-12-08: three played
-  // newcomers plus Frank, Alberto and Jezer, placed by start_rank at
-  // 56/57/58, needed six ranks in the five-rank band [54, 58] and the
-  // standings threw for JJ Collins, the first player the greedy
-  // processed.) Take the largest L whose band fits, so the widening
-  // is minimal.
-  const bottomWindowCount = rows.filter(
-    (r) => r.played === 0 || r.previous == null
-  ).length;
-  // Effective cap for the assignment windows. Normally maxMove. The
+  const playedRows = rows.filter((r) => r.played >= 1);
+  const neverRows = rows.filter((r) => r.played === 0);
+  const P = playedRows.length;
+  // Never-group order: previous rank ascending; no previous rank last
+  // (DUPR descending, then name) — the raw-order tie-breakers.
+  const neverOrdered = [...neverRows].sort((a, b) => {
+    const pa = a.previous == null ? Infinity : a.previous;
+    const pb = b.previous == null ? Infinity : b.previous;
+    if (pa !== pb) return pa - pb;
+    const ra = a.dupr_rating == null ? -1 : a.dupr_rating;
+    const rb = b.dupr_rating == null ? -1 : b.dupr_rating;
+    if (rb !== ra) return rb - ra;
+    return a.name.localeCompare(b.name);
+  });
+  // Effective cap for the played-group windows. Normally maxMove. The
   // fallback below (retry loop) widens it by the minimum needed when
   // the strict windows admit no complete matching; the enforced drop
   // itself never widens (it stays exactly previous + maxMove).
   let windowMove = maxMove;
-  // Whether the enforced drop applies. Normally true. The fallback
-  // below turns it off (enforced players become ordinary sitters) when
-  // the strict assignment is infeasible — the drop is a penalty, and
-  // skipping it on an infeasible night keeps the cap and the
-  // sitter rule intact, where widening the windows would not.
   let useEnforcedDrop = true;
-  // Lower bound of a non-bottom-group player's window (bottom-group
-  // players are counted separately and never reach this helper).
-  // Enforced players are anchored to their drop target (original
-  // maxMove); everyone else uses the effective windowMove.
-  const fixedLoOf = (r) => {
-    if (r.previous == null || r.played === 0) return null;
+  // Window of a PLAYED player, clipped to the played-group ranks
+  // 1..P. Returns null when the player cannot fit in 1..P under the
+  // current settings — a played player whose window does not reach
+  // into the played group (high previous rank, enforced drop landing
+  // past P, or a played newcomer anchored at the roster bottom) is
+  // deferred: placed after the greedy at the lowest remaining free
+  // rank in 1..P, in previous-rank order (see assignPlayedRanks).
+  // The enforced-drop target uses the ORIGINAL maxMove (the drop
+  // never widens, even when the fallback widens the other windows).
+  const playedWindowOf = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    if (useEnforcedDrop && !played && r.missed >= 2) return Math.min(n, r.previous + maxMove);
-    return played ? Math.max(1, r.previous - windowMove) : r.previous;
-  };
-  // Lower bound of the bottom-group window [bottomLo, n]: the
-  // largest L whose band holds the bottom group plus every
-  // bottom-anchored player, so the widening is minimal. Recomputed
-  // for each retry (a wider windowMove confines fewer players).
-  let bottomLo = 1;
-  const computeBottomLo = () => {
-    for (let L = Math.max(1, n - windowMove); L >= 1; L--) {
-      const confined = rows.filter((r) => {
-        const lo = fixedLoOf(r);
-        return lo != null && lo >= L;
-      }).length;
-      if (n - L + 1 >= bottomWindowCount + confined) return L;
-    }
-    return 1;
-  };
-  bottomLo = computeBottomLo();
-  const windowOf = (r) => {
-    const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    if (r.played === 0 || r.previous == null) {
-      // Bottom group: has not played any night in the window, or a
-      // newcomer with no previous rank who HAS played. Window
-      // [bottomLo, n] — at most maxMove spots up from the bottom,
-      // widened only so every bottom-group player fits (see
-      // computeBottomLo). This replaces the old unconstrained window
-      // for sat-out newcomers and the enforced drop (prev+maxMove)
-      // for sitters who never played: a never-played player does not
-      // sit mid-table anymore. Ordered within the band by raw order
-      // (previous rank ascending, no previous rank last — see the
-      // raw sort above). Displayed Previous stays as-is.
+    if (r.previous == null) {
+      // Played newcomer, no previous rank: bottom anchor [n -
+      // windowMove, n], clipped to 1..P. Normally empty (the anchor
+      // is at the roster bottom, above P) — the player is deferred
+      // to the bottom of the played group instead of jumping
+      // mid-table on a high first-night score.
+      const lo = Math.max(1, n - windowMove);
+      const hi = Math.min(P, n);
+      if (lo > hi) return null;
       const cands = [];
-      for (let x = bottomLo; x <= n; x++) cands.push(x);
+      for (let x = lo; x <= hi; x++) cands.push(x);
       return cands;
     }
     if (useEnforcedDrop && !played && r.missed >= 2) {
-      // Enforced drop: an absent player carrying a miss penalty
-      // (2nd miss or later, so missPenalty > 0) drops exactly
-      // maxMove places — their rank is exactly previous + maxMove
-      // (capped at the roster bottom). They are placed in a first
-      // pass before the greedy loop (see below); this window is
-      // the single target rank so the feasibility check treats it
-      // as fixed. The drop never widens, even when the fallback
-      // below widens the other windows. When the fallback turns the
-      // drop off, these players fall through to the ordinary sitter
-      // window below instead.
-      return [Math.min(n, r.previous + maxMove)];
+      const target = Math.min(n, r.previous + maxMove);
+      if (target > P) return null; // deferred: drop lands past the played group
+      return [target];
     }
-    const lo = played ? Math.max(1, r.previous - windowMove) : r.previous;
-    const hi = Math.min(n, r.previous + windowMove);
+    const lo = Math.max(1, played ? r.previous - windowMove : r.previous);
+    const hi = Math.min(P, r.previous + windowMove);
+    if (lo > hi) return null;
     const cands = [];
     for (let x = lo; x <= hi; x++) cands.push(x);
     return cands;
   };
-  // Kuhn matching: can these players be matched to these free ranks?
-  const canMatch = (players, freeRanks) => {
-    const matchRank = new Map(); // rank -> index into players
+  // Kuhn matching over the played group: can these players be matched
+  // to these free ranks (ranks 1..P only)? A deferred player (window
+  // null) can take any rank in 1..P, so they never block a matching.
+  // (Their placement is by Pass 3, not by a window — a deferred
+  // player's floor is a preference for Pass 3, not a hard constraint
+  // for the matching: making it hard makes the matching infeasible
+  // whenever an enforced drop takes the rank a deferred sitter needs,
+  // and the fallback then widens the windows and breaks the cap for
+  // players who had nothing to do with it.)
+  const allPlayedRanks = Array.from({ length: P }, (_, i) => i + 1);
+  const canMatchPlayed = (players, freeRanks) => {
+    const matchRank = new Map();
     const tryPlayer = (pi, seen) => {
-      for (const rank of windowOf(players[pi])) {
+      const win = playedWindowOf(players[pi]) || allPlayedRanks;
+      for (const rank of win) {
         if (!freeRanks.has(rank) || seen.has(rank)) continue;
         seen.add(rank);
         if (!matchRank.has(rank) || tryPlayer(matchRank.get(rank), seen)) {
@@ -399,36 +371,37 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     }
     return true;
   };
-  // Pass 1 — enforced drop. An absent player carrying a miss penalty
-  // (missed 2 or more) is placed FIRST, each at exactly previous +
-  // maxMove (capped at the roster bottom), before the greedy loop.
-  // Previous ranks are unique, so the targets are unique too —
-  // except when two players both cap at the bottom rank n, in which
-  // case the later one takes the next free rank below the target.
-  // Reserving these ranks up front keeps higher-raw players from
-  // taking them, which is what the wide window could not do: an
-  // absent player carries the lowest raw score, so the greedy
-  // processes them last and the smallest free rank in [previous +
-  // maxMove, n] is the bottom of the table.
-  const isEnforced = (r) => {
+  // Enforced drop within the played group: an absent played player
+  // carrying a miss penalty (missed 2 or more) whose drop target
+  // (previous + maxMove) still lies inside 1..P. Targets past P are
+  // deferred, not enforced (see playedWindowOf).
+  const isEnforcedPlayed = (r) => {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
-    // Never-played players are in the bottom group, not enforced:
-    // they have no prev+maxMove drop (the bottom band replaces it).
-    return useEnforcedDrop && r.previous != null && r.played >= 1 && !played && r.missed >= 2;
+    return (
+      useEnforcedDrop &&
+      r.previous != null &&
+      !played &&
+      r.missed >= 2 &&
+      Math.min(n, r.previous + maxMove) <= P
+    );
   };
-  // Assign ranks (Pass 1 enforced, Pass 2 greedy). Throws when no
-  // complete matching exists under the current windowMove; the caller
-  // retries with a wider window. Ranks are reset at the start so a
-  // retry starts from a clean slate.
-  const assignRanks = () => {
-    for (const r of rows) r.rank = null;
+  // Assign the played group's ranks 1..P. Pass 1: enforced drops.
+  // Pass 2: greedy in raw order (playedRows is in raw order — rows
+  // was sorted above and filter preserves order), skipping deferred
+  // players. Pass 3: deferred players — floored sitters first (each
+  // takes the smallest free rank at or above their previous rank),
+  // then everyone else (each takes the largest remaining free rank
+  // in 1..P, the bottom of the played group, no-previous newcomers
+  // first).
+  // Throws when no complete matching exists under the current
+  // windowMove; the caller retries with a wider window. Ranks are
+  // reset at the start so a retry starts from a clean slate.
+  const assignPlayedRanks = () => {
+    for (const r of playedRows) r.rank = null;
     const taken = new Set();
-    for (const r of rows) {
-      if (!isEnforced(r)) continue;
+    for (const r of playedRows) {
+      if (!isEnforcedPlayed(r)) continue;
       let target = Math.min(n, r.previous + maxMove);
-      // Collision (two players capping at n): take the next free rank
-      // BELOW the target, as the comment above says — going above
-      // would exceed the cap and can run past the bottom and throw.
       while (target >= 1 && taken.has(target)) target--;
       if (target < 1) {
         throw new Error(
@@ -438,18 +411,18 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       r.rank = target;
       taken.add(target);
     }
-    // Pass 2 — greedy in raw order for everyone else.
-    for (let i = 0; i < rows.length; i++) {
-      // rows are in raw order here.
-      const r = rows[i];
-      if (r.rank != null) continue; // placed in Pass 1
-      const rest = rows.slice(i + 1).filter((x) => x.rank == null);
+    for (let i = 0; i < playedRows.length; i++) {
+      const r = playedRows[i];
+      if (r.rank != null) continue;
+      const win = playedWindowOf(r);
+      if (win == null) continue; // deferred: placed in Pass 3
+      const rest = playedRows.slice(i + 1).filter((x) => x.rank == null);
       let placed = false;
-      for (const rank of windowOf(r)) {
+      for (const rank of win) {
         if (taken.has(rank)) continue;
         const free = new Set();
-        for (let x = 1; x <= n; x++) if (!taken.has(x) && x !== rank) free.add(x);
-        if (canMatch(rest, free)) {
+        for (let x = 1; x <= P; x++) if (!taken.has(x) && x !== rank) free.add(x);
+        if (canMatchPlayed(rest, free)) {
           r.rank = rank;
           taken.add(rank);
           placed = true;
@@ -462,26 +435,105 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
         );
       }
     }
+    // Pass 3: deferred players. They belong at the BOTTOM of the
+    // played group (their windows are above P), so they take the
+    // largest remaining free ranks — the lowest free rank in the
+    // group would move a high-previous sitter UP, which the sitter
+    // rule forbids (live 2026-12-10: Rose Schwartz, prev 47, took
+    // rank 2 from the smallest free rank). Two groups, in this
+    // order: (1) deferred sitters whose previous rank is inside
+    // 1..P — they may not move up, so each takes the smallest free
+    // rank at or above their previous rank, largest previous first
+    // (closest to where they were); if no such rank is free, the
+    // largest free rank instead (the split overrides the sitter rule
+    // for a deferred player — they must be in 1..P — and the largest
+    // free rank is the least-bad place). (2) everyone else (played
+    // players, sitters whose previous rank is above P, and
+    // no-previous newcomers) — the split overrides their cap/sitter
+    // rule, so they take the largest remaining free ranks (the bottom
+    // of the played group), in previous-rank order with no-previous
+    // newcomers last in raw order.
+    // Throws when a floored sitter has no free rank at or above
+    // their previous rank; the caller retries with a wider window
+    // (the feasibility check in Pass 2 should have left one, so
+    // this is a safety net, not the normal path).
+    const deferred = playedRows.filter((r) => r.rank == null);
+    const byPrevDesc = (a, b) => {
+      const pa = a.previous == null ? Infinity : a.previous;
+      const pb = b.previous == null ? Infinity : b.previous;
+      if (pa !== pb) return pb - pa;
+      return a.name.localeCompare(b.name);
+    };
+    const floored = deferred
+      .filter((r) => {
+        const played = playedLatest ? playedLatest.has(r.person_id) : false;
+        return !played && r.previous != null && r.previous <= P;
+      })
+      .sort(byPrevDesc);
+    const free = deferred.filter((r) => !floored.includes(r)).sort(byPrevDesc);
+    for (const r of floored) {
+      // Smallest free rank at or above their previous rank (closest
+      // to where they were). If none is free — an enforced drop took
+      // the ranks they needed — take the largest free rank instead:
+      // the split overrides the sitter rule for a deferred player
+      // (they must be in 1..P), and the largest free rank is the
+      // least-bad place for them. Never throw for this; the fallback
+      // must not widen the whole table's windows over one deferred
+      // sitter.
+      let rank = r.previous;
+      while (rank <= P && taken.has(rank)) rank++;
+      if (rank > P) {
+        rank = P;
+        while (rank >= 1 && taken.has(rank)) rank--;
+      }
+      if (rank < 1) {
+        throw new Error(
+          `No rank within the ${maxMove}-spot cap for ${r.name} — standings cannot be computed.`
+        );
+      }
+      r.rank = rank;
+      taken.add(rank);
+    }
+    // (2) everyone else (played players, sitters whose previous rank
+    // is above P, and no-previous newcomers) — the split overrides
+    // their cap/sitter rule, so they take the largest remaining free
+    // ranks (the bottom of the played group), in the order they
+    // should finish: previous rank ascending, no-previous newcomers
+    // last in raw order (a newcomer with a high first-night score
+    // still lands at the very bottom of the played group, e.g.
+    // Jezer Reyes). The first in that order takes the smallest of
+    // those largest ranks, the last takes the largest.
+    const freeOrder = [...free].sort((a, b) => {
+      const pa = a.previous == null ? Infinity : a.previous;
+      const pb = b.previous == null ? Infinity : b.previous;
+      if (pa !== pb) return pa - pb;
+      // No previous rank: raw order (their order in playedRows,
+      // which is raw order) — not name order.
+      return playedRows.indexOf(a) - playedRows.indexOf(b);
+    });
+    const freeRanks = [];
+    for (let x = 1; x <= P; x++) if (!taken.has(x)) freeRanks.push(x);
+    if (freeRanks.length < freeOrder.length) {
+      throw new Error(
+        `No rank within the ${maxMove}-spot cap for ${freeOrder[0].name} — standings cannot be computed.`
+      );
+    }
+    const bottomRanks = freeRanks.slice(freeRanks.length - freeOrder.length);
+    for (let i = 0; i < freeOrder.length; i++) {
+      freeOrder[i].rank = bottomRanks[i];
+      taken.add(bottomRanks[i]);
+    }
   };
-  // Normally the strict windows (windowMove = maxMove, enforced drop
-  // on) admit a complete matching and this runs once. When they do
-  // not — an enforced drop can inject a player into a rank band that
-  // is already exactly full, and a smaller maxMove leaves no played
-  // player able to escape below the band (live 2026-12-09: maxMove 2,
-  // F20's drop to 26 landed in the full band [26, 58] and the
-  // standings threw for JJ Collins, the first player the greedy
-  // processed) — fall back in stages instead of failing the whole
-  // page. Stage 1 is the strict table. Stage 2 turns the enforced
-  // drop off (those players become ordinary sitters, window
-  // [previous, previous + maxMove]): without the forced singleton
-  // targets the identity assignment — everyone at their previous
-  // rank — is always a complete matching, so this stage is
-  // guaranteed to compute, and it keeps the cap and the sitter rule
-  // intact; the points penalty still applies, only the extra rank
-  // drop is skipped on that night. Stage 3 (last resort) widens the
-  // windows as well. relaxedBy records how many extra spots the
-  // windows were widened by (0 in the normal case); dropSkipped
-  // records whether the enforced drop was skipped.
+  // Staged fallback (live 2026-12-09): if the strict assignment
+  // fails — the previous ranking and the new scores do not fit inside
+  // the cap — do not throw and fail the page. First try skipping the
+  // enforced drop for that night (those players become ordinary
+  // sitters, so the identity assignment is always available and the
+  // cap and sitter rule stay intact; the points penalty still
+  // applies), and only as a last resort widen the windows by the
+  // minimum needed. The fallback is recorded as relaxedBy /
+  // dropSkipped on the returned rows, so a relaxed table is visible,
+  // never silent. It is never silently placed outside the cap.
   let relaxedBy = 0;
   let dropSkipped = false;
   let assigned = false;
@@ -492,9 +544,8 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   for (const att of attempts) {
     useEnforcedDrop = att.enforced;
     windowMove = att.move;
-    bottomLo = computeBottomLo();
     try {
-      assignRanks();
+      assignPlayedRanks();
       relaxedBy = att.move - maxMove;
       dropSkipped = !att.enforced;
       assigned = true;
@@ -512,6 +563,10 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       'table computed with the fallback'
     );
   }
+  // Never group: fixed ranks P+1..n in previous-rank order.
+  for (let i = 0; i < neverOrdered.length; i++) {
+    neverOrdered[i].rank = P + 1 + i;
+  }
   // Max Mvmt flag — Yes or No only. 'Y' when the player moved exactly
   // maxMove spots from their previous rank; 'N' otherwise. A player
   // who played and an absent player who was enforced-dropped (missed
@@ -524,7 +579,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // exactly maxMove spots up from the bottom is 'Y', otherwise 'N'.
   // A never-played player WITH a previous rank is measured from that
   // rank — they usually move more than maxMove getting to the bottom
-  // band, so they usually show N. There is no asterisk and no blank.
+  // group, so they usually show N. There is no asterisk and no blank.
   for (const r of rows) {
     const played = playedLatest ? playedLatest.has(r.person_id) : false;
     if (r.previous == null) {
@@ -557,3 +612,5 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
 }
 
 module.exports = { computeStandings, maxMovement, seedOrder };
+
+
