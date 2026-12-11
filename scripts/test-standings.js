@@ -2203,5 +2203,144 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   }
 }
 
+// ---- (n) Fallback stage: deferring players ranked below the played
+// group (live 2026-12-10) -------------------------------------------
+// The strict assignment can be infeasible even when every individual
+// window reaches into the played group: too many played players with
+// high previous ranks crowd the top ranks. Live Night 3: Ciera
+// (prev 40, played Night 3, window [36,39]), Bryan Gibson (41,
+// [37,39]) and Jeff Dowell (42, [38,39]) plus David Walden (prev 39,
+// a sitter, window [39,39] — a singleton pinned to the bottom of the
+// played group) and the enforced drops (Linda -> 32, Jana -> 33,
+// Jackson -> 37) left 7 players for the 6 ranks [34,39] (and 10 for
+// the 9 ranks [31,39]). The fallback's first remedy is NOT to widen
+// every window (that scrambled the whole table: relaxedBy 7, Chris
+// Phillips 15th -> 11th, Alan 8th -> 12th). Instead Stage 1.5 defers
+// the players ranked below the played group (prev > P) and the sitter
+// pinned to its bottom rank (prev == P), keeping the enforced drops
+// and the strict windows: relaxedBy 0, dropSkipped false.
+// This fixture reproduces that bottleneck at a smaller scale: P = 18
+// played, maxMove = 2 (14 attend the latest night), and the players
+// with prev 19/20/21 who played the latest night plus the sitter
+// with prev 18 == P crowd the top ranks [17,18] with the enforced
+// drops.
+{
+  const mk = (id, name, dupr, prevRank) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
+    joined_at: new Date('2026-11-01'), admin_penalty: 0, start_rank: null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  const prevOf = new Map();
+  const roster = [];
+  let pid = 0;
+  const add = (name, dupr, prevRank, played) => {
+    pid++;
+    roster.push(mk(pid, name, dupr, prevRank));
+    if (prevRank != null) prevOf.set(pid, prevRank);
+    return pid;
+  };
+  // 12 regular played players, prev 1..12, attend every night.
+  const regularIds = [];
+  for (let pr = 1; pr <= 12; pr++) regularIds.push(add(`Reg${pr}`, 4.0 - pr * 0.02, pr, true));
+  // Two sitters, prev 13 and 14: attend Nights 1-2, sit out Night 3
+  // (missed 1, no enforced drop). Windows [13,16] and [14,17].
+  const sit13 = add('Sit13', 3.0, 13, true);
+  const sit14 = add('Sit14', 3.0, 14, true);
+  // Enforced-drop sitter: prev 6 is taken by a regular, so use prev
+  // 7's slot — instead, an enforced sitter with prev 10 who attended
+  // only Night 1 (missed 2, enforced to 13). Reuse the prev-10
+  // regular's place: make Reg10 the enforced sitter.
+  // (Reg10 attends Night 1 only; its window is the enforced target.)
+  // Sitter pinned to the bottom of the played group: prev 18 == P,
+  // attends Nights 1-2, sits out Night 3. Window [18,18].
+  const pinned = add('Pinned18', 3.0, 18, true);
+  // Three above-P players who played the latest night: prev 19, 20,
+  // 21. Windows [16,18], [17,18], [18,18] — all in the top ranks.
+  const above19 = add('Above19', 3.0, 19, true);
+  const above20 = add('Above20', 3.0, 20, true);
+  const above21 = add('Above21', 3.0, 21, true);
+  // Never-played: prev 22, 23, 24 (3) + 2 newcomers (null).
+  const neverIds = [];
+  neverIds.push(add('Never22', 3.0, 22, false));
+  neverIds.push(add('Never23', 3.0, 23, false));
+  neverIds.push(add('Never24', 3.0, 24, false));
+  neverIds.push(add('NewcA', 3.5, null, false));
+  neverIds.push(add('NewcB', 3.0, null, false));
+  check(roster.length === 23, `fallback fixture: roster ${roster.length}, want 23`);
+  const playedIds = [...regularIds, sit13, sit14, pinned, above19, above20, above21];
+  check(playedIds.length === 18, `fallback fixture: played ${playedIds.length}, want 18`);
+  // Sessions: Night 1 (all 18 played attend), Night 2 (all except
+  // Reg10, who misses Nights 2-3), Night 3 latest (14 attend: the
+  // 11 regulars except Reg10, plus Above19/20/21 — the sitters
+  // Sit13, Sit14, Pinned18 sit out). So maxMove = floor(14 * 0.2) = 2
+  // and Reg10 is a sitter with missed 2, enforced to 10 + 2 = 12.
+  const s3Ids = [...regularIds.filter((id) => id !== regularIds[9]), above19, above20, above21];
+  check(s3Ids.length === 14, `fallback fixture: Night 3 attendees ${s3Ids.length}, want 14`);
+  const s2Ids = [...playedIds.filter((id) => id !== regularIds[9])];
+  const mkSession = (id, date, attendees) => {
+    const ms = [];
+    const list = [...attendees];
+    for (let i = 0; i + 1 < list.length; i += 2) ms.push(match(list[i], list[i + 1], 10, 7));
+    return { id, date, status: 'completed', attendees: new Set(attendees), matches: ms };
+  };
+  const s1 = mkSession(1, '2026-12-03', playedIds);
+  const s2 = mkSession(2, '2026-12-07', s2Ids);
+  const s3 = mkSession(3, '2026-12-10', s3Ids);
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3],
+    prevSnapshot: prevOf, latestCompleted: s3,
+    latestCompletedAttendees: s3.attendees,
+  });
+  const by = byName(rows);
+  check(rows.length === 23, `fallback table: ${rows.length} rows, want 23`);
+  // The strict assignment is infeasible (the top ranks are crowded),
+  // but Stage 1.5 resolves it WITHOUT widening windows and WITHOUT
+  // skipping the enforced drop.
+  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
+    `fallback table: clean (relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}), want 0/false`);
+  check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+    Array.from({ length: 23 }, (_, i) => i + 1).join(','),
+    'fallback table: ranks are a permutation of 1..23');
+  // Every played player is in 1..18; every never-played player is in
+  // 19..23.
+  for (const id of playedIds) {
+    const r = rows.find((x) => x.person_id === id);
+    check(r.rank >= 1 && r.rank <= 18, `played ${r.name} rank ${r.rank}, want 1..18`);
+  }
+  for (const id of neverIds) {
+    const r = rows.find((x) => x.person_id === id);
+    check(r.rank >= 19 && r.rank <= 23, `never-played ${r.name} rank ${r.rank}, want 19..23`);
+  }
+  // The four deferred players (Above19/20/21 + Pinned18) are at the
+  // bottom of the played group, in previous-rank order — not
+  // mid-table on their narrow top windows.
+  const deferredRanks = ['Above19', 'Above20', 'Above21', 'Pinned18'].map((n) => by[n].rank);
+  check(Math.min(...deferredRanks) >= 15,
+    `deferred players ranks ${deferredRanks.join(',')}, want all >= 15 (bottom of the played group)`);
+  // Pinned18 is a floored sitter (prev == P), so it takes the smallest
+  // free rank at or above 18 — rank 18 itself. The above-P players
+  // take the largest remaining free ranks in prev order, so Above21
+  // (prev 21) is the largest among them.
+  check(by['Pinned18'].rank === 18,
+    `Pinned18 rank ${by['Pinned18'].rank}, want 18 (floored sitter, smallest free rank >= prev)`);
+  const aboveRanks = ['Above19', 'Above20', 'Above21'].map((n) => by[n].rank);
+  check(by['Above21'].rank === Math.max(...aboveRanks),
+    `Above21 rank ${by['Above21'].rank}, want the largest among the above-P players (max ${Math.max(...aboveRanks)})`);
+  // The enforced drop is intact: Reg10 (prev 10, missed 2) is at 12.
+  check(by['Reg10'].rank === 12,
+    `Reg10 rank ${by['Reg10'].rank}, want 12 (enforced drop prev 10 + 2)`);
+  check(by['Reg10'].maxMvmt === 'Y',
+    `Reg10 maxMvmt ${by['Reg10'].maxMvmt}, want Y (moved exactly maxMove)`);
+  // The never-played bottom group is ranks 19..23 in previous-rank
+  // order, newcomers last in DUPR order.
+  check(by['Never22'].rank === 19 && by['Never23'].rank === 20 && by['Never24'].rank === 21,
+    `never-played with prev: ranks ${by['Never22'].rank},${by['Never23'].rank},${by['Never24'].rank}, want 19,20,21`);
+  check(by['NewcA'].rank === 22 && by['NewcB'].rank === 23,
+    `newcomers: ranks ${by['NewcA'].rank},${by['NewcB'].rank}, want 22,23 (DUPR desc)`);
+}
+
 console.log(`\n${count} STANDINGS CHECKS PASSED`);
 process.exit(0);

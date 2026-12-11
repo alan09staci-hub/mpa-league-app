@@ -45,6 +45,20 @@
 //   belongs at the bottom of the played group). A newcomer with no
 //   previous rank who HAS played is anchored at the roster bottom
 //   ([n - maxMove, n]).
+//   Fallback (staged, strictest first): if the strict windows admit
+//   no complete matching, the assignment retries in stages — (1.5)
+//   deferring played players ranked below the played group (prev >
+//   P) and a sitter pinned to its bottom rank (prev == P, window a
+//   singleton [P,P]) to the bottom of the played group, keeping the
+//   enforced drops and the strict windows; (2) skipping the enforced
+//   drop; (3) widening the windows by the minimum needed. The
+//   winning stage is recorded as relaxedBy / dropSkipped on the
+//   returned rows. Stage 1.5 exists because too many high-prev
+//   played players can crowd the top ranks into infeasibility even
+//   though every individual window reaches into the played group
+//   (live 2026-12-10: Ciera 40, Bryan Gibson 41, Jeff 42, David
+//   Walden pinned at 39 — widening every window by 7 to fix it
+//   scrambled the whole table).
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
 //   spots from their previous rank, otherwise N. A player who played
 //   and an absent player who was enforced-dropped (missed 2 or more)
@@ -306,6 +320,11 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // itself never widens (it stays exactly previous + maxMove).
   let windowMove = maxMove;
   let useEnforcedDrop = true;
+  // Fallback flag: when true, played players whose previous rank is
+  // below the played group (prev > P) are deferred to the bottom of
+  // the played group instead of squeezing into the top ranks on a
+  // narrow window. Only set by the retry loop, as a fallback stage.
+  let deferAboveP = false;
   // Window of a PLAYED player, clipped to the played-group ranks
   // 1..P. Returns null when the player cannot fit in 1..P under the
   // current settings — a played player whose window does not reach
@@ -329,6 +348,26 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       const cands = [];
       for (let x = lo; x <= hi; x++) cands.push(x);
       return cands;
+    }
+    if (deferAboveP && r.previous != null) {
+      // Previous rank is below the played group (the player was
+      // ranked worse than the number of played players), or the
+      // player is a sitter pinned to its very bottom rank (prev ==
+      // P, window a singleton [P,P]): they do not belong in the
+      // played group by rank, so they are deferred to the bottom of
+      // the played group instead of squeezing into the top ranks on
+      // a narrow window. This is a FALLBACK stage only (see the
+      // retry loop): it runs when the strict assignment is
+      // infeasible, not on every table. (Live 2026-12-10: Ciera 40,
+      // Bryan Gibson 41, Jeff 42 — their windows [36,39], [37,39],
+      // [38,39] — plus David Walden, a sitter with prev 39 == P and
+      // window [39,39]; together with the enforced drops they
+      // crowded the top of the played group and made the strict
+      // assignment infeasible. Deferring them let the strict windows
+      // work with relaxedBy 0 and the enforced drops intact.)
+      const isSitterPinned =
+        !played && r.previous === P;
+      if (r.previous > P || isSitterPinned) return null;
     }
     if (useEnforcedDrop && !played && r.missed >= 2) {
       const target = Math.min(n, r.previous + maxMove);
@@ -538,12 +577,26 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   let dropSkipped = false;
   let assigned = false;
   let lastError = null;
-  const attempts = [{ enforced: true, move: maxMove }];
-  attempts.push({ enforced: false, move: maxMove });
-  for (let move = maxMove + 1; move <= n; move++) attempts.push({ enforced: false, move });
+  // Staged fallback, strictest first: (1) enforced drop on, strict
+  // windows; (1.5) enforced drop on, but played players ranked below
+  // the played group (prev > P) deferred to its bottom — their narrow
+  // top-of-group windows can crowd the strict assignment into
+  // infeasibility even though every other window is fine (live
+  // 2026-12-10); (2) enforced drop skipped, strict windows;
+  // (2.5) enforced drop skipped, prev > P deferred; (3) widen the
+  // windows by the minimum needed. relaxedBy / dropSkipped record
+  // which stage won, so a relaxed table is visible, never silent.
+  const attempts = [
+    { enforced: true, move: maxMove, deferAboveP: false },
+    { enforced: true, move: maxMove, deferAboveP: true },
+    { enforced: false, move: maxMove, deferAboveP: false },
+    { enforced: false, move: maxMove, deferAboveP: true },
+  ];
+  for (let move = maxMove + 1; move <= n; move++) attempts.push({ enforced: false, move, deferAboveP: true });
   for (const att of attempts) {
     useEnforcedDrop = att.enforced;
     windowMove = att.move;
+    deferAboveP = att.deferAboveP;
     try {
       assignPlayedRanks();
       relaxedBy = att.move - maxMove;
