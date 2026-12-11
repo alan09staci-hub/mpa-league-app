@@ -9,6 +9,13 @@
 //   - 'open':   opt-in window open, viewer not opted in —
 //               "Opt-in is OPEN for Night 1 — Thursday, Dec 3, 6:30 PM"
 //               + "Opt in by 3:30 PM Thursday" + "Opt in now" button.
+//               One tap, not a link (Alan, 2026-12-10): an identified
+//               viewer gets a real button that posts the opt-in right
+//               there — the old link only went to the game day page,
+//               where players landed, never tapped their name, and
+//               walked away thinking they were in. An unidentified
+//               viewer still gets the link, since there is no other way
+//               to know who they are.
 //   - 'in':     viewer already opted in — "You're in for Night 1 —
 //               see you Thursday at 6:30 PM" + "View game day".
 //   - 'in-closed': viewer opted in and the deadline has passed — the
@@ -100,6 +107,27 @@ check(openHtml.includes('href="#/league/5/game/9"'), 'open banner links to the N
 check(openHtml.includes('>Opt in now<'), 'open banner button reads "Opt in now"');
 check(openHtml.includes('class="optin-banner"'), 'open banner uses the strong-green class');
 check(!openHtml.includes('optin-league'), 'no league-name line on the league page banner');
+
+// --- one-tap opt-in (Alan, 2026-12-10) --------------------------------------
+const openBtnHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'open', personId: 1 });
+check(openBtnHtml.includes('<button class="btn optin-btn"'), 'open banner with an identified viewer renders a button, got: ' + openBtnHtml);
+check(openBtnHtml.includes('data-optin-now'), 'button carries the opt-in hook');
+check(openBtnHtml.includes('data-optin-league="5"'), 'button carries the league id');
+check(openBtnHtml.includes('data-optin-session="9"'), 'button carries the session id');
+check(openBtnHtml.includes('data-optin-person="1"'), 'button carries the viewer person id');
+check(openBtnHtml.includes('>Opt in now<'), 'button still reads "Opt in now"');
+check(!openBtnHtml.includes('href="#/league/5/game/9"'), 'button is not a link to the game day');
+const openNoIdHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'open', personId: null });
+check(openNoIdHtml.includes('href="#/league/5/game/9"'), 'open banner without an identified viewer keeps the game day link');
+check(openNoIdHtml.includes('>Opt in now<'), 'link still reads "Opt in now"');
+const openUndefHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'open' });
+check(openUndefHtml.includes('href="#/league/5/game/9"'), 'open banner with no personId at all keeps the game day link');
+const inBtnHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'in', personId: 1 });
+check(inBtnHtml.includes('>View game day<') && !inBtnHtml.includes('data-optin-now'),
+  'in banner with an identified viewer is unchanged (View game day link, no opt-in button)');
+const closedBtnHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'closed', personId: 1 });
+check(closedBtnHtml.includes('>View game day<') && !closedBtnHtml.includes('data-optin-now'),
+  'closed banner with an identified viewer is unchanged (no opt-in button)');
 
 const inHtml = optInBannerHtml({ leagueId: 5, nextOptIn: NIGHT1, state: 'in' });
 check(inHtml.includes("You're in for Night 1 — see you Thursday at 6:30 PM"),
@@ -353,6 +381,18 @@ async function req(path) {
   check(css.includes('border: 3px solid #f0b429'), 'styles: banner carries the gold accent');
   check(css.includes('.optin-banner .optin-btn { background: #f0b429;'),
     'styles: banner button is gold');
+
+  // --- one-tap opt-in wiring (Alan, 2026-12-10) ---------------------------
+  check(appJs.includes('personId: id ? id.personId : null'),
+    'league page: banner gets the viewer personId for the one-tap button');
+  check(appJs.includes('landingSlotCard(l, new Date(), id.personId)'),
+    'front page: slot cards get the viewer personId for the one-tap button');
+  check(appJs.includes("post(`/api/leagues/${lid}/sessions/${sid}/opt-in`, { personId: pid })"),
+    'banner button posts the same self opt-in the game day page uses');
+  check(appJs.includes("ob.textContent = 'Opting in…'"),
+    'button shows it is working while the opt-in posts');
+  check(appJs.includes("ob.textContent = 'Opt in now'"),
+    'button comes back on failure so it can be retried');
 
   server.close();
   console.log(`test-opt-in-banner: ${count} assertions passed`);

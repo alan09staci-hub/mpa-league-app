@@ -656,7 +656,7 @@ function optInBannerState({ now, nextOptIn, optedIn }) {
   if (t <= new Date(nextOptIn.deadlineAt)) return 'open';
   return 'closed';
 }
-function optInBannerHtml({ leagueId, nextOptIn, state, leagueName }) {
+function optInBannerHtml({ leagueId, nextOptIn, state, leagueName, personId }) {
   const d = new Date(nextOptIn.startsAt);
   const weekday = d.toLocaleDateString('en-US', { weekday: 'long' });
   const dateShort = fmtDateShort(nextOptIn.startsAt).replace(/, \d{4}$/, '');
@@ -680,10 +680,19 @@ function optInBannerHtml({ leagueId, nextOptIn, state, leagueName }) {
       <div class="optin-title">Opt-in closed — groups are set for Night ${nextOptIn.sessionNumber}</div>
       <div class="btnrow"><a class="btn optin-btn" href="${url}">View game day</a></div></div>`;
   }
+  // One-tap opt-in (Alan, 2026-12-10): the old link only went to the
+  // game day page, where players landed, never tapped their name, and
+  // walked away thinking they were in. An identified viewer gets a
+  // real button that posts the opt-in right here; an unidentified
+  // viewer keeps the link — there is no other way to know who they
+  // are, and tapping their name there opts them in as today.
+  const openBtn = personId
+    ? `<button class="btn optin-btn" data-optin-now data-optin-league="${leagueId}" data-optin-session="${nextOptIn.sessionId}" data-optin-person="${personId}">Opt in now</button>`
+    : `<a class="btn optin-btn" href="${url}">Opt in now</a>`;
   return `<div class="optin-banner">${nameLine}
     <div class="optin-title">Opt-in is OPEN for Night ${nextOptIn.sessionNumber} — ${weekday}, ${dateShort}, ${timeShort}</div>
     <div class="optin-sub">Opt in by ${deadlineShort}</div>
-    <div class="btnrow"><a class="btn optin-btn" href="${url}">Opt in now</a></div></div>`;
+    <div class="btnrow">${openBtn}</div></div>`;
 }
 // ---------- /Opt-in reminder banner ----------
 // ---------- Announcement banner ----------
@@ -817,14 +826,14 @@ function announcementBoxHtml({ announcement, gameUrl }) {
 // there, so a cancellation never sits beside a "see you Monday" card;
 // otherwise the opt-in card as before (or nothing, when the front page
 // stays quiet for that state).
-function landingSlotCard(league, now) {
+function landingSlotCard(league, now, personId) {
   const ann = announcementForLeague(league);
   if (ann) {
     return announcementBoxHtml({ announcement: ann, gameUrl: `#/league/${league.id}/game/${league.nextOptIn.sessionId}` });
   }
   const st = optInBannerState({ now, nextOptIn: league.nextOptIn, optedIn: Boolean(league.optedIn) });
   if (!st || st === 'closed') return '';
-  return optInBannerHtml({ leagueId: league.id, nextOptIn: league.nextOptIn, state: st, leagueName: league.name });
+  return optInBannerHtml({ leagueId: league.id, nextOptIn: league.nextOptIn, state: st, leagueName: league.name, personId: personId || null });
 }
 // ---------- Incomplete-profile red flag (front page) ----------
 // Red flag for a member whose profile is missing required fields
@@ -1046,6 +1055,28 @@ document.addEventListener('click', (e) => {
   if (a) {
     e.preventDefault();
     openMap(a.dataset.map, a.dataset.mapKind || 'dir');
+    return;
+  }
+  // "Opt in now" in the opt-in banner/card opts the identified viewer
+  // in right here, one tap (Alan, 2026-12-10). Same endpoint and body
+  // the game day page uses; the server gate (profile complete, window
+  // open) still applies. On success the page re-renders and the banner
+  // flips to "You're in". On failure the button comes back so it can
+  // be retried, and the error is shown — it never looks like it
+  // worked when it didn't.
+  const ob = e.target.closest('[data-optin-now]');
+  if (ob) {
+    if (ob.disabled) return;
+    ob.disabled = true;
+    ob.textContent = 'Opting in…';
+    const lid = ob.dataset.optinLeague, sid = ob.dataset.optinSession, pid = +ob.dataset.optinPerson;
+    post(`/api/leagues/${lid}/sessions/${sid}/opt-in`, { personId: pid })
+      .then(() => { toast('Opted in — you are checked in.'); render(); })
+      .catch((err) => {
+        ob.disabled = false;
+        ob.textContent = 'Opt in now';
+        toast(err.message);
+      });
     return;
   }
   const ch = e.target.closest('#mapChange');
@@ -1710,7 +1741,7 @@ async function renderLanding(id, mine) {
     // viewer still sees their card, now with an "Opt-in closed" line.
     // One card per rostered league in the slot under the stats row — see
     // landingSlotCard: an enabled announcement replaces the opt-in card.
-    const slotCards = mineFull.map((l) => landingSlotCard(l, new Date())).join('');
+    const slotCards = mineFull.map((l) => landingSlotCard(l, new Date(), id.personId)).join('');
     // The striped frame wraps the whole landing page when any rostered
     // league has an announcement on — the first one's border wins. A
     // "No border" pick shows the box with no frame.
@@ -2364,7 +2395,7 @@ async function renderLeague(leagueId) {
     // Big opt-in reminder under the Next Game Day line. Unidentified
     // viewers count as not opted in, so they see the open banner.
     const bannerState = optInBannerState({ now: new Date(), nextOptIn, optedIn: Boolean(id && optedIn) });
-    const bannerHtml = bannerState ? optInBannerHtml({ leagueId: league.id, nextOptIn, state: bannerState }) : '';
+    const bannerHtml = bannerState ? optInBannerHtml({ leagueId: league.id, nextOptIn, state: bannerState, personId: id ? id.personId : null }) : '';
     app.innerHTML = `
       <p><a href="#/">${id ? '← Your leagues' : '← All leagues'}</a></p>
       <h1>${esc(league.name)}</h1>
