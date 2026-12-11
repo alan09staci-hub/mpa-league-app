@@ -3,8 +3,10 @@
 //   E/P Diff% = Earned / Possible * 100. Rank by E/P Diff% − Penalty.
 //   Tie-break: Match Wins, then higher ranked previous week.
 //   Miss penalty (automatic): 1st miss free, 2nd 2.5, 3rd 5.0, each
-//   further +2.5. Only sessions on/after the day the player joined the
-//   roster count. Admin can add a manual adjustment on top.
+//   further +2.5. Every completed session the player did not play
+//   counts as a miss, whenever they joined the roster (Alan,
+//   2026-12-10: "i dont care if they just joined"). Admin can add a
+//   manual adjustment on top.
 //   Max Movement Rule: 20% of the players opted in for the latest night,
 //   floored (5 for a 27-player night). No player moves more than that
 //   many spots from their previous rank in one week — the rank is
@@ -133,17 +135,6 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     return null;
   };
 
-  // Date of the latest completed session, for the joined-date guard on
-  // missCurGameDay (a player who joined the roster after that night did
-  // not miss it — the same rule the missed count uses below).
-  let latestCompletedDate = null;
-  for (let i = sessions.length - 1; i >= 0; i -= 1) {
-    if (sessions[i].status === 'completed') {
-      latestCompletedDate = sessions[i].date;
-      break;
-    }
-  }
-
   const rows = roster.map((p) => {
     let earned = 0;
     let against = 0;
@@ -170,11 +161,12 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       }
     }
 
-    const joinedDate = new Date(p.joined_at).toISOString().slice(0, 10);
+    // A miss is any completed session the player did not play —
+    // whenever they joined the roster (Alan, 2026-12-10: "i dont care
+    // if they just joined"). No join-date filter.
     let missed = 0;
     for (const s of sessions) {
       if (s.status !== 'completed') continue;
-      if (s.date < joinedDate) continue; // only sessions on/after joining count
       if (!s.attendees.has(p.person_id)) missed += 1;
     }
     const missPenalty = Math.max(0, missed - 1) * 2.5;
@@ -199,12 +191,11 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       score: epDiff - penalty,
       previous: previousOf(p),
       // "Miss Cur Game Day" is read against the latest COMPLETED game
-      // day: true when the player did not play it — unless they joined
-      // the roster after that night, in which case they did not miss it.
+      // day: true when the player did not play it, whenever they
+      // joined the roster (same rule as the missed count above).
       // False for everyone when no session has completed yet.
       missCurGameDay: latestCompletedAttendees
-        ? !latestCompletedAttendees.has(p.person_id) &&
-          (latestCompletedDate == null || latestCompletedDate >= joinedDate)
+        ? !latestCompletedAttendees.has(p.person_id)
         : false,
       rank: null,
       maxMvmt: null,

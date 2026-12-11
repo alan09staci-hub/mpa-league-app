@@ -531,7 +531,13 @@ function night1Rows(opts) {
   roster.push(mk(55, 'Aholiba Dillard', 3.0, { joined: '2026-12-07' }));
   roster.push(mk(60, 'Patti Merdian', 2.477, { joined: '2026-12-04' }));
   roster.push(mk(64, 'Rose Schwartz', 3.592, { joined: '2026-12-07' }));
-  // Bottom start-rank sitters (joined after Night 2, so missed 0).
+  // Bottom start-rank sitters (joined after Night 2). Under the
+  // miss rule (Alan, 2026-12-10: every completed session not played
+  // counts, whenever they joined), they missed BOTH nights, so they
+  // carry a 2.5 penalty and the enforced drop applies from their
+  // start rank: Frank 56 -> 58, Alberto 57 -> 58 (taken, so 57),
+  // Jezer 58 -> 58 (taken twice, so 56 — the Pass 1 collision rule
+  // takes the next free rank BELOW the target).
   roster.push(mk(65, 'Frank Jacob-Morales', 3.0, { joined: '2026-12-08', start_rank: 56 }));
   roster.push(mk(66, 'Alberto Lopez', 2.5, { joined: '2026-12-08', start_rank: 57 }));
   roster.push(mk(67, 'Jezer', 3.0, { joined: '2026-12-08', start_rank: 58 }));
@@ -605,17 +611,20 @@ function night1Rows(opts) {
   check(by['F20'].rank === 24,
     `F20 (2nd miss) rank ${by['F20'].rank}, want 24 (enforced drop from prev 20)`);
   // The six bottom-band players all land in the widened band [53, 58],
-  // with the hand-placed sitters exactly on their start ranks.
+  // with the hand-placed sitters dropped exactly maxMove from their
+  // start ranks (Frank 56 -> 58, Alberto 57 -> 57, Jezer 58 -> 56 —
+  // the two later ones take the next free rank below the shared
+  // target 58, per the Pass 1 collision rule).
   for (const n of ['Aholiba Dillard', 'Patti Merdian', 'Rose Schwartz']) {
     check(by[n].rank >= 53 && by[n].rank <= 58,
       `played newcomer ${n} rank ${by[n].rank} is inside the widened bottom band [53,58]`);
   }
-  check(by['Frank Jacob-Morales'].rank === 56,
-    `Frank rank ${by['Frank Jacob-Morales'].rank}, want 56 (start_rank)`);
+  check(by['Frank Jacob-Morales'].rank === 58,
+    `Frank rank ${by['Frank Jacob-Morales'].rank}, want 58 (start_rank 56 + maxMove 4, enforced drop)`);
   check(by['Alberto Lopez'].rank === 57,
-    `Alberto rank ${by['Alberto Lopez'].rank}, want 57 (start_rank)`);
-  check(by['Jezer'].rank === 58,
-    `Jezer rank ${by['Jezer'].rank}, want 58 (start_rank)`);
+    `Alberto rank ${by['Alberto Lopez'].rank}, want 57 (start_rank 57 + maxMove 4 = 58, taken by Frank)`);
+  check(by['Jezer'].rank === 56,
+    `Jezer rank ${by['Jezer'].rank}, want 56 (start_rank 58 + maxMove 4 = 58, taken twice, next free below)`);
   // Ranks are a permutation of 1..58 and every flag is Y or N.
   check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
     Array.from({ length: 58 }, (_, i) => i + 1).join(','),
@@ -760,9 +769,9 @@ function night1Rows(opts) {
 // "Miss Cur Game Day" is read against the latest COMPLETED game day,
 // not the upcoming one: a player who played it shows false, a player
 // who sat out shows true. A player who joined the roster after that
-// night (Jeff Dowell, live: played 0, missed 0) shows false — they did
-// not miss a night they were not rostered for. Before any night
-// completes, it is false for everyone.
+// night still shows true — they did not play it (Alan, 2026-12-10:
+// every completed session not played counts, whenever they joined).
+// Before any night completes, it is false for everyone.
 {
   const rows = night1Rows();
   for (const r of rows) {
@@ -785,7 +794,8 @@ function night1Rows(opts) {
     score1: s1, score2: s2, target_score: 15,
   });
   // Week 1 completed 2026-12-03 with A and B playing; C sat out;
-  // Jeff joined the roster 2026-12-04, after the night.
+  // Jeff joined the roster 2026-12-04, after the night — under the
+  // miss rule he still missed it (1 miss, first miss free).
   const roster = [
     mk(1, 'A', '2026-11-01'), mk(2, 'B', '2026-11-01'),
     mk(3, 'C', '2026-11-01'), mk(4, 'Jeff', '2026-12-04'),
@@ -804,9 +814,9 @@ function night1Rows(opts) {
   check(by['B'].missCurGameDay === false, 'B played, missCurGameDay false');
   check(by['C'].missCurGameDay === true, 'C sat out, missCurGameDay true');
   check(by['C'].missed === 1, 'C has 1 miss');
-  check(by['Jeff'].missCurGameDay === false,
-    'Jeff joined after the night, missCurGameDay false');
-  check(by['Jeff'].missed === 0, 'Jeff has 0 misses (joined after the night)');
+  check(by['Jeff'].missCurGameDay === true,
+    'Jeff joined after the night, missCurGameDay true (he did not play it)');
+  check(by['Jeff'].missed === 1, 'Jeff has 1 miss (joined after the night — still counts)');
 }
 {
   const mk = (id, name) => ({
@@ -897,14 +907,15 @@ function night1Rows(opts) {
   check(frozenCounts['*'] === 0 && frozenCounts.N === 27 && frozenCounts.Y === 18,
     `frozen flag counts ${JSON.stringify(frozenCounts)}, want {"*":0,"N":27,"Y":18} (26 Night 1 + Jeff)`);
   // Jeff Dowell: joined after the night, not in the frozen seed — no
-  // previous, flagged N (he did not play), lowest rank, did not miss
-  // the night, 0 misses — and he shifts nobody else's rank.
+  // previous, flagged N (he did not play), lowest rank, 1 miss and
+  // missCurGameDay true (he did not play Night 1 — joining after the
+  // night no longer excuses the miss) — and he shifts nobody else's rank.
   const jeff = frozenBy['Jeff Dowell'];
   check(jeff.rank === 45, `Jeff rank ${jeff.rank}, want 45`);
   check(jeff.previous == null, 'Jeff has no previous rank');
   check(jeff.maxMvmt === 'N', 'Jeff did not play, flagged N');
-  check(jeff.missCurGameDay === false, 'Jeff did not miss Night 1');
-  check(jeff.missed === 0, 'Jeff has 0 misses');
+  check(jeff.missCurGameDay === true, 'Jeff missed Night 1 (joined after it — still counts)');
+  check(jeff.missed === 1, 'Jeff has 1 miss');
   check(
     frozen.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
       Array.from({ length: 45 }, (_, i) => i + 1).join(','),
@@ -1301,6 +1312,99 @@ function night1Rows(opts) {
       `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
   }
 }
+// ---- (k3) Misses count every completed session, regardless of join date -
+// Alan, 2026-12-10: "all who have missed 3 night should have a 5.0
+// penalty" and "i dont care if they just joined." The old rule counted
+// only sessions on/after the day the player joined the roster, so a
+// player who joined after Night 1 and never played showed 2 misses /
+// 2.5 (Mika Matteo, Li Zhang, Michael Schwarz, Juan cacho, John
+// Rumbaugh, Marvin Powell, Dion Brown — live, all 2 / 2.5 before the
+// change). Now every completed session the player did not play counts:
+// they are 3 misses / 5.0. A player who played Night 1 and missed
+// Nights 2-3 is still 2 / 2.5 (Karl Benzio, Chris Phillips), and a
+// player who joined the morning of Night 3 and never played is 3 /
+// 5.0 too (Keith Blalock, Jett Kiminas, Joseph Aracri) — the literal
+// rule, join date no longer excuses any night.
+{
+  const mk = (id, name, joined, prevRank) => ({
+    person_id: id, name, dupr_id: null, dupr_rating: 3.0,
+    joined_at: new Date(joined), admin_penalty: 0, start_rank: null,
+  });
+  const match = (a, b, s1, s2) => ({
+    kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
+    score1: s1, score2: s2, target_score: 15,
+  });
+  // 10 players, 3 completed nights. Night 3 has 5 attendees -> maxMove 1.
+  const roster = [
+    mk(1, 'Alan', '2026-11-01', 1),      // played all 3
+    mk(2, 'Karl', '2026-11-01', 2),      // played Night 1 only
+    mk(3, 'Seth', '2026-11-01', 3),      // never played
+    mk(4, 'F1', '2026-11-01', 4),        // played all 3
+    mk(5, 'Patti', '2026-12-04', 5),     // played Night 2 only
+    mk(6, 'F2', '2026-11-01', 6),        // played all 3
+    mk(7, 'Mika', '2026-12-05', 7),      // never played (joined after Night 1)
+    mk(8, 'Aholiba', '2026-12-07', 8),   // played Nights 2-3
+    mk(9, 'Jezer', '2026-12-08', null),  // played Night 3 only
+    mk(10, 'Keith', '2026-12-10', null), // never played (joined the morning of Night 3)
+  ];
+  const prev = new Map([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8]]);
+  const n1 = {
+    id: 1, date: '2026-12-03', status: 'completed',
+    attendees: new Set([1, 2, 4, 6]),
+    matches: [match(1, 2, 15, 5), match(4, 6, 15, 10)],
+  };
+  const n2 = {
+    id: 2, date: '2026-12-07', status: 'completed',
+    attendees: new Set([1, 4, 5, 6, 8]),
+    matches: [match(1, 5, 15, 5), match(4, 6, 15, 10), match(8, 4, 15, 5)],
+  };
+  const n3 = {
+    id: 3, date: '2026-12-10', status: 'completed',
+    attendees: new Set([1, 4, 6, 8, 9]),
+    matches: [match(1, 4, 15, 5), match(8, 6, 15, 10), match(9, 1, 15, 5)],
+  };
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [n1, n2, n3],
+    prevSnapshot: prev, latestCompleted: n3, latestCompletedAttendees: n3.attendees,
+  });
+  const by = byName(rows);
+  // Miss counts and penalties under the new rule.
+  const want = {
+    Alan: [0, 0], Karl: [2, 2.5], Seth: [3, 5], F1: [0, 0],
+    Patti: [2, 2.5], F2: [0, 0], Mika: [3, 5], Aholiba: [1, 0],
+    Jezer: [2, 2.5], Keith: [3, 5],
+  };
+  for (const [name, [m, p]] of Object.entries(want)) {
+    check(by[name].missed === m, `${name} missed ${by[name].missed}, want ${m}`);
+    check(by[name].missPenalty === p, `${name} missPenalty ${by[name].missPenalty}, want ${p}`);
+  }
+  // The 2nd/3rd-miss sitters with a previous rank still get the
+  // enforced drop (maxMove 1): Seth 3 -> 4, Patti 5 -> 6, Mika 7 -> 8.
+  check(by['Seth'].rank === 4, `Seth rank ${by['Seth'].rank}, want 4 (prev 3 + maxMove 1, enforced drop)`);
+  check(by['Patti'].rank === 6, `Patti rank ${by['Patti'].rank}, want 6 (prev 5 + maxMove 1, enforced drop)`);
+  check(by['Mika'].rank === 8, `Mika rank ${by['Mika'].rank}, want 8 (prev 7 + maxMove 1, enforced drop)`);
+  // A newcomer with no previous rank gets no enforced drop (there is
+  // no previous rank to drop from) — Keith's score is -5 on 3 misses,
+  // and Jezer, who played the latest night, keeps the played window
+  // even with 2 misses (no drop). (Their exact ranks here are whatever
+  // the greedy leaves: in this small fixture Keith takes a rank no
+  // one else's window covers — the same unconstrained-newcomer
+  // mechanism that puts never-played newcomers mid-table live, which
+  // is a separate issue from the miss count and is not changed here.)
+  check(by['Keith'].previous == null, 'Keith has no previous rank, so no enforced drop');
+  check(by['Keith'].score === -5, `Keith score ${by['Keith'].score}, want -5 (E/P 0 - 5.0 penalty)`);
+  check(by['Jezer'].rank >= 9 && by['Jezer'].rank <= 10,
+    `Jezer rank ${by['Jezer'].rank}, want inside the played-newcomer window [9,10]`);
+  check(
+    rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
+      Array.from({ length: 10 }, (_, i) => i + 1).join(','),
+    'ranks are a permutation of 1..10'
+  );
+  for (const r of rows) {
+    check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
+      `${r.name} maxMvmt ${r.maxMvmt}, want Y or N`);
+  }
+}
 {
   // (d) Night 1 is unchanged for players who played. Night 1 has a
   // single completed session, so no player can have missed >= 2 and
@@ -1477,7 +1581,7 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     `Night 3 rained-out table: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
   const prevOf = new Map();
   for (const p of roster) {
-    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+    prevOf.set(p.person_id, p.start_rank != null ? p.start_rank : (snap2.has(p.person_id) ? snap2.get(p.person_id) : null));
   }
   assertTableInvariants(rows, 2, prevOf, night3.attendees, 'Night 3 rained out (maxMove 2)');
   const by = byName(rows);
@@ -1495,7 +1599,7 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
   const prevOf = new Map();
   for (const p of roster) {
-    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+    prevOf.set(p.person_id, p.start_rank != null ? p.start_rank : (snap2.has(p.person_id) ? snap2.get(p.person_id) : null));
   }
   const fillerIds = [];
   for (let r = 1; r <= 45; r++) { if (r !== 24) fillerIds.push(fillerByRank.get(r)); }
@@ -1555,7 +1659,7 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   const { roster, fillerByRank, night1, night2, snap2 } = night3Base();
   const prevOf = new Map();
   for (const p of roster) {
-    prevOf.set(p.person_id, snap2.has(p.person_id) ? snap2.get(p.person_id) : (p.start_rank != null ? p.start_rank : null));
+    prevOf.set(p.person_id, p.start_rank != null ? p.start_rank : (snap2.has(p.person_id) ? snap2.get(p.person_id) : null));
   }
   const mkMatch = (a, b, s1, s2) => ({
     kind: 'match', team1_p1: a, team1_p2: null, team2_p1: b, team2_p2: null,
