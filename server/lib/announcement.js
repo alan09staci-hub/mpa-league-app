@@ -114,6 +114,25 @@ function movedAnnouncement(sessionNumber, weekdayName, kicker, timeText) {
   };
 }
 
+// "Night cancelled" auto-set (Alan, 2026-12-12): tapping Cancel this
+// night turns the banner ON with the real night number and weekday,
+// so players see it without Alan setting it by hand. Kicker preserved
+// like the moved auto-set. If Alan already has the banner ON with his
+// own words, the cancel endpoint leaves his words alone instead.
+function cancelledAnnouncement(sessionNumber, weekdayName, kicker) {
+  const k = typeof kicker === 'string' ? kicker.trim().slice(0, ANNOUNCEMENT_LIMITS.kicker) : '';
+  return {
+    enabled: true,
+    border: 'redwhite',
+    boxColor: 'red',
+    kicker: k,
+    headline: `Night ${sessionNumber} is cancelled`,
+    details: `No games ${weekdayName}. Opt-in is closed for this night.`,
+    buttonText: 'View game day',
+    showButton: true,
+  };
+}
+
 function asBool(v, fallback) {
   if (v === undefined || v === null) return fallback;
   if (typeof v === 'boolean') return v;
@@ -227,6 +246,7 @@ module.exports = {
   ANNOUNCEMENT_TEMPLATES,
   announcementDefaults,
   movedAnnouncement,
+  cancelledAnnouncement,
   validateAnnouncement,
   announcementJson,
   getAnnouncement,

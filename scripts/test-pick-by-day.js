@@ -164,11 +164,11 @@ check(appJs.includes("document.getElementById('el-max').value = l.max_players ||
 // --- Server: the session payload and lists carry the flag ---
 const apiJs = fs.readFileSync(require.resolve('../server/routes/api.js'), 'utf8');
 check(apiJs.includes('auto_filled: Boolean(s.auto_filled),'), 'league detail sessions carry auto_filled');
-check(apiJs.includes("!s.auto_filled && effectiveStatus(s, now) !== 'completed'"), 'league detail current skips filled weeks');
+check(apiJs.includes("!s.auto_filled && !isCancelled(s) && effectiveStatus(s, now) !== 'completed'"), 'league detail current skips filled and cancelled weeks');
 check(apiJs.includes('SELECT league_id, date FROM sessions WHERE auto_filled = TRUE'), 'leagues list fetches filled weeks to filter game_dates');
 check(apiJs.includes('nl.game_dates = nl.game_dates.filter((d) => !f.has(d))'), 'leagues list drops filled weeks from game_dates');
 const leagueJs = fs.readFileSync(require.resolve('../server/lib/league.js'), 'utf8');
-check(leagueJs.includes("!s.auto_filled && effectiveStatus(s, now) !== 'completed'"), 'standings current session skips filled weeks');
+check(leagueJs.includes("!s.auto_filled && !isCancelled(s) && effectiveStatus(s, now) !== 'completed'"), 'standings current session skips filled and cancelled weeks');
 check(leagueJs.includes('INSERT INTO sessions (league_id, session_number, date, starts_at, label, auto_filled)'), 'session inserts write auto_filled');
 const peopleJs = fs.readFileSync(require.resolve('../server/routes/people.js'), 'utf8');
 check(peopleJs.includes('auto_filled: Boolean(s.auto_filled),'), 'announce sessions carry auto_filled');

@@ -426,8 +426,8 @@ const sessionByNumber = (leagueId, n) =>
 
   // --- (e) client: the move dropdown includes in_progress, excludes completed --
   const appJs = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
-  check(appJs.includes("const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed');"),
-    'move dropdown lists every session that is not completed (upcoming + in_progress)');
+  check(appJs.includes("const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed' && s.status !== 'cancelled' && !s.cancelled);"),
+    'move dropdown lists upcoming + in_progress, excluding completed and cancelled');
   check(!/const upcomingSessions = l\.sessions\.filter\(\(s\) => s\.status === 'upcoming'\)/.test(appJs),
     'the old upcoming-only move filter is gone');
   check(appJs.includes('<select id="gt-move-session">${upcomingSessions.map((s) =>'),

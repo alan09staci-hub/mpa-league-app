@@ -13,8 +13,11 @@ const alerts = require('../lib/alerts');
 const { missingProfileFields } = require('../lib/profile');
 const {
   effectiveStatus,
+  isCancelled,
   optInWindow,
   nextOptInInfo,
+  announcementSession,
+  weekdayName,
   getLeague,
   getSessions,
   getSession,
@@ -38,6 +41,7 @@ const {
   getAnnouncement,
   getAnnouncements,
   movedAnnouncement,
+  cancelledAnnouncement,
   saveAnnouncement,
   validateAnnouncement,
 } = require('../lib/announcement');
@@ -153,8 +157,15 @@ router.get('/leagues', (req, res) =>
     // Announcement banner for the next game day, when one is switched on
     // for it: the landing page shows the box in the "You're in" slot and
     // wraps the page in the striped border. Only enabled ones are public.
-    const annBySession = nextByLeague.size
-      ? await getAnnouncements(pool, [...nextByLeague.values()].map((n) => n.sessionId))
+    // Banner night per league: the next opt-in night, or a cancelled
+    // night before it / with no next night (its banner must stay up).
+    const annSessionByLeague = new Map();
+    for (const l of rows) {
+      const picked = announcementSession(sessionsByLeague.get(l.id) || [], nextByLeague.get(l.id) || null, now);
+      if (picked) annSessionByLeague.set(l.id, picked);
+    }
+    const annBySession = annSessionByLeague.size
+      ? await getAnnouncements(pool, [...annSessionByLeague.values()].map((x) => x.id))
       : new Map();
     res.json({ leagues: rows.map((l) => {
       const nl = normalizeLeague(l);
@@ -163,8 +174,10 @@ router.get('/leagues', (req, res) =>
       const n = nextByLeague.get(l.id) || null;
       nl.nextOptIn = n;
       nl.optedIn = Boolean(n && optedInSessions.has(n.sessionId));
-      const ann = n ? annBySession.get(n.sessionId) : null;
+      const annSession = annSessionByLeague.get(l.id) || null;
+      const ann = annSession ? annBySession.get(annSession.id) : null;
       nl.announcement = ann && ann.enabled ? announcementJson(ann) : null;
+      nl.announcementSessionId = nl.announcement && annSession ? annSession.id : null;
       return nl;
     }) });
   }, req, res)
@@ -180,7 +193,7 @@ router.get('/leagues/:id', (req, res) =>
       'SELECT registration_open FROM league_settings WHERE league_id = $1',
       [league.id]
     );
-    const current = sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
+    const current = sessions.find((s) => !s.auto_filled && !isCancelled(s) && effectiveStatus(s, now) !== 'completed') || null;
     // Next opt-in window for the reminder banner, plus whether the
     // requesting viewer (optional ?personId=) is already opted in.
     const viewerId = asInt(req.query.personId);
@@ -197,18 +210,23 @@ router.get('/leagues/:id', (req, res) =>
     // Admin → Game day tools can prefill the form with the switched-off
     // wording instead of the defaults.
     const annBySession = await getAnnouncements(pool, sessions.map((s) => s.id));
+    const annSession = announcementSession(sessions, next, now);
+    const annRow = annSession ? annBySession.get(annSession.id) : null;
     res.json({
       league: normalizeLeague(league),
       registrationOpen: settings[0] ? settings[0].registration_open : true,
       currentSessionId: current ? current.id : null,
       nextOptIn: next,
       optedIn,
+      announcement: annRow && annRow.enabled ? announcementJson(annRow) : null,
+      announcementSessionId: annRow && annRow.enabled && annSession ? annSession.id : null,
       sessions: sessions.map((s) => ({
         id: s.id,
         session_number: s.session_number,
         date: s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date).slice(0, 10),
         starts_at: s.starts_at,
         status: effectiveStatus(s, now),
+        cancelled: isCancelled(s),
         label: s.label,
         auto_filled: Boolean(s.auto_filled),
         schedule_generated: Boolean(s.schedule_generated_at),
@@ -253,7 +271,7 @@ router.get('/leagues/:id/sessions/:sid', (req, res) =>
 
     let warnings = [];
     // Auto-generate once, the first time the game day loads after the deadline.
-    if (revealed && status !== 'completed' && !session.schedule_generated_at) {
+    if (revealed && status !== 'completed' && !isCancelled(session) && !session.schedule_generated_at) {
       const attendees = await getAttendees(pool, session.id);
       if (attendees.length >= 4) {
         const gen = await generateForSession(pool, session);
@@ -315,6 +333,11 @@ router.get('/leagues/:id/sessions/:sid', (req, res) =>
       matches = null;
       groups = null;
     }
+    if (isCancelled(session) && !isAdmin) {
+      matches = null;
+      groups = null;
+      myCourt = null;
+    }
 
     res.json({
       league: normalizeLeague(league),
@@ -324,13 +347,14 @@ router.get('/leagues/:id/sessions/:sid', (req, res) =>
         date: session.date instanceof Date ? session.date.toISOString().slice(0, 10) : String(session.date).slice(0, 10),
         starts_at: session.starts_at,
         status,
+        cancelled: isCancelled(session),
         label: session.label,
         schedule_generated: Boolean(session.schedule_generated_at),
       },
       window: {
         opensAt: win.opensAt,
         deadlineAt: win.deadlineAt,
-        isOpen: now >= win.opensAt && now <= win.deadlineAt,
+        isOpen: !isCancelled(session) && now >= win.opensAt && now <= win.deadlineAt,
         isRevealed: revealed,
       },
       counts: { playing: playing.length, notPlaying: notPlaying.length, total: roster.length },
@@ -380,6 +404,9 @@ router.post('/leagues/:id/sessions/:sid/opt-in', (req, res) =>
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled — opt-in is closed.' });
+    }
     const onRoster = await pool.query(
       'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
       [league.id, personId]
@@ -437,7 +464,7 @@ router.post('/leagues/:id/sessions/:sid/opt-out', (req, res) =>
       'DELETE FROM session_players WHERE session_id = $1 AND person_id = $2',
       [session.id, personId]
     );
-    await rebuildInPlace(pool, session);
+    if (!isCancelled(session)) await rebuildInPlace(pool, session);
     res.json({ ok: true });
   }, req, res)
 );
@@ -457,6 +484,9 @@ router.post('/leagues/:id/sessions/:sid/matches/:mid/score', (req, res) =>
     const match = rows[0];
     if (!match) return res.status(404).json({ error: 'Match not found.' });
     if (match.kind !== 'match') return res.status(400).json({ error: 'That row is a bye, not a game.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled.' });
+    }
     if (effectiveStatus(session) === 'completed') {
       return res.status(409).json({ error: 'This game day is finished. Reopen it from Admin to change a score.' });
     }
@@ -1016,6 +1046,9 @@ router.post('/admin/leagues/:id/sessions/:sid/opt-in', auth.requireAdmin, (req, 
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled — restore it before adding walk-ins.' });
+    }
     const onRoster = await pool.query(
       'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2',
       [league.id, personId]
@@ -1048,7 +1081,7 @@ router.post('/admin/leagues/:id/sessions/:sid/opt-out', auth.requireAdmin, (req,
       'DELETE FROM session_players WHERE session_id = $1 AND person_id = $2',
       [session.id, personId]
     );
-    await rebuildInPlace(pool, session);
+    if (!isCancelled(session)) await rebuildInPlace(pool, session);
     res.json({ ok: true });
   }, req, res)
 );
@@ -1060,6 +1093,9 @@ router.post('/admin/leagues/:id/sessions/:sid/build', auth.requireAdmin, (req, r
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled — restore it before building courts.' });
+    }
     if (effectiveStatus(session) === 'completed') {
       return res.status(409).json({ error: 'This game day is finished.' });
     }
@@ -1081,6 +1117,9 @@ router.post('/admin/leagues/:id/sessions/:sid/finish', auth.requireAdmin, (req, 
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled — restore it before finishing.' });
+    }
     if (session.status === 'completed') {
       return res.status(409).json({ error: 'This game day is already finished.' });
     }
@@ -1151,6 +1190,9 @@ router.post('/admin/leagues/:id/sessions/:sid/reopen', auth.requireAdmin, (req, 
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is cancelled — restore it first.' });
+    }
     await pool.query("UPDATE sessions SET status = 'upcoming' WHERE id = $1", [session.id]);
     await pool.query('DELETE FROM rank_snapshots WHERE session_id = $1', [session.id]);
     res.json({ ok: true });
@@ -1176,6 +1218,9 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
     const status = effectiveStatus(session);
+    if (status === 'cancelled') {
+      return res.status(409).json({ error: 'This night is cancelled — restore it before moving it.' });
+    }
     if (status === 'completed') {
       return res.status(409).json({ error: 'This game day is already finished and can\'t be moved.' });
     }
@@ -1286,6 +1331,7 @@ router.patch('/admin/leagues/:id/sessions/:sid/date', auth.requireAdmin, (req, r
           date: dateOnly(s.date),
           starts_at: s.starts_at,
           status: effectiveStatus(s, now),
+          cancelled: isCancelled(s),
           label: s.label,
           schedule_generated: Boolean(s.schedule_generated_at),
         })),
@@ -1312,6 +1358,9 @@ router.patch('/admin/leagues/:id/sessions/:sid/time', auth.requireAdmin, (req, r
     const session = await getSession(pool, league.id, req.params.sid);
     if (!session) return res.status(404).json({ error: 'Game day not found.' });
     const status = effectiveStatus(session);
+    if (status === 'cancelled') {
+      return res.status(409).json({ error: 'This night is cancelled — restore it before changing its time.' });
+    }
     if (status === 'completed') {
       return res.status(409).json({ error: 'This game day is already finished and can\'t change time.' });
     }
@@ -1347,7 +1396,87 @@ router.patch('/admin/leagues/:id/sessions/:sid/time', auth.requireAdmin, (req, r
         date: dateOnly(updated.date),
         starts_at: updated.starts_at,
         status: effectiveStatus(updated, now),
+        cancelled: isCancelled(updated),
         label: updated.label,
+      },
+    });
+  }, req, res)
+);
+
+// Cancel this night (Admin-only, Alan, 2026-12-12). Closes opt-in
+// server-side, stops courts auto-building, and the night never
+// counts as a miss or becomes the standings basis. The announcement
+// banner turns ON with cancelled wording — unless Alan already has
+// it ON with his own words, which are left exactly as he wrote them.
+// A finished night, or one with scored matches, cannot be cancelled.
+router.post('/admin/leagues/:id/sessions/:sid/cancel', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const league = await getLeague(pool, req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const session = await getSession(pool, league.id, req.params.sid);
+    if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (isCancelled(session)) {
+      return res.json({ ok: true, alreadyCancelled: true, session: { id: session.id, session_number: session.session_number, status: 'cancelled', cancelled: true } });
+    }
+    if (session.status === 'completed') {
+      return res.status(409).json({ error: 'This game day is already finished and can\'t be cancelled.' });
+    }
+    const matches = await getMatches(pool, session.id);
+    if (matches.some((m) => m.kind === 'match' && m.score1 != null)) {
+      return res.status(409).json({ error: 'This night already has scores and can\'t be cancelled.' });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE sessions SET cancelled_at = now() WHERE id = $1', [session.id]);
+      const existingAnn = await getAnnouncement(client, session.id);
+      let ann = existingAnn;
+      if (!existingAnn || !existingAnn.enabled) {
+        const value = cancelledAnnouncement(
+          session.session_number,
+          weekdayName(dateOnly(session.date)),
+          existingAnn && existingAnn.kicker ? existingAnn.kicker : league.name
+        );
+        const { value: clean, error: annError } = validateAnnouncement(value);
+        if (annError) throw new Error('Could not set the cancelled announcement: ' + annError);
+        ann = await saveAnnouncement(client, session.id, clean);
+      }
+      await client.query('COMMIT');
+      res.json({
+        ok: true,
+        session: { id: session.id, session_number: session.session_number, status: 'cancelled', cancelled: true },
+        announcement: announcementJson(ann),
+      });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }, req, res)
+);
+
+// Restore a cancelled night (Admin-only). Opt-in reopens if the
+// deadline has not passed. The announcement banner is left as-is —
+// Alan turns it off in the Announcement tab when the news is old.
+router.post('/admin/leagues/:id/sessions/:sid/restore', auth.requireAdmin, (req, res) =>
+  handle(async () => {
+    const league = await getLeague(pool, req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const session = await getSession(pool, league.id, req.params.sid);
+    if (!session) return res.status(404).json({ error: 'Game day not found.' });
+    if (!isCancelled(session)) {
+      return res.status(409).json({ error: 'This night is not cancelled.' });
+    }
+    await pool.query('UPDATE sessions SET cancelled_at = NULL WHERE id = $1', [session.id]);
+    const updated = await getSession(pool, league.id, session.id);
+    res.json({
+      ok: true,
+      session: {
+        id: updated.id,
+        session_number: updated.session_number,
+        status: effectiveStatus(updated),
+        cancelled: false,
       },
     });
   }, req, res)

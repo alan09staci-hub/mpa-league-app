@@ -6,8 +6,16 @@ const { generateSchedule, matchKey, validateCourtSizes } = require('./schedule')
 const { computeStandings, seedOrder } = require('./standings');
 
 function effectiveStatus(session, now = new Date()) {
+  // A cancelled night (Alan, 2026-12-12) keeps its underlying status
+  // for restore, but everywhere it reads as cancelled: it never
+  // becomes current/next, never builds, never counts as a miss.
+  if (session.cancelled_at || session.status === 'cancelled') return 'cancelled';
   if (session.status === 'completed') return 'completed';
   return now >= new Date(session.starts_at) ? 'in_progress' : 'upcoming';
+}
+
+function isCancelled(session) {
+  return Boolean(session && (session.cancelled_at || session.status === 'cancelled'));
 }
 
 // Opt-in opens 1 hour after the previous session starts. For the first
@@ -30,10 +38,12 @@ function optInWindow(session, prevSession, league) {
 // (as getSessions returns them); prev is the previous session in the
 // full list, mirroring the game-day endpoint's window.
 function nextOptInInfo(sessions, league, now = new Date()) {
-  const idx = sessions.findIndex((s) => !s.auto_filled && effectiveStatus(s, now) === 'upcoming');
+  // Cancelled nights are skipped: the next visible night after a
+  // cancelled one becomes the next game day (Alan, 2026-12-12).
+  const idx = sessions.findIndex((s) => !s.auto_filled && !isCancelled(s) && effectiveStatus(s, now) === 'upcoming');
   if (idx < 0) return null;
   const session = sessions[idx];
-  const prev = idx > 0 ? sessions[idx - 1] : null;
+  const prev = sessions.slice(0, idx).filter((s) => !isCancelled(s)).pop() || null;
   const win = optInWindow(session, prev, league);
   return {
     sessionId: session.id,
@@ -42,6 +52,22 @@ function nextOptInInfo(sessions, league, now = new Date()) {
     opensAt: win.opensAt,
     deadlineAt: win.deadlineAt,
   };
+}
+
+// Which night's announcement banner players see: normally the next
+// opt-in night's. A cancelled night before it (or with no next night)
+// keeps its banner until a day after its start time, so cancelling
+// Night 5 with no Night 6 still tells players (Alan, 2026-12-12) —
+// otherwise nextOptIn rolls past it and the banner would vanish.
+function announcementSession(sessions, next, now = new Date()) {
+  const cancelled = (sessions || []).find(
+    (s) => !s.auto_filled && isCancelled(s) &&
+      now.getTime() < new Date(s.starts_at).getTime() + 24 * 3600 * 1000 &&
+      (!next || new Date(s.starts_at) < new Date(next.startsAt))
+  );
+  if (cancelled) return cancelled;
+  if (!next) return null;
+  return (sessions || []).find((s) => s.id === next.sessionId) || null;
 }
 
 async function getLeague(client, leagueId, includeDeleted = false) {
@@ -113,6 +139,7 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     const matches = await getMatches(client, s.id);
     included.push({
       id: s.id,
+      cancelled_at: s.cancelled_at || null,
       session_number: s.session_number,
       date: s.date instanceof Date ? s.date.toISOString().slice(0, 10) : String(s.date).slice(0, 10),
       status: eff,
@@ -121,8 +148,8 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
     });
   }
 
-  // The latest week reflected in the standings, and the snapshot that is
-  // "Previous": the rank after the last completed week before it.
+  // The latest week reflected in the standings, and the snapshot that
+  // anchors "Previous": the last displayed table (see rebase below).
   // The basis is the latest included session that actually has results —
   // completed, or in progress with at least one scored match. An
   // in-progress night with NO scored matches (rained out, or the clock
@@ -148,15 +175,38 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
   let latestIncluded = basisIndex >= 0 ? included[basisIndex] : null;
   let prevSnapshot = new Map();
   if (latestIncluded) {
-    const prevCompleted = included
+    // Previous rebase (Alan, 2026-12-12): anchors are the last table
+    // players actually saw. When the basis night is completed, that
+    // is the basis night's own snapshot (written at finish) — not
+    // the snapshot from the night before it, which can be stale
+    // after a rules or placement change between nights (Night 4's
+    // table measured JJ 29 -> 16 against a pre-bottom-block Night 3
+    // snapshot). While a night is in progress with scores, anchors
+    // are the latest completed night before it, as before. During
+    // finish itself the basis snapshot does not exist yet, so the
+    // fallback (previous completed night) computes the table that
+    // gets snapshotted; later loads rebase onto it. One completed
+    // night keeps the seed baseline below instead.
+    const completedBefore = included
       .filter((s) => s.status === 'completed' && s.id !== latestIncluded.id)
       .pop();
-    if (prevCompleted) {
+    const completedTotal = included.filter((s) => s.status === 'completed').length;
+    const anchorSession =
+      latestIncluded.status === 'completed' && completedTotal > 1
+        ? latestIncluded
+        : completedBefore;
+    const loadSnapshot = async (session) => {
+      if (!session) return new Map();
       const { rows } = await client.query(
         'SELECT person_id, rank FROM rank_snapshots WHERE session_id = $1',
-        [prevCompleted.id]
+        [session.id]
       );
-      prevSnapshot = new Map(rows.map((r) => [r.person_id, r.rank]));
+      return new Map(rows.map((r) => [r.person_id, r.rank]));
+    };
+    prevSnapshot = await loadSnapshot(anchorSession);
+    if (prevSnapshot.size === 0 && anchorSession && completedBefore && anchorSession.id !== completedBefore.id) {
+      // Basis snapshot not written yet (mid-finish) — fall back.
+      prevSnapshot = await loadSnapshot(completedBefore);
     }
   }
 
@@ -188,7 +238,7 @@ async function loadStandingsData(client, leagueId, now = new Date(), includeDele
   // that has not completed — auto-filled weeks are never played, so they
   // must never become current.
   const currentSession =
-    sessions.find((s) => !s.auto_filled && effectiveStatus(s, now) !== 'completed') || null;
+    sessions.find((s) => !s.auto_filled && !isCancelled(s) && effectiveStatus(s, now) !== 'completed') || null;
 
   // "Miss Cur Game Day" is read against the latest COMPLETED game day —
   // the night the standings show — not the upcoming one. The upcoming
@@ -260,6 +310,11 @@ async function insertMatches(client, sessionId, generated) {
 // order by those sizes instead of the automatic split. Validated here
 // (it knows the opted-in count); a bad split is a 400, not a build.
 async function generateForSession(client, session, opts = {}) {
+  if (isCancelled(session)) {
+    const err = new Error('This night is cancelled — restore it before building courts.');
+    err.status = 409;
+    throw err;
+  }
   const attendees = await getAttendees(client, session.id);
   const data = await loadStandingsData(client, session.league_id);
   const order = data.rows.map((r) => r.person_id);
@@ -513,7 +568,7 @@ async function canChangeGameDays(client, leagueId) {
   const blockers = [];
   const { rows: started } = await client.query(
     `SELECT COUNT(*)::int AS n FROM sessions
-      WHERE league_id = $1 AND (status IN ('completed', 'in_progress') OR starts_at <= now())`,
+      WHERE league_id = $1 AND cancelled_at IS NULL AND (status IN ('completed', 'in_progress') OR starts_at <= now())`,
     [leagueId]
   );
   if (started[0].n) blockers.push(`${started[0].n} game day(s) already played or started`);
@@ -569,8 +624,10 @@ function skillRangeError(skill, rating, label = 'DUPR rating') {
 module.exports = {
   pool,
   effectiveStatus,
+  isCancelled,
   optInWindow,
   nextOptInInfo,
+  announcementSession,
   getLeague,
   getSessions,
   getSession,

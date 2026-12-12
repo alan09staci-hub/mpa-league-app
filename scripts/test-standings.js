@@ -24,22 +24,19 @@
 //   followed put Mika 11th). Cap windows: played the latest night
 //   [previous - maxMove, previous + maxMove]; sat out [previous,
 //   previous + maxMove] — absent players CANNOT move up without
-//   breaking the cap — unless they carry a miss penalty (missed 2
-//   or more), in which case the enforced drop applies: exactly
-//   previous + maxMove (capped at n), held unless the target falls
-//   inside the never-played block or targets collide. A first miss
-//   keeps [previous, previous + maxMove] and stays free. A newcomer
-//   with no previous rank who HAS played is anchored at the roster
-//   bottom ([n - maxMove, n]); players who cannot reach 1..P inside
-//   the cap settle as low in the played group as the optimum
-//   allows. The assignment always produces a complete permutation:
-//   relaxedBy stays 0 and dropSkipped reports an enforced-drop
-//   player not sitting exactly on their target. Raw order is E/P
-//   Diff% - Penalty desc, wins desc, previous rank asc, DUPR desc,
+//   breaking the cap, and no sitter is forced to an exact landing
+//   spot (Alan, 2026-12-12: enforced drop removed; sitters drift
+//   down through miss points only). A first miss stays free. A
+//   newcomer with no previous rank who HAS played is anchored at
+//   the roster bottom ([n - maxMove, n]); players who cannot reach
+//   1..P inside the cap settle as low in the played group as the
+//   optimum allows. The assignment always produces a complete
+//   permutation: relaxedBy and dropSkipped stay 0/false. Raw order
+//   is E/P Diff% - Penalty desc, wins desc, previous rank asc, DUPR desc,
 //   name asc. The Max Mvmt flag is 'Y' for a player who moved
 //   exactly maxMove spots from their previous rank, otherwise 'N' —
-//   a player who played and an absent player who was
-//   enforced-dropped are both measured that way; a first-miss
+//   a player who played and an absent player with a miss penalty
+//   are both measured that way; a first-miss
 //   absent player is N, as is a newcomer who sat out; a newcomer
 //   who played is measured from the bottom (n). No '*' and no null
 //   after a night completes.
@@ -1074,12 +1071,6 @@ function night1Rows(opts) {
       return out;
     }
     const played = NIGHT1_ATTENDEES.has(r.person_id);
-    if (!played && r.missed >= 2) {
-      // Enforced drop (missed 2+): a singleton at the drop target
-      // (previous + MAXMOVE, capped at N). (No Night 1 player has
-      // missed >= 2, so this branch does not fire here.)
-      return [Math.min(N, r.previous + MAXMOVE)];
-    }
     const lo = played ? Math.max(1, r.previous - MAXMOVE) : r.previous;
     const hi = Math.min(N, r.previous + MAXMOVE);
     const out = [];
@@ -1228,14 +1219,14 @@ function night1Rows(opts) {
     'placed newcomer ranks ahead of unplaced newcomer in the bottom block');
 }
 
-// ---- (k) Enforced drop: a 2nd miss costs 2.5 points AND a 4-place drop -
-// Alan, 2026-12-07: missing should cost the 2.5 points AND an enforced
-// rank drop. An absent player carrying a miss penalty (missed 2 or
-// more) drops at least maxMove places — window [previous + maxMove, n]
-// — on top of the points penalty. A first miss stays free (window
-// [previous, previous + maxMove], no enforced drop). A player who
-// PLAYED the latest night keeps [previous - maxMove, previous +
-// maxMove] even with missed >= 2 from earlier nights.
+// ---- (k) No enforced drop: a 2nd miss costs points, not an exact drop --
+// Alan, 2026-12-12 (superseding 2026-12-07): the enforced drop to
+// exactly previous + maxMove fought the bottom block and broke the
+// cap. An absent player carrying a miss penalty keeps the sitter
+// window [previous, previous + maxMove] and drifts down through the
+// points penalty only. A first miss stays free. A player who PLAYED
+// the latest night keeps [previous - maxMove, previous + maxMove]
+// even with missed >= 2 from earlier nights.
 {
   const mk = (id, name, dupr) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -1248,12 +1239,11 @@ function night1Rows(opts) {
   // Fixture 1 (maxMove 4): 24 players, 3 completed sessions, latest
   // has 20 attendees -> maxMove is 4. Sitter2 (prev 10) played
   // session 1 (4 wins, 15-0, E/P 100%) and missed sessions 2 and 3
-  // — missed 2, absent in the latest night, so the enforced drop
-  // applies: window [14, 24]. Her raw score (97.5) is the best in
-  // the room, so without the enforced drop she would take rank 10;
-  // with it she takes 14. Sitter1 (prev 12) played sessions 1 and 2
-  // and missed only session 3 — missed 1, first miss free, window
-  // [12, 16], NOT forced to 16.
+  // — missed 2, absent in the latest night. Window [10, 14], no
+  // exact landing: her raw score (97.5) is the best in the room, so
+  // she holds rank 10 (she cannot move up as a sitter). Sitter1
+  // (prev 12) missed only session 3 — first miss free, window
+  // [12, 16], stays 12.
   const roster = [];
   for (let i = 1; i <= 24; i++) {
     roster.push(mk(i, i === 10 ? 'Sitter2' : i === 12 ? 'Sitter1' : `F${i}`, null));
@@ -1282,13 +1272,13 @@ function night1Rows(opts) {
     prevSnapshot: prev, latestCompleted: s3, latestCompletedAttendees: null,
   });
   const by = byName(rows);
-  // (a) Sitter2: 2nd miss, absent, prev 10 -> rank 14 (prev + maxMove).
+  // (a) Sitter2: 2nd miss, absent, prev 10 -> holds 10, no exact drop.
   const s2r = by['Sitter2'];
   check(s2r.missed === 2, `Sitter2 missed ${s2r.missed}, want 2`);
   check(s2r.missPenalty === 2.5, `Sitter2 missPenalty ${s2r.missPenalty}, want 2.5`);
   check(s2r.score === 97.5, `Sitter2 score ${s2r.score}, want 97.5 (100 E/P - 2.5 penalty)`);
-  check(s2r.rank === 14, `Sitter2 rank ${s2r.rank}, want 14 (prev 10 + maxMove 4, enforced drop)`);
-  check(s2r.maxMvmt === 'Y', `Sitter2 dropped exactly 4, flagged ${s2r.maxMvmt}, want Y`);
+  check(s2r.rank === 10, `Sitter2 rank ${s2r.rank}, want 10 (sitter window [10,14], no enforced drop)`);
+  check(s2r.maxMvmt === 'N', `Sitter2 held her spot, flagged ${s2r.maxMvmt}, want N`);
   // (b) Sitter1: 1st miss, free, prev 12 -> stays at 12, NOT forced to 16.
   const s1r = by['Sitter1'];
   check(s1r.missed === 1, `Sitter1 missed ${s1r.missed}, want 1`);
@@ -1303,13 +1293,13 @@ function night1Rows(opts) {
 }
 {
   // (c) A player who PLAYED the latest night keeps the played window
-  // even with missed >= 2 from earlier nights — no enforced drop.
+  // even with missed >= 2 from earlier nights.
   // 12 players, 3 completed sessions, latest has 10 attendees ->
   // maxMove is 2. Played2 (prev 8) missed sessions 1 and 2 and
   // played session 3 (4 wins, 15-0, E/P 100%, score 97.5 after the
-  // 2.5 penalty). His window is [6, 10]; the enforced window would
+  // 2.5 penalty). His window is [6, 10]; a sitter window would
   // have been [10, 12]. He takes rank 6 — he moved UP, which the
-  // enforced drop forbids — proving no enforced drop applied.
+  // sitter rule forbids.
   const mk = (id, name) => ({
     person_id: id, name, dupr_id: null, dupr_rating: null,
     joined_at: new Date('2026-11-01'), admin_penalty: 0,
@@ -1353,7 +1343,7 @@ function night1Rows(opts) {
   check(p2.rank >= 6 && p2.rank <= 10,
     `Played2 rank ${p2.rank} is inside the played window [6,10]`);
   check(p2.rank < 10,
-    `Played2 rank ${p2.rank} is below the enforced floor 10 — no enforced drop (he moved up)`);
+    `Played2 rank ${p2.rank} is below 10 — he moved up as a played player`);
   check(p2.maxMvmt === 'Y', `Played2 moved exactly 2, flagged ${p2.maxMvmt}, want Y`);
   for (const r of rows) {
     check(r.maxMvmt === 'Y' || r.maxMvmt === 'N',
@@ -1361,19 +1351,12 @@ function night1Rows(opts) {
   }
 }
 {
-  // (k2) Low-score enforced drop: the drop is EXACTLY maxMove even
-  // when the absent player carries the lowest raw score and the
-  // greedy would process them last. Regression for Night 2 live
-  // (2026-12-07): a wide window [previous + maxMove, n] let Seth
-  // Berl (prev 11, E/P 0, score -2.5) fall to 40th instead of 15th,
-  // because the greedy processes the lowest score last and the
-  // smallest free rank in that wide window was the bottom of the
-  // table. The enforced drop is placed FIRST, at exactly previous +
-  // maxMove, so a low score cannot drag it down. LowSitter (prev 10)
-  // has no matches at all (E/P 0, score -2.5, processed last) and
-  // must still land at 14 — not the bottom. Without the first pass
-  // she would land near the bottom (a filler with prev 18 takes
-  // rank 14 before she is processed).
+  // (k2) Low-score sitter: the sitter window [previous, previous +
+  // maxMove] bounds the drift — a lowest raw score cannot drag her
+  // to the bottom (the old wide window let Seth Berl fall to 40th
+  // live on Night 2). LowSitter (prev 10, E/P 0, score -2.5) drifts
+  // to the bottom of her window, 14 — by points, not by an exact
+  // enforced landing.
   const mk = (id, name) => ({
     person_id: id, name, dupr_id: null, dupr_rating: null,
     joined_at: new Date('2026-11-01'), admin_penalty: 0,
@@ -1408,7 +1391,7 @@ function night1Rows(opts) {
   check(low.missed === 2, `LowSitter missed ${low.missed}, want 2`);
   check(low.missPenalty === 2.5, `LowSitter missPenalty ${low.missPenalty}, want 2.5`);
   check(low.score === -2.5, `LowSitter score ${low.score}, want -2.5 (E/P 0 - 2.5 penalty)`);
-  check(low.rank === 14, `LowSitter rank ${low.rank}, want 14 (prev 10 + maxMove 4, exact drop — not the bottom)`);
+  check(low.rank === 14, `LowSitter rank ${low.rank}, want 14 (bottom of sitter window [10,14] — not the table bottom)`);
   check(low.maxMvmt === 'Y', `LowSitter dropped exactly 4, flagged ${low.maxMvmt}, want Y`);
   check(
     rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
@@ -1487,10 +1470,9 @@ function night1Rows(opts) {
     check(by[name].missPenalty === p, `${name} missPenalty ${by[name].missPenalty}, want ${p}`);
   }
   // The 2nd/3rd-miss sitters who PLAYED a night (Karl, Patti) keep
-  // their enforced drop — the fixture needs no fallback
-  // (relaxedBy 0, dropSkipped false): Karl 2 -> 3, Patti 5 -> 6
-  // (enforced drop, prev + maxMove 1). Seven played players take
-  // ranks 1..7 (Alan 1, Aholiba 2, Karl 3, F1 4, F2 5, Patti 6,
+  // sitter windows with no exact landing (relaxedBy 0, dropSkipped
+  // false): Karl holds 2, Patti drifts 5 -> 6. Seven played players
+  // take ranks 1..7 (Alan 1, Karl 2, Aholiba 3, F1 4, F2 5, Patti 6,
   // Jezer 7 — the played newcomer settles at the bottom of the
   // played group, his anchor [9, 10] being past it). Seth, Mika
   // and Keith never played at all, so they form the bottom block
@@ -1500,17 +1482,17 @@ function night1Rows(opts) {
   check(rows.relaxedBy === 0 && rows.dropSkipped === false,
     `no fallback for this fixture (relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}), want 0/false`);
   check(by['Seth'].rank === 8, `Seth rank ${by['Seth'].rank}, want 8 (never played, highest in the bottom block)`);
-  check(by['Patti'].rank === 6, `Patti rank ${by['Patti'].rank}, want 6 (enforced drop, prev 5 + maxMove 1)`);
+  check(by['Patti'].rank === 6, `Patti rank ${by['Patti'].rank}, want 6 (sitter window [5,6], drifts to 6)`);
   check(by['Mika'].rank === 9, `Mika rank ${by['Mika'].rank}, want 9 (never played, second in the bottom block)`);
-  check(by['Karl'].rank === 3, `Karl rank ${by['Karl'].rank}, want 3 (played Night 1, enforced drop)`);
-  // A newcomer with no previous rank gets no enforced drop (there is
-  // no previous rank to drop from) — Keith's score is -5 on 3 misses,
+  check(by['Karl'].rank === 2, `Karl rank ${by['Karl'].rank}, want 2 (played Night 1, sitter window [2,3], no exact drop)`);
+  // A newcomer with no previous rank has no sitter window — Keith's
+  // score is -5 on 3 misses,
   // and he takes the last rank of the bottom block (10, last among
   // the never-played players by DUPR/name). Jezer, who played the
   // latest night, is a played newcomer: his anchor is [9, 10], past
   // the played group, so he settles at its bottom, 7 — not the top
   // of the table.
-  check(by['Keith'].previous == null, 'Keith has no previous rank, so no enforced drop');
+  check(by['Keith'].previous == null, 'Keith has no previous rank');
   check(by['Keith'].score === -5, `Keith score ${by['Keith'].score}, want -5 (E/P 0 - 5.0 penalty)`);
   check(by['Keith'].rank === 10,
     `Keith rank ${by['Keith'].rank}, want 10 (never played, no previous rank, last in the bottom block)`);
@@ -1695,8 +1677,8 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   // never-played players in the assignment group now, and their
   // enforced-drop targets (start_rank + 4, capped at 58) fall
   // below the group, so the targets are reported not held.
-  check(n2rows.relaxedBy === 0 && n2rows.dropSkipped === true,
-    `Night 2 strict table: relaxedBy ${n2rows.relaxedBy}, dropSkipped ${n2rows.dropSkipped}, want 0/true`);
+  check(n2rows.relaxedBy === 0 && n2rows.dropSkipped === false,
+    `Night 2 strict table: relaxedBy ${n2rows.relaxedBy}, dropSkipped ${n2rows.dropSkipped}, want 0/false`);
   check(byName(n2rows)['JJ Collins'].rank === 24, `Night 2 JJ rank ${byName(n2rows)['JJ Collins'].rank}, want 24 (previous rank, inside his window)`);
   check(byName(n2rows)['F20'].rank === 51, `Night 2 F20 rank ${byName(n2rows)['F20'].rank}, want 51 (unplaced never played, highest in the bottom block — not the old enforced drop to 24)`);
   // Night 3 rained out: 14 opted in (the live spread), no matches.
@@ -1724,8 +1706,8 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   // in the bottom block. dropSkipped reports the placed
   // never-played players' enforced-drop targets falling below the
   // assignment group, as in the Night 2 table above.
-  check(rows.dropSkipped === true,
-    `Night 3 rained-out table: dropSkipped ${rows.dropSkipped}, want true (placed targets below the group)`);
+  check(rows.dropSkipped === false,
+    `Night 3 rained-out table: dropSkipped ${rows.dropSkipped}, want false (no enforced targets)`);
   check(rows.relaxedBy === 0,
     `Night 3 rained-out table: relaxedBy ${rows.relaxedBy}, want 0 (cap not widened)`);
   const prevOf = new Map();
@@ -1854,16 +1836,11 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   }
 }
 
-// ---- (c8) Enforced-drop collision: two targets cap at the bottom ----
-// Two absent players with missed >= 2 whose drop targets both cap at
-// rank n must not throw: one holds the target and the other settles
-// as close as the optimum allows, with dropSkipped reporting that a
-// target was not held. 10 on the roster, 8 played the latest night
-// (maxMove 1), the two bottom players (prev 9, 10) played an earlier
-// night and sat out the last two (missed 2, so the enforced drop
-// applies). They must have PLAYED once — players who never played at
-// all join the bottom block instead of the enforced drop, so the
-// fixture gives them an earlier session.
+// ---- (c8) Bottom sitters: no exact targets, no collision ----
+// Two absent players with missed >= 2 at the bottom (prev 9, 10,
+// maxMove 1) keep sitter windows [9,10] and [10,10] and settle 9/10
+// with no target to collide over. They must have PLAYED once —
+// players who never played join the bottom block instead.
 {
   const mk = (id, name, prevRank) => ({
     person_id: id, name, dupr_id: null, dupr_rating: 3.0,
@@ -1890,7 +1867,7 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   };
   // s0: everyone plays (so P9/P10 have played >= 1). s1, s2: only
   // P1-P8 play, so P9/P10 sat out the last two nights (missed 2)
-  // and the enforced drop applies to both.
+  // (missed 2 each).
   const s0 = mkSession(0, '2026-11-28', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   const s1 = mkSession(1, '2026-12-03', [1, 2, 3, 4, 5, 6, 7, 8]);
   const s2 = mkSession(2, '2026-12-07', [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1902,19 +1879,19 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
       latestCompletedAttendees: s2.attendees,
     });
   } catch (e) {
-    check(false, `two enforced drops capping at n must compute, threw: ${e.message}`);
+    check(false, `bottom sitters must compute, threw: ${e.message}`);
     rows = [];
   }
-  check(rows.length === 10, `Pass 1 collision: 10 rows, got ${rows.length}`);
+  check(rows.length === 10, `bottom sitters: 10 rows, got ${rows.length}`);
   const by = byName(rows);
   check(by['P10'].rank === 10,
-    `collision: P10 rank ${by['P10'].rank}, want 10 (holds the capped target)`);
-  check(by['P9'].rank === 8,
-    `collision: P9 rank ${by['P9'].rank}, want 8 (target taken; settles inside his cap window [8,10])`);
-  check(rows.dropSkipped === true,
-    `collision: dropSkipped ${rows.dropSkipped}, want true (P9's target was not held — reported, never silent)`);
+    `bottom sitters: P10 rank ${by['P10'].rank}, want 10 (sitter window [10,10])`);
+  check(by['P9'].rank === 9,
+    `bottom sitters: P9 rank ${by['P9'].rank}, want 9 (sitter window [9,10], cannot move up)`);
+  check(rows.dropSkipped === false,
+    `bottom sitters: dropSkipped ${rows.dropSkipped}, want false (no enforced targets to collide)`);
   check(rows.relaxedBy === 0,
-    `collision: relaxedBy ${rows.relaxedBy}, want 0`);
+    `bottom sitters: relaxedBy ${rows.relaxedBy}, want 0`);
 }
 
 // ---- (l) Never-played players go to the bottom, ordered by ranking ----
@@ -2159,8 +2136,8 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   });
   const by = byName(rows);
   check(rows.length === 63, `63-player table: ${rows.length} rows, want 63`);
-  check(rows.relaxedBy === 0 && rows.dropSkipped === true,
-    `63-player table: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 0/true (Patti/Rose targets 56/57 fall inside the bottom block)`);
+  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
+    `63-player table: relaxedBy ${rows.relaxedBy}, dropSkipped ${rows.dropSkipped}, want 0/false`);
   check(rows.map((r) => r.rank).sort((a, b) => a - b).join(',') ===
     Array.from({ length: 63 }, (_, i) => i + 1).join(','),
     '63-player table: ranks are a permutation of 1..63');
@@ -2246,8 +2223,8 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
 // and Above20/Above21 — whose windows [18,22]/[19,23] barely
 // reach or cannot reach the played group — settle just above them
 // at 15/16 with the smallest jumps the optimum allows (5 each),
-// instead of being deferred to the top of the table. The enforced
-// drop (Reg10 -> 12) is held, relaxedBy 0, dropSkipped false.
+// instead of being deferred to the top of the table. Reg10 drifts
+// to 12 by points, relaxedBy 0, dropSkipped false.
 {
   const mk = (id, name, dupr, prevRank) => ({
     person_id: id, name, dupr_id: null, dupr_rating: dupr ?? null,
@@ -2347,9 +2324,9 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     `Above21 rank ${by['Above21'].rank}, want 16 (prev 21, cannot reach 1..18 inside the cap)`);
   check(by['Pinned18'].rank === 18,
     `Pinned18 rank ${by['Pinned18'].rank}, want 18 (sitter window [18,20], bottom of the played group)`);
-  // The enforced drop is intact: Reg10 (prev 10, missed 2) is at 12.
+  // Reg10 (prev 10, missed 2) drifts to 12, bottom of [10,12].
   check(by['Reg10'].rank === 12,
-    `Reg10 rank ${by['Reg10'].rank}, want 12 (enforced drop prev 10 + 2)`);
+    `Reg10 rank ${by['Reg10'].rank}, want 12 (sitter window [10,12])`);
   check(by['Reg10'].maxMvmt === 'Y',
     `Reg10 maxMvmt ${by['Reg10'].maxMvmt}, want Y (moved exactly maxMove)`);
   // The never-played players form the bottom block 19..23 in
@@ -2615,28 +2592,33 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
   const baseline = build(null);
   const baseBy = byName(baseline);
   check(baseline.length === 64, `display fixture has 64 rows, got ${baseline.length}`);
-  check(baseBy['Jezer Reyes'].rank === 38 && baseBy['leo Exposito'].rank === 39 &&
+  // Under the 2026-12-12 no-enforced-drop rule this synthetic shape
+  // settles Jezer 39 / Leo 38 (Leo's placed sitter window is [39,43];
+  // the optimum trades his 1-spot break against Jezer's unavoidable
+  // bottom-anchor violation). Karl/Mika adjacency is unchanged. The
+  // live rebased table has 0 cap-breakers — see section (r).
+  check(baseBy['Jezer Reyes'].rank === 39 && baseBy['leo Exposito'].rank === 38 &&
     baseBy['Karl Benzio'].rank === 40 && baseBy['Mika Matteo'].rank === 41,
-    `baseline Jezer/Leo/Karl/Mika ${baseBy['Jezer Reyes'].rank}/${baseBy['leo Exposito'].rank}/${baseBy['Karl Benzio'].rank}/${baseBy['Mika Matteo'].rank}, want 38/39/40/41`);
+    `baseline Jezer/Leo/Karl/Mika ${baseBy['Jezer Reyes'].rank}/${baseBy['leo Exposito'].rank}/${baseBy['Karl Benzio'].rank}/${baseBy['Mika Matteo'].rank}, want 39/38/40/41`);
   check(baseBy['Jezer Reyes'].previous == null,
     `baseline Jezer Previous is the dash (null), got ${baseBy['Jezer Reyes'].previous}`);
   check(baseBy['Tom Mothershed'].rank < baseBy['Jezer Reyes'].rank,
     'Tom stays ahead of Jezer in the baseline');
   // Entered 39 (Alan's logic: Jezer started 39th, above Mika): dash
-  // filled, moved 1 spot, flag N, and every rank byte-identical.
+  // filled, moved 0 spots, flag N, and every rank byte-identical.
   const entered39 = build(39);
   const by39 = byName(entered39);
   check(JSON.stringify(rankMap(entered39)) === JSON.stringify(rankMap(baseline)),
     'entering Previous 39 moves nobody (all 64 ranks identical)');
   check(by39['Jezer Reyes'].previous === 39 && by39['Jezer Reyes'].maxMvmt === 'N',
-    `Jezer entered 39: Previous ${by39['Jezer Reyes'].previous}, flag ${by39['Jezer Reyes'].maxMvmt}, want 39/N (moved 1)`);
-  // Entered 42: moved exactly maxMove 4, flag Y, ranks still identical.
-  const entered42 = build(42);
+    `Jezer entered 39: Previous ${by39['Jezer Reyes'].previous}, flag ${by39['Jezer Reyes'].maxMvmt}, want 39/N (moved 0)`);
+  // Entered 43: moved exactly maxMove 4, flag Y, ranks still identical.
+  const entered42 = build(43);
   const by42 = byName(entered42);
   check(JSON.stringify(rankMap(entered42)) === JSON.stringify(rankMap(baseline)),
-    'entering Previous 42 moves nobody (all 64 ranks identical)');
-  check(by42['Jezer Reyes'].previous === 42 && by42['Jezer Reyes'].maxMvmt === 'Y',
-    `Jezer entered 42: Previous ${by42['Jezer Reyes'].previous}, flag ${by42['Jezer Reyes'].maxMvmt}, want 42/Y (moved exactly 4)`);
+    'entering Previous 43 moves nobody (all 64 ranks identical)');
+  check(by42['Jezer Reyes'].previous === 43 && by42['Jezer Reyes'].maxMvmt === 'Y',
+    `Jezer entered 43: Previous ${by42['Jezer Reyes'].previous}, flag ${by42['Jezer Reyes'].maxMvmt}, want 43/Y (moved exactly 4)`);
   // Precedence: a real previous always wins over the display number.
   check(by39['leo Exposito'].previous === 39,
     `Leo Previous ${by39['leo Exposito'].previous}, want starting rank 39 (display 1 ignored)`);
@@ -2650,6 +2632,83 @@ function assertTableInvariants(rows, maxMove, prevOf, playedSet, label) {
     `No Previous rank/Previous ${by39['No Previous'].rank}/${by39['No Previous'].previous}, want 64/1 (dash filled, still last)`);
   check(by39['Mika Matteo'].rank === 41 && by39['Seth Berl'].rank === 42 && by39['Li Zhang'].rank === 43,
     'Mika/Seth/Li head the never-played block unchanged');
+}
+
+
+
+// ---- (r) Rebased Previous + no enforced drop + cancelled night ----
+// Alan, 2026-12-12: Previous anchors are the last displayed table,
+// sitters drift by miss points only, never-played block stays at the
+// bottom with Mika on top, and a cancelled night counts for nothing
+// (no miss, no played, no basis). 64 players, latest night 13 attend
+// (maxMove 2), Previous = displayed ranks 1..64, raw order = Previous
+// order. A missed-3 sitter at prev 10 holds 10 — NOT forced to 12.
+{
+  const roster = [];
+  const prev = new Map();
+  for (let i = 1; i <= 64; i++) {
+    roster.push({
+      person_id: i,
+      name: i === 5 ? 'Alan Cortez' : i === 14 ? 'JJ Collins' : i === 17 ? 'Jessie Guerrero'
+        : i === 44 ? 'Mika Matteo' : `P${i}`,
+      dupr_id: null, dupr_rating: 3.0,
+      joined_at: new Date('2026-11-01'),
+      // Synthetic score bonus so raw order follows Previous order.
+      admin_penalty: -(100 - i) - (i === 10 ? 20 : 0),
+      start_rank: null, previous_rank_display: null,
+    });
+    prev.set(i, i);
+  }
+  const played43 = Array.from({ length: 43 }, (_, i) => i + 1);
+  const noSitters = played43.filter((i) => i !== 10 && i !== 20);
+  const latest13 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14]; // P10 sat out
+  const sess = (id, date, attendees, extra = {}) => ({
+    id, date, status: 'completed', attendees: new Set(attendees), matches: [], ...extra,
+  });
+  const s1 = sess(1, '2026-12-03', played43);
+  const s2 = sess(2, '2026-12-07', noSitters);
+  const s3 = sess(3, '2026-12-10', noSitters);
+  const s4 = sess(4, '2026-12-11', latest13);
+  const rows = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3, s4],
+    prevSnapshot: prev, latestCompleted: s4, latestCompletedAttendees: s4.attendees,
+  });
+  const by = byName(rows);
+  check(rows.length === 64, `rebased fixture: 64 rows, got ${rows.length}`);
+  check(by['Alan Cortez'].rank === 5 && by['JJ Collins'].rank === 14 && by['Jessie Guerrero'].rank === 17,
+    `rebased Alan/JJ/Jessie ${by['Alan Cortez'].rank}/${by['JJ Collins'].rank}/${by['Jessie Guerrero'].rank}, want 5/14/17`);
+  check(by['Mika Matteo'].rank === 44 && by['Mika Matteo'].played === 0,
+    `Mika rank ${by['Mika Matteo'].rank}, want 44 (top of never-played block)`);
+  check(by['P10'].missed === 3 && by['P10'].rank === 10,
+    `missed-3 sitter P10 rank ${by['P10'].rank}, want 10 (no enforced drop to 12)`);
+  // 0 cap-breakers in the assignment group (played + placed): played
+  // latest within +/-2, sitters within [prev, prev+2].
+  let breakers = 0;
+  for (const r of rows) {
+    if (r.played === 0 && r.start_rank == null) continue;
+    const playedLatest = latest13.includes(r.person_id);
+    const lo = playedLatest ? r.previous - 2 : r.previous;
+    const hi = r.previous + 2;
+    if (r.rank < lo || r.rank > hi) breakers++;
+  }
+  check(breakers === 0, `rebased fixture cap-breakers ${breakers}, want 0`);
+  check(rows.relaxedBy === 0 && rows.dropSkipped === false,
+    `rebased fixture relaxedBy/dropSkipped ${rows.relaxedBy}/${rows.dropSkipped}, want 0/false`);
+  // A cancelled night passed in anyway changes nothing: Mika does not
+  // gain a played night or a 5th miss, nobody moves.
+  const cancelled = sess(5, '2026-12-12', [44], {
+    status: 'cancelled', cancelled_at: new Date('2026-12-12T00:00:00Z'),
+    matches: [{ kind: 'match', team1_p1: 44, team1_p2: null, team2_p1: 1, team2_p2: null, score1: 15, score2: 0, target_score: 15 }],
+  });
+  const rows2 = computeStandings({
+    league: { id: 5, max_players: 36 }, roster, sessions: [s1, s2, s3, s4, cancelled],
+    prevSnapshot: prev, latestCompleted: s4, latestCompletedAttendees: s4.attendees,
+  });
+  const by2 = byName(rows2);
+  check(by2['Mika Matteo'].played === 0 && by2['Mika Matteo'].missed === 4 && by2['Mika Matteo'].rank === 44,
+    `cancelled night: Mika played/missed/rank ${by2['Mika Matteo'].played}/${by2['Mika Matteo'].missed}/${by2['Mika Matteo'].rank}, want 0/4/44`);
+  check(JSON.stringify(rows2.map((r) => [r.person_id, r.rank])) === JSON.stringify(rows.map((r) => [r.person_id, r.rank])),
+    'cancelled night moves nobody');
 }
 
 

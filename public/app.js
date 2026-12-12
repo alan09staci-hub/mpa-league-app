@@ -803,12 +803,18 @@ function announcementDefaults(leagueName) {
   const t = ANNOUNCEMENT_TEMPLATES.rain;
   return { enabled: true, border: t.border, boxColor: t.box, kicker: leagueName || '', headline: t.headline, details: t.details, buttonText: t.buttonText, showButton: true };
 }
-// The enabled announcement for a league's next game day, or null. The
-// server only sends `announcement` when one is switched on for the
-// nextOptIn session, so no nextOptIn means no announcement.
+// The enabled announcement players see, or null. Normally the next
+// opt-in night's; a cancelled night with no next night keeps its
+// banner (server sends announcementSessionId for it), so cancelling
+// the last night still tells players (Alan, 2026-12-12).
 function announcementForLeague(league) {
-  if (!league || !league.nextOptIn || !league.announcement || !league.announcement.enabled) return null;
+  if (!league || !league.announcement || !league.announcement.enabled) return null;
+  if (!league.nextOptIn && !league.announcementSessionId) return null;
   return league.announcement;
+}
+function announcementSessionIdFor(league) {
+  if (!league) return null;
+  return league.announcementSessionId || (league.nextOptIn ? league.nextOptIn.sessionId : null);
 }
 // The box itself, in the slot the "You're in" card occupies. The button
 // goes to the game day for that session.
@@ -829,7 +835,7 @@ function announcementBoxHtml({ announcement, gameUrl }) {
 function landingSlotCard(league, now, personId) {
   const ann = announcementForLeague(league);
   if (ann) {
-    return announcementBoxHtml({ announcement: ann, gameUrl: `#/league/${league.id}/game/${league.nextOptIn.sessionId}` });
+    return announcementBoxHtml({ announcement: ann, gameUrl: `#/league/${league.id}/game/${announcementSessionIdFor(league)}` });
   }
   const st = optInBannerState({ now, nextOptIn: league.nextOptIn, optedIn: Boolean(league.optedIn) });
   if (!st || st === 'closed') return '';
@@ -2372,7 +2378,7 @@ async function renderLeague(leagueId) {
   app.innerHTML = `<p class="muted">Loading league…</p>`;
   try {
     const id = getIdentity();
-    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
+    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn, announcement, announcementSessionId } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
     // League visibility: a player sees only their own league(s); Admin sees all.
     const me = await api('/api/admin/me').catch(() => ({ admin: false }));
     if (id && !me.admin) {
@@ -2397,7 +2403,11 @@ async function renderLeague(leagueId) {
     // Big opt-in reminder under the Next Game Day line. Unidentified
     // viewers count as not opted in, so they see the open banner.
     const bannerState = optInBannerState({ now: new Date(), nextOptIn, optedIn: Boolean(id && optedIn) });
-    const bannerHtml = bannerState ? optInBannerHtml({ leagueId: league.id, nextOptIn, state: bannerState, personId: id ? id.personId : null }) : '';
+    // An enabled announcement (e.g. Night 5 cancelled) replaces the
+    // opt-in banner, even when there is no next night.
+    const bannerHtml = announcement && announcement.enabled
+      ? announcementBoxHtml({ announcement, gameUrl: `#/league/${league.id}/game/${announcementSessionId}` })
+      : bannerState ? optInBannerHtml({ leagueId: league.id, nextOptIn, state: bannerState, personId: id ? id.personId : null }) : '';
     app.innerHTML = `
       <p><a href="#/">${id ? '← Your leagues' : '← All leagues'}</a></p>
       <h1>${esc(league.name)}</h1>
@@ -2481,7 +2491,7 @@ async function renderStandingsTab(league, sessions, currentSessionId, id) {
     <div class="rule-box">This league has a <strong>20%</strong> Max Movement Rule.<br>
       Max Movement per player this week is <strong>${mm}</strong>.<br>
       Absent players <strong>CANNOT</strong> move up.<br>
-      A player who misses and carries a miss penalty drops the full Max Movement places.<br>
+      A player who misses drifts down by their miss penalty — nobody is forced to an exact spot.<br>
       <span class="muted">Miss penalty: 1st miss free, 2nd miss 2.5 points off E/P Diff%, 3rd 5.0, each further miss +2.5.
       Only sessions after joining the roster count.</span></div>
     <div class="footer-box">
@@ -2513,7 +2523,9 @@ function renderScheduleTab(league, sessions) {
       const d = new Date(s.starts_at);
       const badge = s.status === 'completed'
         ? '<span class="badge completed">Completed</span>'
-        : `<span class="badge optin">Opt In ${fmtDateShort(s.starts_at)} ${fmtTimeShort(s.starts_at)}</span>`;
+        : (s.status === 'cancelled' || s.cancelled)
+          ? '<span class="badge completed">Cancelled</span>'
+          : `<span class="badge optin">Opt In ${fmtDateShort(s.starts_at)} ${fmtTimeShort(s.starts_at)}</span>`;
       return `<div class="day-card" onclick="location.hash='#/league/${league.id}/game/${s.id}'">
         <span class="dateblock"><span class="dow">${d.toLocaleDateString('en-US', { weekday: 'short' })}</span><br><span class="num">${d.getDate()}</span></span>
         <span class="info"><span class="t">${esc(league.name)}</span><br>
@@ -2611,17 +2623,19 @@ async function renderGameDay(leagueId, sessionId, opts = {}) {
     [...playing, ...notPlaying].forEach((p) => rosterMap.set(p.person_id, p.name));
 
     const isFinished = session.status === 'completed';
+    const isCancelledNight = session.status === 'cancelled' || session.cancelled;
     const revealed = win.isRevealed;
     app.innerHTML = `
       <p><a href="#/league/${leagueId}">&larr; Back to league</a> · <button class="linkbtn" id="allDaysBtn2">All Game Days</button></p>
       ${adminView && data.isAdmin ? `<div class="banner organizer"><strong>Organizer view</strong> — you see every court.
         <a href="#/admin">Back to Admin</a></div>` : ''}
       ${isFinished ? `<div class="banner finished">✓ This game day is finished. Scores are read-only — reopen it from Admin to change a score.</div>` : ''}
+      ${isCancelledNight ? `<div class="banner warn"><strong>Night ${session.session_number} is cancelled.</strong> Opt-in is closed — no games this night.</div>` : ''}
       <h1>${esc(league.name)}</h1>
       <p class="muted">Session ${session.session_number} · ${esc(session.label)}<br>
       <a href="#" data-map="place" data-map-kind="place">${esc(league.location)}</a><br>
       ${fmtDateTime(session.starts_at)}<br>
-      Opt-in deadline: ${fmtDateTime(win.deadlineAt)} (${revealed ? 'passed' : 'in ' + countdownTo(win.deadlineAt)})</p>
+      ${isCancelledNight ? 'Opt-in closed — night cancelled' : `Opt-in deadline: ${fmtDateTime(win.deadlineAt)} (${revealed ? 'passed' : 'in ' + countdownTo(win.deadlineAt)})`}</p>
       ${warnings && warnings.length ? `<div class="banner warn">${warnings.map(esc).join('<br>')}</div>` : ''}
       <div class="tabs">
         <button data-tab="rsvps" class="${gdTab === 'rsvps' ? 'active' : ''}">RSVPs</button>
@@ -2670,7 +2684,7 @@ function renderRsvps(leagueId, sessionId, data, id) {
     const isMe = id && id.personId === p.person_id;
     const fp = isPlaying && p.opted_in_at
       ? `<div class="fp">Opted in ${new Date(p.opted_in_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>` : '';
-    const finished = data.session.status === 'completed';
+    const finished = data.session.status === 'completed' || data.session.status === 'cancelled' || data.session.cancelled;
     const btn = (adminView && data.isAdmin && !finished)
       ? (isPlaying
         ? `<button class="btn secondary small" data-act="admin-out" data-pid="${p.person_id}">Opt out</button>`
@@ -2750,6 +2764,10 @@ function renderRsvps(leagueId, sessionId, data, id) {
 function renderGroups(data, id) {
   const body = document.getElementById('gdBody');
   const { groups, window: win, isAdmin } = data;
+  if ((data.session.status === 'cancelled' || data.session.cancelled) && !isAdmin) {
+    body.innerHTML = `<div class="card"><p>This night is cancelled — no courts.</p></div>`;
+    return;
+  }
  if (!win.isRevealed && !isAdmin) {
 
     body.innerHTML = `<div class="card"><p>Groups will show once the opt-in deadline passes (${fmtDateTime(win.deadlineAt)}).</p></div>`;
@@ -3904,8 +3922,8 @@ async function renderAdminBody(leagues, league, me) {
         <input type="number" step="0.5" min="0" class="adj-input" id="adj-${s.person_id}" value="${Number(s.penalty - s.missPenalty).toFixed(1)}">
         <button class="btn small" data-adj-save="${s.person_id}">Save</button></span></div>`).join('') || '<p class="muted">No players yet.</p>';
 
-    const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed');
-    const curSession = l.sessions.find((s) => s.status !== 'completed') || l.sessions[l.sessions.length - 1];
+    const upcomingSessions = l.sessions.filter((s) => s.status !== 'completed' && s.status !== 'cancelled' && !s.cancelled);
+    const curSession = l.sessions.find((s) => s.status !== 'completed' && s.status !== 'cancelled' && !s.cancelled) || l.sessions[l.sessions.length - 1];
     // The Game day picker is the shared context for all three tabs — it
     // stays above the tabs. toolsSessionId keeps the pick across
     // re-renders (a re-render used to jump it back to the first
@@ -3936,6 +3954,13 @@ async function renderAdminBody(leagues, league, me) {
           <button class="btn secondary" id="gt-alldays">All Game Days</button>
         </div>
         <p class="fineprint">Finish asks "finish anyway?" if games are unscored. Reopen removes the rank snapshot so a finished night can be corrected and finished again.</p>
+        <h3>Cancel a night</h3>
+        ${toolsSession && (toolsSession.status === 'cancelled' || toolsSession.cancelled) ? `
+        <p class="fineprint"><strong>Session ${toolsSession.session_number} is cancelled.</strong> Opt-in is closed and players see the cancelled banner. Restoring reopens opt-in if the deadline has not passed. The announcement banner stays on — turn it off in the Announcement tab when the news is old.</p>
+        <div class="btnrow"><button class="btn green" id="gt-restore">Restore this night</button></div>` : `
+        <p class="fineprint">Cancelling the picked night closes opt-in right away, turns the cancelled banner on for players, and the night never counts as a miss. You can restore it here.</p>
+        <div class="btnrow"><button class="btn" id="gt-cancel" ${toolsSession && toolsSession.status === 'completed' ? 'disabled' : ''}>Cancel this night</button></div>
+        ${toolsSession && toolsSession.status === 'completed' ? '<p class="fineprint">A finished night can\'t be cancelled.</p>' : ''}` }
         <h3>Move a game day</h3>
         ${moveHtml}
         <p class="fineprint">Moving a game day shifts that day and every game day after it by the same amount, so the season stays weekly — if a night is rained out, moving it a week pushes the whole rest of the season back a week. Opt-ins do not carry over: the move clears every opt-in on the moved night and on every night that shifts with it, so players opt in again for the new dates.</p>
@@ -3943,9 +3968,9 @@ async function renderAdminBody(leagues, league, me) {
         ${toolsSession ? `
         <p class="fineprint">Set this night's start time on its own — the other nights keep theirs. The opt-in deadline moves with it (3 hours before game time).</p>
         <label>Start time for Session ${toolsSession.session_number} — ${fmtDateShort(toolsSession.starts_at)}</label>
-        <select id="gt-time" ${toolsSession.status === 'completed' ? 'disabled' : ''}>${timeSelectOptions(timeInputValue(toolsSession.starts_at))}</select>
+        <select id="gt-time" ${toolsSession.status === 'completed' || toolsSession.status === 'cancelled' || toolsSession.cancelled ? 'disabled' : ''}>${timeSelectOptions(timeInputValue(toolsSession.starts_at))}</select>
         <p style="margin:6px 0 0;font-size:18px">That is <strong id="gt-time-readout">${fmtTimeInput(timeInputValue(toolsSession.starts_at))}</strong></p>
-        <div class="btnrow"><button class="btn" id="gt-time-set" ${toolsSession.status === 'completed' ? 'disabled' : ''}>Set start time</button></div>
+        <div class="btnrow"><button class="btn" id="gt-time-set" ${toolsSession.status === 'completed' || toolsSession.status === 'cancelled' || toolsSession.cancelled ? 'disabled' : ''}>Set start time</button></div>
         <p class="fineprint" id="gt-time-msg">${toolsSession.status === 'completed' ? 'A finished night\'s time can\'t change.' : ''}</p>` : '<p class="muted">No game days yet.</p>'}
       </div>
       <div id="gt-panel-courts"${toolsTab === 'courts' ? '' : ' hidden'}>
@@ -5586,6 +5611,38 @@ async function renderAdminBody(leagues, league, me) {
         renderAdmin();
       } catch (e) { msg.textContent = e.message; }
     };
+    const gtCancel = document.getElementById('gt-cancel');
+    if (gtCancel) {
+      gtCancel.onclick = async () => {
+        const msg = document.getElementById('gt-msg');
+        const picked = l.sessions.find((x) => String(x.id) === String(sid()));
+        const label = picked ? `Session ${picked.session_number} (${fmtDateShort(picked.starts_at)})` : 'this night';
+        if (!confirm(`Cancel ${label}? Opt-in closes right away and players see the cancelled banner. You can restore it here.`)) return;
+        try {
+          toolsSessionId = +sid();
+          await post(`/api/admin/leagues/${league.id}/sessions/${sid()}/cancel`, {});
+          toast('Night cancelled — opt-in is closed.');
+          await renderAdmin();
+          const m2 = document.getElementById('gt-msg');
+          if (m2) m2.textContent = '✓ This night is cancelled. Opt-in is closed and the cancelled banner is on for players.';
+        } catch (e) { msg.textContent = e.message; }
+      };
+    }
+    const gtRestore = document.getElementById('gt-restore');
+    if (gtRestore) {
+      gtRestore.onclick = async () => {
+        const msg = document.getElementById('gt-msg');
+        if (!confirm('Restore this night? Opt-in reopens if the deadline has not passed. The announcement banner stays on — turn it off in the Announcement tab.')) return;
+        try {
+          toolsSessionId = +sid();
+          await post(`/api/admin/leagues/${league.id}/sessions/${sid()}/restore`, {});
+          toast('Night restored.');
+          await renderAdmin();
+          const m2 = document.getElementById('gt-msg');
+          if (m2) m2.textContent = '✓ Night restored. Turn the announcement banner off in the Announcement tab when you are ready.';
+        } catch (e) { msg.textContent = e.message; }
+      };
+    }
     document.getElementById('gt-view').onclick = () => {
       location.hash = `#/league/${league.id}/game/${sid()}?view=organizer`;
     };

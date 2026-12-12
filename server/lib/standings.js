@@ -20,7 +20,7 @@
 //   above Karl Benzio before Leo's first night): a never-played
 //   player Alan has placed by hand (start_rank set) joins the
 //   assignment group instead, with the starting rank as their
-//   previous rank for cap-window / enforced-drop purposes, so the
+//   previous rank for cap-window purposes, so the
 //   entered number can lift them above the block. Unplaced
 //   never-played players never interleave with the assignment group.
 //   The assignment group (played players plus any placed
@@ -42,13 +42,11 @@
 //   AND jumps as small as the arithmetic allows.) Cap windows: a
 //   player who played the latest night [previous - maxMove, previous
 //   + maxMove]; a player who sat out [previous, previous + maxMove] —
-//   absent players CANNOT move up without breaking the cap — unless
-//   they carry a miss penalty (missed 2 or more nights), in which
-//   case the enforced drop applies: exactly previous + maxMove
-//   (capped at the roster bottom n), held by a penalty so large the
-//   assignment only misses the target when it cannot be reached
-//   inside 1..A or targets collide. A first miss (missed 1, no points
-//   penalty) keeps [previous, previous + maxMove] and stays free. A
+//   absent players CANNOT move up without breaking the cap, and no
+//   sitter is forced to an exact landing spot (Alan, 2026-12-12: the
+//   enforced drop to exactly previous + maxMove fought the bottom
+//   block and broke the cap for 40 players; sitters drift down
+//   through the miss points penalty only). A first miss stays free. A
 //   newcomer with no previous rank who HAS played is anchored at the
 //   roster bottom ([n - maxMove, n]) — a high first-night score
 //   cannot jump them mid-table; when the bottom block pushes that
@@ -59,14 +57,11 @@
 //   the cannot-reach players settle at the bottom of the played
 //   group in ranking order instead of being pulled up by a high raw
 //   score. The assignment always produces a complete permutation —
-//   it never throws and never widens the windows; relaxedBy stays 0
-//   and dropSkipped reports whether any enforced-drop player is not
-//   sitting exactly on their target (e.g. the target falls inside
-//   the never-played block), so a table where the drop did not apply
-//   is visible, never silent.
+//   it never throws and never widens the windows; relaxedBy and
+//   dropSkipped stay 0/false (dropSkipped kept for API shape).
 //   The Max Mvmt flag is Y for a player who moved exactly maxMove
 //   spots from their previous rank, otherwise N. A player who played
-//   and an absent player who was enforced-dropped (missed 2 or more)
+//   and an absent player with a miss penalty (missed 2 or more)
 //   are both measured that way — an absent player who drops the full
 //   maxMove shows Y. A first-miss absent player is N, as is a
 //   newcomer who sat out. A newcomer who played is measured from the
@@ -89,8 +84,11 @@
 //                matches: [{ kind, team1_p1, team1_p2, team2_p1, team2_p2,
 //                            score1, score2, target_score }] }]
 //     Only sessions that have started (completed or in_progress) are passed.
-//   prevSnapshot: Map<person_id, rank> from the completed session BEFORE
-//     the latest completed one (that is what "Previous" reads).
+//   prevSnapshot: Map<person_id, rank> anchoring "Previous" — the last
+//     table players actually saw (Alan, 2026-12-12 rebase: after a
+//     night finishes this is that night's own snapshot, so movement
+//     is measured from the displayed table, never a stale snapshot
+//     from before a rules/placement change). league.js picks it.
 //   seedSnapshot: Map<person_id, seedRank> — the FROZEN seed order for
 //     the first completed night, read from seed_snapshots when one was
 //     stored at finish time. A finished night's "Previous" must come
@@ -185,7 +183,11 @@ function hungarianAssign(cost) {
   return assigned;
 }
 
-function computeStandings({ league, roster, sessions, prevSnapshot, latestCompleted, latestCompletedAttendees, seedSnapshot }) {
+function computeStandings({ league, roster, sessions: allSessions, prevSnapshot, latestCompleted, latestCompletedAttendees, seedSnapshot }) {
+  // A cancelled night never counts: not as played, not as a miss, and
+  // its matches (there should be none — cancelling blocks scored
+  // nights) never enter the totals (Alan, 2026-12-12).
+  const sessions = (allSessions || []).filter((s) => s.status !== 'cancelled' && !s.cancelled_at);
   const hasCompleted = sessions.some((s) => s.status === 'completed');
   const completedCount = sessions.filter((s) => s.status === 'completed').length;
   // maxMove is 20% of the players opted in for the latest night. Before
@@ -340,8 +342,8 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // 2026-12-11). A never-played player WITH a start_rank Alan set
   // by hand joins the assignment group (Alan, 2026-12-11: Leo,
   // placed just above Karl Benzio before his first night), their
-  // starting rank serving as previous rank for the cap window /
-  // enforced drop below. The assignment group takes ranks 1..A by
+  // starting rank serving as previous rank for the cap window
+  // below. The assignment group takes ranks 1..A by
   // an exact minimum-cost assignment (Hungarian algorithm over an
   // A x A cost
   // matrix) that keeps every jump as small as possible: cost 0
@@ -354,11 +356,9 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // small instead. Windows: played the latest night [previous -
   // maxMove, previous + maxMove]; sat out [previous, previous +
   // maxMove] (absent players cannot move up without breaking the
-  // cap); sat out with a miss penalty (missed 2 or more) the
-  // enforced drop, exactly previous + maxMove capped at n, held by
-  // a penalty so large the assignment misses the target only when it
-  // falls outside 1..A (inside the never-played block) or targets
-  // collide; played newcomer with no previous rank anchored at the
+  // cap, and are never forced to an exact landing spot — miss
+  // points drift them down); played newcomer with no previous rank
+  // anchored at the
   // roster bottom [n - maxMove, n]. A joiner placed by hand has a
   // previous rank (their start rank), so their window anchors there
   // and they are assigned with the group even before their first
@@ -367,9 +367,8 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // players who cannot reach it, so the cannot-reach players settle
   // at the bottom of the played group in ranking order. The result
   // is always a complete permutation of 1..n: no staged fallback, no
-  // widened windows, no throw. relaxedBy therefore stays 0;
-  // dropSkipped is true when any enforced-drop player is not sitting
-  // exactly on their target, so that table is visible, never silent.
+  // widened windows, no throw. relaxedBy stays 0 and dropSkipped
+  // stays false (kept for API shape).
   const n = rows.length;
   const playedLatest = latestCompleted ? latestCompleted.attendees : null;
   const playedRows = rows.filter(
@@ -396,39 +395,25 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
 
   const playedLatestNight = (r) =>
     playedLatest ? playedLatest.has(r.person_id) : false;
-  // Enforced drop: absent the latest night with a miss penalty
-  // (missed 2 or more). Target is exactly previous + maxMove,
-  // capped at the roster bottom n.
-  const enforcedTargetOf = (r) =>
-    r.previous != null && !playedLatestNight(r) && r.missed >= 2
-      ? Math.min(n, r.previous + maxMove)
-      : null;
-  // Lowest rank of the player's cap window (the enforced target for
-  // an enforced drop, the bottom anchor for a played newcomer).
+  // Lowest rank of the player's cap window (the bottom anchor for a
+  // played newcomer with no previous rank).
   const windowLoOf = (r) => {
-    const target = enforcedTargetOf(r);
-    if (target != null) return target;
     if (r.previous == null) return n - maxMove;
     return playedLatestNight(r) ? r.previous - maxMove : r.previous;
   };
   // How far past the cap a rank sits, in jump terms: 0 inside the
-  // window. A sitter without a points penalty breaks the cap by the
-  // full amount of any move up; everyone else by the amount beyond
-  // maxMove from their previous rank (the bottom anchor for a played
-  // newcomer, measured from n).
+  // window. A sitter breaks the cap by the full amount of any move
+  // up; everyone else by the amount beyond maxMove from their
+  // previous rank (the bottom anchor for a played newcomer, measured
+  // from n).
   const jumpBeyondOf = (r, rank) => {
     if (r.previous == null) return Math.max(0, n - rank - maxMove);
-    if (!playedLatestNight(r) && r.missed < 2 && rank < r.previous) {
-      return r.previous - rank;
-    }
+    if (!playedLatestNight(r) && rank < r.previous) return r.previous - rank;
     return Math.max(0, Math.abs(rank - r.previous) - maxMove);
   };
-  // Distance outside the cap window (0 inside; for an enforced drop,
-  // distance from the target). Used only for the flat
-  // breaking-the-cap charge.
+  // Distance outside the cap window (0 inside). Used only for the
+  // flat breaking-the-cap charge.
   const violationOf = (r, rank) => {
-    const target = enforcedTargetOf(r);
-    if (target != null) return Math.abs(rank - target);
     if (r.previous == null) return Math.max(0, n - maxMove - rank);
     const lo = playedLatestNight(r) ? r.previous - maxMove : r.previous;
     const hi = r.previous + maxMove;
@@ -442,9 +427,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     // (rows was sorted above and filter preserves order), so the
     // index is the raw position.
     const SCALE = (n + 1) * (n + 1) * (n + 1);
-    const ENFORCED_PENALTY = 10000000 * SCALE;
     const cost = playedRows.map((r, rawIdx) => {
-      const target = enforcedTargetOf(r);
       const cannotReach = windowLoOf(r) > P;
       const prevEff = r.previous == null ? n : r.previous;
       const row = new Array(P);
@@ -462,9 +445,6 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
         if (cannotReach) {
           c += (r.start_rank != null ? 100 : 10) * (P - rank) * SCALE;
         }
-        if (target != null && target <= P && rank !== target) {
-          c += ENFORCED_PENALTY;
-        }
         // Tie-break, always smaller than one main-cost unit:
         // raw order for players who can reach the played group;
         // previous-rank order (then raw order) for players who
@@ -481,31 +461,15 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
     playedRows.forEach((r, i) => {
       r.rank = assignedRank[i];
     });
-    for (const r of playedRows) {
-      const target = enforcedTargetOf(r);
-      if (target != null && r.rank !== target) {
-        dropSkipped = true;
-        if (target <= P) {
-          // The target was reachable but not held (colliding
-          // targets) — log it; a target inside the never-played
-          // block is the expected bottom-block arithmetic and is
-          // reported through dropSkipped alone.
-          console.warn(
-            `[standings] league ${league.id}: enforced drop for ${r.name} ` +
-            `target ${target} not held (rank ${r.rank})`
-          );
-        }
-      }
-    }
   }
   const relaxedBy = 0;
 
   // Max Mvmt flag — Yes or No only. 'Y' when the player moved exactly
   // maxMove spots from their previous rank; 'N' otherwise. A player
-  // who played and an absent player who was enforced-dropped (missed
+  // who played and an absent player with a miss penalty (missed
   // 2 or more) are both measured that way — an absent player who
   // drops the full maxMove shows Y. A first-miss absent player is
-  // always N (the enforced drop does not apply and a coincidental
+  // always N (a coincidental
   // full-maxMove drift is not credited), as is a never-played player
   // with no previous rank. A newcomer with no previous rank who
   // played is measured from the bottom (roster size n): climbed
@@ -529,7 +493,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
       r.maxMvmt = 'N';
       continue;
     }
-    // Played, or absent with an enforced drop (missed >= 2): Y when
+    // Played, or absent with a miss penalty (missed >= 2): Y when
     // the rank moved exactly maxMove spots from the previous rank.
     r.maxMvmt = Math.abs(r.rank - r.previous) === maxMove ? 'Y' : 'N';
   }
@@ -540,7 +504,7 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
   // seed), and Max Mvmt is then measured from the entered number
   // (Jezer Reyes rank 38, entered 39 -> moved 1 -> N; entered 42 ->
   // moved exactly maxMove 4 -> Y). It never enters raw order, cap
-  // windows, enforced-drop targets, bottom-block order, or Hungarian
+  // windows, bottom-block order, or Hungarian
   // cost, so the ranks are byte-identical with or without it. The
   // first-miss absent rule still applies: a free first miss is N.
   for (const r of rows) {
@@ -554,10 +518,8 @@ function computeStandings({ league, roster, sessions, prevSnapshot, latestComple
 
   rows.sort((a, b) => a.rank - b.rank);
   // relaxedBy stays 0: the exact assignment never widens the cap
-  // windows. dropSkipped is true when an enforced-drop player is not
-  // sitting exactly on their target (e.g. the target falls inside
-  // the never-played block). Attached for the API / logs so such a
-  // table is visible, never silent.
+  // windows. dropSkipped stays false — no enforced drop any more;
+  // the field is kept so the API shape is unchanged.
   rows.relaxedBy = relaxedBy;
   rows.dropSkipped = dropSkipped;
   return rows;
