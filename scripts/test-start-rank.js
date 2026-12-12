@@ -86,6 +86,9 @@ const pool = {
       const found = members.find((m) => m.id === +params[0]);
       return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
     }
+    if (sql === 'SELECT registration_open FROM league_settings WHERE league_id = $1') {
+      return { rows: [{ registration_open: true }], rowCount: 1 };
+    }
     if (sql === 'SELECT 1 FROM player_leagues WHERE league_id = $1 AND person_id = $2') {
       const found = playerLeagues.filter((x) => x.league_id === +params[0] && x.person_id === +params[1]);
       return { rows: found, rowCount: found.length };

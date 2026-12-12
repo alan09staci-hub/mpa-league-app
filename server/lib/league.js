@@ -449,14 +449,129 @@ function parsePreviousRankDisplay(value, maxRank) {
   return parseRankNumber(value, maxRank, 'Previous rank');
 }
 
-// League threshold — auto-close REMOVED (Alan, 2026-12-03): registration
-// closing is Alan's choice only — it never closes itself when a roster
-// insert fills a league, only when he flips the Registration switch.
-// This stays as a no-op returning false so the three roster-insert call
-// sites and their `registrationClosed` responses keep working unchanged
-// (they always report false now).
+// Registration close (Alan, 2026-12-12, reversing the 2026-12-03
+// choice-only rule for real leagues): a league closes when ANY of
+// these is true — Alan flipped the Registration switch closed, the
+// roster reached the league max (36), or the registration close
+// date Alan set has passed (end of that day, league time). Once
+// closed the roster is LOCKED: no new adds by any path — public
+// join, Admin Registrations add, Admin Players add, or the
+// Members-page hand-add (the old override that let the test roster
+// reach 64 is gone). Pending sign-ups from before the close cannot
+// be added after it. The only way back in is Alan deliberately
+// reopening: extending/clearing the close date and/or flipping the
+// switch open in Admin — and if the roster is at/over max he must
+// also raise Max players, because reopening alone never admits
+// beyond the max. State is computed live from switch + roster count
+// + close date, so nothing stored can drift out of sync.
+
+// Blank = no date close (null). Anything else must be a real
+// YYYY-MM-DD calendar date.
+function parseRegistrationCloseDate(value) {
+  if (value == null || String(value).trim() === '') return null;
+  const v = String(value).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) {
+    const e = new Error('Registration closes must be a date.');
+    e.status = 400;
+    throw e;
+  }
+  return v;
+}
+
+// "Saturday, Dec 20" for a YYYY-MM-DD date — plain words for players.
+function formatRegistrationCloseDate(dateStr) {
+  if (!dateStr) return null;
+  const d = new Date(String(dateStr).slice(0, 10) + 'T12:00:00Z');
+  if (Number.isNaN(d.getTime())) return String(dateStr).slice(0, 10);
+  return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+// Today's calendar date in the league zone, YYYY-MM-DD. The close
+// date itself is open all day; registration closes at the end of
+// that day, so the date has passed only when today is after it.
+function leagueToday(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const get = (t) => parts.find((x) => x.type === t).value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function registrationState({ league, switchOpen = true, roster = 0, now = new Date() } = {}) {
+  const maxPlayers = (league && league.max_players) || 36;
+  const closeDate = league && league.registration_close_date
+    ? String(league.registration_close_date instanceof Date
+      ? league.registration_close_date.toISOString()
+      : league.registration_close_date).slice(0, 10)
+    : null;
+  const full = roster >= maxPlayers;
+  const datePassed = Boolean(closeDate) && leagueToday(now) > closeDate;
+  const reason = full ? 'full' : datePassed ? 'date' : switchOpen === false ? 'admin' : null;
+  return {
+    open: reason === null,
+    reason,
+    switchOpen: switchOpen !== false,
+    closeDate,
+    closeDateLabel: formatRegistrationCloseDate(closeDate),
+    rosterCount: roster,
+    maxPlayers,
+    spotsLeft: Math.max(0, maxPlayers - roster),
+  };
+}
+
+// The 409 a closed league gives. Admin wording names Alan's
+// deliberate way back in; player wording stays plain.
+function registrationClosedError(state, { admin = false } = {}) {
+  let message;
+  if (state.reason === 'full') {
+    message = admin
+      ? `League is full (${state.rosterCount}/${state.maxPlayers}) — registration is closed and the roster is locked. Raise Max players in Edit league if you deliberately want more spots.`
+      : `This league is full (${state.rosterCount}/${state.maxPlayers}) — registration is closed, and no one can be added until the next league.`;
+  } else if (state.reason === 'date') {
+    message = admin
+      ? `Registration closed on ${state.closeDateLabel} — the roster is locked. Extend the Registration closes date in Edit league to reopen.`
+      : `Registration for this league closed on ${state.closeDateLabel} — no one can be added until the next league.`;
+  } else {
+    message = admin
+      ? 'Registration is closed — the roster is locked. Open registration in Admin to reopen.'
+      : 'Registration for this league is closed.';
+  }
+  const e = new Error(message);
+  e.status = 409;
+  return e;
+}
+
+function assertRegistrationOpen(state, opts) {
+  if (!state.open) throw registrationClosedError(state, opts);
+  return state;
+}
+
+// Live state for one league: switch + roster count from the DB.
+async function loadRegistrationState(client, league, now = new Date()) {
+  const { rows } = await client.query(
+    'SELECT registration_open FROM league_settings WHERE league_id = $1',
+    [league.id]
+  );
+  const roster = await rosterCount(client, league.id);
+  return registrationState({
+    league,
+    switchOpen: rows[0] ? rows[0].registration_open : true,
+    roster,
+    now,
+  });
+}
+
+// After a roster insert: is registration now closed (the add filled
+// the league, or it was already date/Admin closed)? Call sites
+// report this as registrationClosed. Nothing is written — the close
+// is computed, and it never reopens itself.
 async function maybeCloseRegistration(client, leagueId, maxPlayers) {
-  return false;
+  const league = await getLeague(client, leagueId);
+  if (!league) return false;
+  const state = await loadRegistrationState(client, { ...league, max_players: maxPlayers || league.max_players });
+  return !state.open;
 }
 
 // pg returns DATE columns as Date objects (midnight UTC), which JSON
@@ -473,6 +588,7 @@ function normalizeLeague(l) {
     ...l,
     start_date: dateOnly(l.start_date),
     stop_date: dateOnly(l.stop_date),
+    registration_close_date: dateOnly(l.registration_close_date),
     game_dates: Array.isArray(l.game_dates) ? l.game_dates.map(dateOnly) : l.game_dates,
   };
 }
@@ -512,7 +628,7 @@ async function createLeagueWithSessions(client, fields) {
   const {
     name, type, skill, format, day, time, season = '',
     startDate, stopDate, gameDates, location, maxPlayers = 36, logoColor = 'black-yellow',
-    contactPhone,
+    contactPhone, registrationCloseDate,
   } = fields;
   if (!name || !type || !skill || !day || !time || !startDate || !stopDate) {
     const e = new Error('League name, type, skill, day, time, start and stop dates are required.');
@@ -533,9 +649,9 @@ async function createLeagueWithSessions(client, fields) {
     ? Math.min(8, Math.max(0, +fields.pickedCount || 0))
     : 8;
   const { rows } = await client.query(
-    `INSERT INTO leagues (name, type, skill, format, day, time, season, start_date, stop_date, game_dates, location, max_players, logo_color, contact_phone)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-    [name, type, skill, format || 'Coed Doubles', day, time, season, startDate, stopDate, dates, location || 'YMCA, 601 26th Ave SE, Moultrie, GA 31768', maxPlayers, logoColor, cleanContactPhone(contactPhone)]
+    `INSERT INTO leagues (name, type, skill, format, day, time, season, start_date, stop_date, game_dates, location, max_players, logo_color, contact_phone, registration_close_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    [name, type, skill, format || 'Coed Doubles', day, time, season, startDate, stopDate, dates, location || 'YMCA, 601 26th Ave SE, Moultrie, GA 31768', maxPlayers, logoColor, cleanContactPhone(contactPhone), parseRegistrationCloseDate(registrationCloseDate)]
   );
   const league = rows[0];
   await client.query(
@@ -641,6 +757,13 @@ module.exports = {
   rosterCount,
   parseStartRank,
   parsePreviousRankDisplay,
+  parseRegistrationCloseDate,
+  formatRegistrationCloseDate,
+  leagueToday,
+  registrationState,
+  registrationClosedError,
+  assertRegistrationOpen,
+  loadRegistrationState,
   maybeCloseRegistration,
   weeklyDates,
   weekdayName,

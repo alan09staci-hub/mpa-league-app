@@ -326,6 +326,9 @@ const pool = {
         .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.session_number - b.session_number));
       return { rows, rowCount: rows.length };
     }
+    if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
+      return { rows: [{ n: 0 }], rowCount: 1 };
+    }
     if (sql === 'SELECT registration_open FROM league_settings WHERE league_id = $1') {
       return { rows: [{ registration_open: true }], rowCount: 1 };
     }

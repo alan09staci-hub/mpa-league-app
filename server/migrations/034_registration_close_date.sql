@@ -1,0 +1,13 @@
+-- Migration 034: Registration close date (Alan, 2026-12-12).
+--
+-- Alan's real-league plan: announce leagues from open to close;
+-- players join, and once a league hits its max (36) it closes, or
+-- once the close date comes up without 36 it closes — after that no
+-- one is let in until the next league. registration_close_date is
+-- the optional date Alan sets on the league form (blank = no date
+-- close). Registration is closed when the Admin switch is closed,
+-- the roster reaches max_players, or the close date has passed
+-- (end of that day, America/New_York) — computed live in
+-- server/lib/league.js, so no stored flag can drift. Existing
+-- leagues default to NULL: no date close, nothing changes for them.
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS registration_close_date DATE;

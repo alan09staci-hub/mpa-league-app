@@ -339,6 +339,59 @@ function fmtDateShort(iso) {
   const d = asLocalDate(iso);
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
+// ---------- Registration close (Alan, 2026-12-12) ----------
+// A league closes when Alan flips the switch closed, the roster hits
+// the max (36), or the Registration closes date passes — then the
+// roster is locked, no one let in until the next league. The server
+// computes the state (registration_state on league payloads,
+// registrationState on the league detail); this mirrors it only as a
+// fallback for payloads without it. Extracted by
+// scripts/test-registration-close.js — keep the markers.
+// ---------- Registration close helpers (extracted by test-registration-close.js) ----------
+function registrationCloseLabel(closeDate) {
+  if (!closeDate) return null;
+  const d = new Date(String(closeDate).slice(0, 10) + 'T12:00:00Z');
+  if (Number.isNaN(d.getTime())) return String(closeDate).slice(0, 10);
+  return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+}
+function registrationStateOf(league, detail) {
+  if (detail && detail.registrationState) return detail.registrationState;
+  if (league && league.registration_state) return league.registration_state;
+  const maxPlayers = (league && league.max_players) || 36;
+  const rosterCount = league && league.player_count != null ? league.player_count : 0;
+  const closeDate = league && league.registration_close_date
+    ? String(league.registration_close_date).slice(0, 10) : null;
+  const switchOpen = detail
+    ? detail.registrationSwitchOpen !== false
+    : !league || league.registration_open !== false;
+  const todayNY = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const reason = rosterCount >= maxPlayers ? 'full'
+    : closeDate && todayNY > closeDate ? 'date'
+    : !switchOpen ? 'admin' : null;
+  return {
+    open: reason === null, reason, switchOpen, closeDate,
+    closeDateLabel: registrationCloseLabel(closeDate),
+    rosterCount, maxPlayers, spotsLeft: Math.max(0, maxPlayers - rosterCount),
+  };
+}
+// Plain-words line for players: spots + close date while open, the
+// reason once closed.
+function registrationStatusLine(state) {
+  if (!state) return '';
+  if (state.open) {
+    const spots = `${state.spotsLeft} spot${state.spotsLeft === 1 ? '' : 's'} left`;
+    return state.closeDate
+      ? `Registration closes ${state.closeDateLabel}, or when it fills at ${state.maxPlayers} — ${spots}.`
+      : `${spots} — registration closes when it fills at ${state.maxPlayers}.`;
+  }
+  if (state.reason === 'full') return `This league is full (${state.rosterCount}/${state.maxPlayers}) — registration is closed.`;
+  if (state.reason === 'date') return `Registration closed on ${state.closeDateLabel}.`;
+  return 'Registration is closed.';
+}
+// ---------- /Registration close helpers ----------
+
 function fmtTimeShort(iso) {
   const d = new Date(iso);
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -1790,11 +1843,11 @@ async function renderLanding(id, mine) {
           <div class="btnrow"><a class="btn small" href="#/${n.kind === 'bracket' ? 'bracket' : 'roundrobin'}/${n.id}">Open</a></div>
         </div>`).join('')}` : ''}
       ${newSeasons.length ? `<h2>A new season is open</h2>
-        ${newSeasons.map((l) => `<div class="card new-season">
+        ${newSeasons.map((l) => { const rs = registrationStateOf(l); return `<div class="card new-season">
           <strong>${esc(l.name)}</strong><br>
-          <span class="muted small">${esc(l.type)} · ${esc(l.skill)} · ${esc(l.format)} · ${esc(l.day)}s ${esc(fmtClock(l.time))} · ${esc(l.season || 'Season not set')}</span>
-          <div class="btnrow"><a class="btn green small" href="#/join/${l.id}">Join this league</a></div>
-        </div>`).join('')}` : ''}
+          <span class="muted small">${esc(l.type)} · ${esc(l.skill)} · ${esc(l.format)} · ${esc(l.day)}s ${esc(fmtClock(l.time))} · ${esc(l.season || 'Season not set')}<br>${esc(registrationStatusLine(rs))}</span>
+          ${rs.open ? `<div class="btnrow"><a class="btn green small" href="#/join/${l.id}">Join this league</a></div>` : ''}
+        </div>`; }).join('')}` : ''}
       <div class="btnrow"><a class="btn landing-btn-members" href="#/members">Members</a><a class="btn landing-btn-leagues" href="#/myleagues">My Leagues</a></div>
       ${landingContactHtml(mineFull, leagues)}
       ${openNights.length ? `<h2>Round Robin — sign-ups open</h2>
@@ -2011,7 +2064,7 @@ async function renderCover() {
       slot.innerHTML = '<p class="muted">No leagues are open yet.</p>';
       return;
     }
-    slot.innerHTML = `<select id="joinPickLeague">${leagues.map((l) => `<option value="${l.id}">${esc(l.name)} — ${esc(l.day)}s ${esc(fmtClock(l.time))}</option>`).join('')}</select>
+    slot.innerHTML = `<select id="joinPickLeague">${leagues.map((l) => `<option value="${l.id}">${esc(l.name)} — ${esc(l.day)}s ${esc(fmtClock(l.time))}${registrationStateOf(l).open ? '' : ' — registration closed'}</option>`).join('')}</select>
       <div class="btnrow"><button class="btn green small" id="joinPickGo">Join this league</button></div>`;
     document.getElementById('joinPickGo').onclick = () => {
       location.hash = `#/join/${document.getElementById('joinPickLeague').value}`;
@@ -2378,7 +2431,9 @@ async function renderLeague(leagueId) {
   app.innerHTML = `<p class="muted">Loading league…</p>`;
   try {
     const id = getIdentity();
-    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn, announcement, announcementSessionId } = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
+    const detail = await api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`);
+    const { league, sessions, currentSessionId, registrationOpen, nextOptIn, optedIn, announcement, announcementSessionId } = detail;
+    const regState = registrationStateOf(league, detail);
     // League visibility: a player sees only their own league(s); Admin sees all.
     const me = await api('/api/admin/me').catch(() => ({ admin: false }));
     if (id && !me.admin) {
@@ -2416,11 +2471,12 @@ async function renderLeague(leagueId) {
       <a href="#" data-map="place" data-map-kind="place">${esc(league.location)}</a><br>
       ${fmtDateShort(league.start_date)} – ${fmtDateShort(league.stop_date)}${sessionLines ? `<br>${sessionLines}` : ''}</p>
       ${bannerHtml}
-      ${registrationOpen
+      ${regState.open
         ? `<div class="card reg-open"><strong>✓ Registration Open — Join the League</strong><br>
+           <span class="muted small">${esc(registrationStatusLine(regState))}</span>
            <div class="btnrow"><a class="btn green" href="#/join/${league.id}">Join the League</a></div></div>`
         : `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
-           <span class="muted small">Sign-ups for this league are closed right now.</span></div>`}
+           <span class="muted small">${esc(registrationStatusLine(regState))} No one can be added until the next league.</span></div>`}
       ${contactRowHtml(league)}
       ${currentSessionId ? `<div class="btnrow"><a class="btn" href="#/league/${league.id}/game/${currentSessionId}">Current Game Day</a>
         <button class="btn secondary" id="allDaysBtn">All Game Days</button></div>` : ''}
@@ -2442,7 +2498,7 @@ async function renderLeague(leagueId) {
     });
     if (leagueTab === 'standings') await renderStandingsTab(league, sessions, currentSessionId, id);
     if (leagueTab === 'schedule') renderScheduleTab(league, sessions);
-    if (leagueTab === 'info') renderInfoTab(league, registrationOpen);
+    if (leagueTab === 'info') renderInfoTab(league, registrationOpen, regState);
   } catch (e) {
     app.innerHTML = `<div class="banner warn">${esc(e.message)}</div><p><a href="#/">&larr; All leagues</a></p>`;
   }
@@ -2535,7 +2591,7 @@ function renderScheduleTab(league, sessions) {
     }).join('')}`).join('') || '<p class="muted">No game days yet.</p>';
 }
 
-function renderInfoTab(league, registrationOpen) {
+function renderInfoTab(league, registrationOpen, regState) {
   const body = document.getElementById('tabBody');
   body.innerHTML = `
     <div class="card"><h2>League Details</h2>
@@ -2554,7 +2610,7 @@ function renderInfoTab(league, registrationOpen) {
       <p>Skill: ${esc(league.skill)} · Age: Any · Max Players Per Session: ${league.max_players} · Max Movement Rule: 0.20 · 1st Choice Group Size: 6 · 2nd Choice Group Size: 5</p>
     </div>
     <div class="card"><h2>Signup / Payment Type</h2>
-      <p>Closed League. Registration is currently <strong>${registrationOpen === false ? 'Closed' : 'Open'}</strong>.</p>
+      <p>Closed League. Registration is currently <strong>${regState && !regState.open ? 'Closed' : registrationOpen === false ? 'Closed' : 'Open'}</strong>.${regState ? ` ${esc(registrationStatusLine(regState))}` : ''}</p>
     </div>
     <div class="card"><h2>New Players Start</h2><p>At Rating — first-night seeding is by DUPR rating, highest to lowest.</p></div>
     <div class="card"><h2>Ranking Type</h2>
@@ -3654,6 +3710,7 @@ async function renderAdminBody(leagues, league, me) {
     </div>
     <div class="field-row">
       <div><label>Contact phone</label><input type="tel" id="cl-phone" placeholder="e.g. (229) 555-0100"><p class="fineprint">Shown on the Contact League tab — the number players will see. Leave blank for email only.</p></div>
+      <div><label>Registration closes</label><input type="date" id="cl-reg-close"><p class="fineprint">Optional. Registration closes at the end of this day, or when the league fills — after that no one is let in until the next league. Leave blank for no date close.</p></div>
     </div>
     <div class="field-row">
       <div><label>Game days</label><select id="cl-date-mode">
@@ -3705,6 +3762,7 @@ async function renderAdminBody(leagues, league, me) {
     </div>
     <div class="field-row">
       <div><label>Contact phone</label><input type="tel" id="el-phone" placeholder="e.g. (229) 555-0100"><p class="fineprint">Shown on the Contact League tab — the number players will see. Leave blank for email only.</p></div>
+      <div><label>Registration closes</label><input type="date" id="el-reg-close"><p class="fineprint">Optional. Registration closes at the end of this day, or when the league fills — after that the roster is locked. To reopen a closed league, extend or clear this date (and raise Max players if it filled).</p></div>
     </div>
     <div id="el-pick-count-wrap" style="display:none"><label>How many game days?</label><input type="number" id="el-pick-count" value="5" min="2" max="8"><p class="fineprint">2–8 game days. The rest of the season fills in automatically, weekly from your last pick.</p></div>
     <div class="btnrow"><button class="btn secondary small" id="el-gen-dates">Generate the 8 weekly dates</button></div>
@@ -3861,10 +3919,12 @@ async function renderAdminBody(leagues, league, me) {
 
   if (league) {
     l = await api(`/api/leagues/${league.id}`);
+    const adminRegState = registrationStateOf(league, l);
+    const switchOpen = l.registrationSwitchOpen !== false;
     regHtml = `
-      <p>Registration for <strong>${esc(league.name)}</strong> is currently <strong>${l.registrationOpen ? 'Open' : 'Closed'}</strong>.</p>
-      <p class="fineprint">Open: the home panel shows a green "Registration Open — Join the League" button. Closed: it shows a grey locked "Registration Closed" button. The Info tab wording follows this switch.</p>
-      <div class="btnrow"><button class="btn" id="rg-toggle">${l.registrationOpen ? 'Close registration' : 'Open registration'}</button></div>`;
+      <p>Registration for <strong>${esc(league.name)}</strong> is currently <strong>${adminRegState.open ? 'Open' : 'Closed'}</strong>. ${esc(registrationStatusLine(adminRegState))}</p>
+      <p class="fineprint">Registration closes on its own when the roster fills at ${adminRegState.maxPlayers}${adminRegState.closeDate ? ` or at the end of ${esc(adminRegState.closeDateLabel)}` : ''} — after that the roster is locked and no one can be added by any path. To reopen deliberately: flip this switch open, extend or clear the Registration closes date in Edit league, and raise Max players if it filled. Reopening alone never admits anyone past the max.</p>
+      <div class="btnrow"><button class="btn" id="rg-toggle">${switchOpen ? 'Close registration' : 'Open registration'}</button></div>`;
 
     // Roster first: fullness decides which sign-ups this section shows —
     // when the league is full, waiting sign-ups move to the Members tab.
@@ -3880,12 +3940,15 @@ async function renderAdminBody(leagues, league, me) {
         <div class="fp">${esc(r.email || '')}${r.email && r.phone ? ' · ' : ''}${esc(fmtPhone(r.phone))}</div></span>
         <span class="rowbtns">
           ${r.status === 'pending' ? `<button class="btn small" data-reg-confirm="${r.id}">Confirm</button>` : ''}
-          ${r.status !== 'added' ? `<button class="btn green small" data-reg-add="${r.id}">Add to league</button>` : ''}
+          ${r.status !== 'added' ? `<button class="btn green small" data-reg-add="${r.id}" ${adminRegState.open ? '' : 'disabled title="Registration closed — roster locked"'}>Add to league</button>` : ''}
           <button class="btn secondary small" data-reg-waive="${r.id}" data-waived="${r.fee_waived ? 1 : 0}">${r.fee_waived ? 'Undo fee waiver' : 'Waive fee'}</button>
           <button class="btn secondary small" data-reg-del="${r.id}">Delete</button>
         </span></div>`).join('') || (registrations.length > visibleRegs.length
       ? '<p class="muted">Sign-ups for this league are waiting on the Members tab — the league is full.</p>'
       : '<p class="muted">No sign-ups for this league yet.</p>');
+    if (!adminRegState.open) {
+      regsHtml = `<p class="league-full-note"><strong>Registration closed — roster locked. ${esc(registrationStatusLine(adminRegState))} Pending sign-ups cannot be added until you deliberately reopen the league.</strong></p>` + regsHtml;
+    }
     regsHtml += `<p class="fineprint">Confirm moves a sign-up to confirmed; "Add to league" puts the person on the roster (carrying any fee waiver with them). Waiving a fee hides the ReClique Pay button for that person. Nothing here charges anyone — payment happens on ReClique.</p>`;
     playersHtml = `
       <label>Add a player</label>
@@ -4172,7 +4235,7 @@ async function renderAdminBody(leagues, league, me) {
   // there (yellow-white when closed), Members goes red-white when
   // over-cap people wait there.
   if (leagueFull) {
-    regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — ${l && l.registrationOpen ? 'registration is open, but new sign-ups are turned away while the league is full.' : 'registration closed.'}</strong></p>` + regsHtml;
+    regsHtml = `<p class="league-full-note"><strong>League is full (${roster.length}/${league.max_players}) — registration closed, roster locked. No one can be added until the next league (or raise Max players in Edit league to deliberately reopen).</strong></p>` + regsHtml;
   }
   const stripes = adminStripeClasses({
     registrationOpen: l ? l.registrationOpen : true,
@@ -4627,6 +4690,7 @@ async function renderAdminBody(leagues, league, me) {
           stopDate,
           maxPlayers: +document.getElementById('cl-max').value || 36,
           contactPhone: document.getElementById('cl-phone').value.trim(),
+          registrationCloseDate: document.getElementById('cl-reg-close').value || null,
           logoColor: colorForLeague({ type: document.getElementById('cl-type').value, skill: document.getElementById('cl-skill').value }),
         };
         if (gameDates.length) {
@@ -4702,6 +4766,7 @@ async function renderAdminBody(leagues, league, me) {
       document.getElementById('el-stop').value = (l.stop_date || '').slice(0, 10);
       document.getElementById('el-max').value = l.max_players || 36;
       document.getElementById('el-phone').value = l.contact_phone || '';
+      document.getElementById('el-reg-close').value = (l.registration_close_date || '').slice(0, 10);
       // Game days come from the league's sessions: pick mode with the
       // picked nights when weeks were filled in, weekly otherwise.
       const id = l.id;
@@ -4799,6 +4864,7 @@ async function renderAdminBody(leagues, league, me) {
           stopDate: document.getElementById('el-stop').value,
           maxPlayers: +document.getElementById('el-max').value || 36,
           contactPhone: document.getElementById('el-phone').value.trim(),
+          registrationCloseDate: document.getElementById('el-reg-close').value || null,
         };
         if (datesChanged) {
           body.gameDates = gameDates;
@@ -4821,8 +4887,12 @@ async function renderAdminBody(leagues, league, me) {
   if (rgBtn) {
     rgBtn.onclick = async () => {
       const l = await api(`/api/leagues/${league.id}`);
-      await post(`/api/admin/leagues/${league.id}/settings`, { registrationOpen: !l.registrationOpen });
-      toast(l.registrationOpen ? 'Registration closed.' : 'Registration opened.');
+      const switchOpen = l.registrationSwitchOpen !== false;
+      const res = await post(`/api/admin/leagues/${league.id}/settings`, { registrationOpen: !switchOpen });
+      toast(switchOpen ? 'Registration closed.'
+        : res && res.registrationState && !res.registrationState.open
+          ? 'Switch is open, but the league is still closed — extend the close date or raise Max players in Edit league.'
+          : 'Registration opened.');
       renderAdmin();
     };
   }
@@ -4839,11 +4909,11 @@ async function renderAdminBody(leagues, league, me) {
     b.onclick = async () => {
       // Every roster add asks first — a stray tap used to put someone
       // straight on the roster (Bryan Gibson, Dec 2026). The confirm
-      // also says when the add fills the league. Registration stays
-      // open — closing it is Alan's choice, never automatic.
+      // also says when the add fills the league — filling it closes
+      // registration and locks the roster (Alan, 2026-12-12).
       const r = registrations.find((x) => x.id === +b.dataset.regAdd);
       const fills = roster.length + 1 >= (league.max_players || 36);
-      if (!confirm(`Add ${r ? r.name : 'this player'} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}).` : ''}`)) return;
+      if (!confirm(`Add ${r ? r.name : 'this player'} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close and the roster will lock.` : ''}`)) return;
       try {
         const res = await post(`/api/admin/registrations/${b.dataset.regAdd}/status`, { status: 'added' });
         toast('Added to the league.');
@@ -5185,12 +5255,11 @@ async function renderAdminBody(leagues, league, me) {
       const el = document.getElementById('me-history');
       if (el) el.innerHTML = '<p class="fineprint">Rating history is not available.</p>';
     });
-    // Add this member to a league by hand — the manual override for a
-    // full league. The dropdown lists only leagues they are not already
-    // on (with the roster count, so a full one is visible); a full
-    // league says so in the confirm, and the add goes through even
-    // when full. Registration stays open when the add fills the league
-    // — closing it is Alan's choice, never automatic.
+    // Add this member to a league by hand. Roster locked after close
+    // (Alan, 2026-12-12): a full or date-closed league refuses here
+    // exactly like every other add path — no override. The dropdown
+    // lists only leagues they are not already on, with the roster
+    // count and closed state visible.
     const meLeaguesEl = document.getElementById('me-leagues');
     const meLeagueRow = document.getElementById('me-league-add-row');
     const meLeagueSel = document.getElementById('me-league-add');
@@ -5206,7 +5275,7 @@ async function renderAdminBody(leagues, league, me) {
           : 'Not in any league yet.';
       }
       if (meLeagueList.length && meLeagueSel && meLeagueRow) {
-        meLeagueSel.innerHTML = meLeagueList.map((x) => `<option value="${x.id}">${esc(x.name)} (${x.player_count ?? 0}/${x.max_players || 36})</option>`).join('');
+        meLeagueSel.innerHTML = meLeagueList.map((x) => { const rs = registrationStateOf(x); return `<option value="${x.id}">${esc(x.name)} (${x.player_count ?? 0}/${x.max_players || 36})${rs.open ? '' : ' — registration closed'}</option>`; }).join('');
         meLeagueRow.style.display = '';
       }
     }).catch(() => {
@@ -5219,8 +5288,13 @@ async function renderAdminBody(leagues, league, me) {
       const startRankRaw = (document.getElementById('me-start-rank').value || '').trim();
       const startRank = startRankRaw === '' ? null : Number(startRankRaw);
       if (startRank !== null && (!Number.isInteger(startRank) || startRank < 1)) { if (meLeagueMsg) meLeagueMsg.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
-      const full = (l.player_count ?? 0) >= (l.max_players || 36);
-      if (!confirm(full ? `${l.name} is full (${l.player_count}/${l.max_players}). Add ${m.name} anyway?` : `Add ${m.name} to ${l.name}?`)) return;
+      const rs = registrationStateOf(l);
+      if (!rs.open) {
+        if (meLeagueMsg) meLeagueMsg.textContent = `${l.name}: ${registrationStatusLine(rs)} The roster is locked — reopen the league in Edit league first if you deliberately want them in.`;
+        return;
+      }
+      const fills = (l.player_count ?? 0) + 1 >= (l.max_players || 36);
+      if (!confirm(`Add ${m.name} to ${l.name}?${fills ? ` This fills the league (${(l.player_count ?? 0) + 1}/${l.max_players}) — registration will close and the roster will lock.` : ''}`)) return;
       try {
         const res = await api(`/api/admin/members/${m.id}/leagues`, { method: 'POST', body: JSON.stringify({ leagueId: lid, startRank }) });
         toast(`Added to ${l.name}.`);
@@ -5371,12 +5445,12 @@ async function renderAdminBody(leagues, league, me) {
       if (startRank !== null && (!Number.isInteger(startRank) || startRank < 1)) { err.textContent = 'Starting rank must be a whole number of 1 or more.'; return; }
       // Every roster add asks first — a stray tap used to put someone
       // straight on the roster (Bryan Gibson, Dec 2026). The confirm
-      // also says when the add fills the league. Registration stays
-      // open — closing it is Alan's choice, never automatic. A full
+      // also says when the add fills the league — filling it closes
+      // registration and locks the roster (Alan, 2026-12-12). A full
       // league refuses the add on the server (409) — the Members page
       // is the way in after that.
       const fills = roster.length + 1 >= (league.max_players || 36);
-      if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}).` : ''}`)) return;
+      if (!confirm(`Add ${apNameVal} to ${league.name}?${fills ? ` This fills the league (${roster.length + 1}/${league.max_players}) — registration will close and the roster will lock.` : ''}`)) return;
       try {
         const payload = pickedPersonId
           ? { personId: pickedPersonId, startRank }
@@ -6167,6 +6241,9 @@ function announceDraft({ league, sessions, free = false }) {
   const dayTime = dayLabel ? `${dayLabel} at ${time}` : time;
   const headerLine = `${dayTime} · Season ${league.season || 'not set'} · ${fmtDateShort(range.start)} – ${fmtDateShort(range.end)}`;
   const nightsLabel = shown.length ? announceNightsLabel(shown.length) : '8 weeks';
+  const closeLineText = league.registration_close_date
+    ? `Registration closes ${registrationCloseLabel(league.registration_close_date)}, or when it fills at ${league.max_players || 36} players — once closed, no one is let in until the next league.`
+    : null;
   const feeLineText = free
     ? `It's free — nothing to pay for this league.`
     : `Joining costs $20 (YMCA member) / $40 (non-member), paid on ReClique: ${RECLIQUE_URL}`;
@@ -6199,6 +6276,7 @@ function announceDraft({ league, sessions, free = false }) {
     `<p>${esc(league.type)} · Skill ${esc(league.skill)} · ${esc(league.format)}<br>${esc(dayTime)} · Season ${esc(league.season || 'not set')} · ${fmtDateShort(range.start)} – ${fmtDateShort(range.end)}<br>At the YMCA, 601 26th Ave SE, Moultrie, GA 31768</p>`,
     `<p><strong>Game days:</strong><br>${dayLines.map((d) => `• ${esc(d)} at ${esc(time)}`).join('<br>')}</p>`,
     feeLineHtml,
+    ...(closeLineText ? [`<p>${esc(closeLineText)}</p>`] : []),
     `<p><strong>Three steps to join:</strong><br>1. Get a free DUPR account: <a href="${DUPR_SIGNUP_URL}">${DUPR_SIGNUP_URL}</a><br>2. Become a free MPA member<br>3. Join the league — sign up here: <a href="${APP_URL}/#/join/${league.id}">${APP_URL}/#/join/${league.id}</a></p>`,
     `<p><em>Tip: if the DUPR link won't open from your email or text, copy it and paste it into Safari.</em></p>`,
     `<p>Moultrie Pickleball Association</p>`,
@@ -6248,10 +6326,10 @@ function announceHtml({ league, sessions, members, memberCount, withEmail, withP
 // for their skill and taps through to that league's join page. Same card
 // structure and ids as announceHtml, so the copy buttons wire up the same.
 function announceAllHtml({ leagues, members, memberCount, withEmail, withPhone }) {
-  const open = leagues.filter((l) => l.registration_open !== false);
+  const open = leagues.filter((l) => registrationStateOf(l).open);
   const subject = `New MPA leagues are open — pick yours and join`;
   const leagueLines = open.map((l) =>
-    `• ${l.name} — ${l.type} · Skill ${l.skill} · ${l.format} · ${l.day}s ${fmtClock(l.time)} · ${fmtDateShort(l.start_date)} – ${fmtDateShort(l.stop_date)} · ${l.player_count ?? ''} player(s) — Join: ${APP_URL}/#/join/${l.id}`
+    `• ${l.name} — ${l.type} · Skill ${l.skill} · ${l.format} · ${l.day}s ${fmtClock(l.time)} · ${fmtDateShort(l.start_date)} – ${fmtDateShort(l.stop_date)} · ${l.player_count ?? ''} player(s)${l.registration_close_date ? ` · Registration closes ${registrationCloseLabel(l.registration_close_date)}, or when it fills at ${l.max_players || 36}` : ''} — Join: ${APP_URL}/#/join/${l.id}`
   );
   const emailText = [
     `New MPA leagues are open — pick the one for your skill and join.`,
@@ -6460,11 +6538,11 @@ async function renderMembersPage() {
       const open = leagues.filter((l) => !mineIds.has(l.id) && !pendingIds.has(l.id));
       const slot = document.getElementById('newSeasonSlot');
       if (slot && (open.length || pending.length)) {
-        slot.innerHTML = pending.map((r) => `<div class="card"><strong>You're signed up for ${esc(r.name)}</strong><br><span class="muted small">The organizer will add you to the roster.</span></div>`).join('') + (open.length ? `<h2>A new season is open</h2>` + open.map((l) => `<div class="card new-season">
+        slot.innerHTML = pending.map((r) => `<div class="card"><strong>You're signed up for ${esc(r.name)}</strong><br><span class="muted small">The organizer will add you to the roster.</span></div>`).join('') + (open.length ? `<h2>A new season is open</h2>` + open.map((l) => { const rs = registrationStateOf(l); return `<div class="card new-season">
           <strong>${esc(l.name)}</strong><br>
-          <span class="muted small">${esc(l.type)} · ${esc(l.skill)} · ${esc(l.format)} · ${esc(l.day)}s ${esc(fmtClock(l.time))} · ${esc(l.season || 'Season not set')}</span>
-          <div class="btnrow"><a class="btn green small" href="#/join/${l.id}">Join this league</a></div>
-        </div>`).join('') : '');
+          <span class="muted small">${esc(l.type)} · ${esc(l.skill)} · ${esc(l.format)} · ${esc(l.day)}s ${esc(fmtClock(l.time))} · ${esc(l.season || 'Season not set')}<br>${esc(registrationStatusLine(rs))}</span>
+          ${rs.open ? `<div class="btnrow"><a class="btn green small" href="#/join/${l.id}">Join this league</a></div>` : ''}
+        </div>`; }).join('') : '');
       }
     } catch { /* join cards are a bonus — the directory still loads */ }
   }
@@ -6495,17 +6573,16 @@ function joinMemberFirstHtml() {
     <button class="btn secondary" id="j-mf-back">Back</button></div>
   </div>`;
 }
-// League threshold: once the roster hits the league's max, the league
-// is full — the sign-up form never shows. Joiners become MPA members
-// instead, and the organizer adds them by hand if a spot opens. The
-// server 409 on submit is the backstop (a spot can fill between the
-// page load and the submit); it renders this same card.
+// Registration close (Alan, 2026-12-12): full, date-passed, or
+// switch-closed — the sign-up form never shows and no one can be
+// added until the next league. The server 409 on submit is the
+// backstop (a spot can fill between page load and submit).
 function joinLeagueFullHtml(league) {
   const count = league.player_count ?? 0;
   const max = league.max_players || 36;
   return `<div class="card">
     <h3>This league is full (${count}/${max})</h3>
-    <p>Join MPA and the organizer can add you if a spot opens.</p>
+    <p>Registration is closed and the roster is locked — no one can be added until the next league. Join MPA so you're ready when the next league opens.</p>
     <div class="btnrow"><a class="btn" href="#/members">Become a free MPA member</a>
     <a class="btn secondary" href="#/">Back</a></div>
   </div>`;
@@ -6572,16 +6649,15 @@ async function renderJoinPage(leagueId) {
     const selfPrefill = prefill && prefill.person && !prefill.person.dupr_id && prefill.person.dupr_rating != null;
     const selfLevel0 = (selfPrefill && [2.5, 3.0, 3.5, 4.0, 4.5, 5.0].includes(Number(prefill.person.dupr_rating)))
       ? Number(prefill.person.dupr_rating) : null;
-    // League threshold: the roster count comes from the leagues list
-    // (player_count), the cap from the league itself. A full league
-    // shows the full card instead of the sign-up form.
-    const leagueFull = (league.player_count ?? 0) >= (league.max_players || 36);
+    const regState = registrationStateOf(league, detail);
+    const leagueFull = regState.reason === 'full';
     app.innerHTML = `
       <p><a href="#/">&larr; Back</a></p>
       <h1>Join the League</h1>
       ${memberBanner}
-      ${leagueFull ? joinLeagueFullHtml(league) : !detail.registrationOpen ? `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
-        <span class="muted small">Sign-ups for ${esc(league.name)} are closed right now.</span></div>` : `
+      ${leagueFull ? joinLeagueFullHtml(league) : !regState.open ? `<div class="card reg-closed"><strong>🔒 Registration Closed</strong><br>
+        <span class="muted small">${esc(registrationStatusLine(regState))} No one can be added to ${esc(league.name)} until the next league.</span></div>` : `
+      <p class="muted small">${esc(registrationStatusLine(regState))}</p>
       <label>League</label>
       <select id="j-league">${leagues.map((l) => `<option value="${l.id}" ${l.id === league.id ? 'selected' : ''}>${esc(l.name)} — ${esc(l.day)}s ${esc(fmtClock(l.time))}</option>`).join('')}</select>
       <div id="j-step1" class="card" style="${step1Done ? 'display:none' : ''}">
@@ -6620,7 +6696,7 @@ async function renderJoinPage(leagueId) {
       </div>
       <div id="j-done"></div>`}
       <p class="muted small">A new season reaches existing members as a join card — signing up again never repeats the DUPR and member steps.</p>`;
-    if (leagueFull || !detail.registrationOpen) return;
+    if (!regState.open) return;
     document.getElementById('j-league').onchange = (e) => { location.hash = `#/join/${e.target.value}`; };
     // Self-rating fallback: the level picker (2.5–5.0) and the DUPR / self-rate switch.
     let selfLevel = selfLevel0;

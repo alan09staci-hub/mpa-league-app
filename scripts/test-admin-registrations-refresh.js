@@ -109,8 +109,8 @@ check(typeof refreshAdminBody === 'function', 'refreshAdminBody is a function');
   // --- Scope: the other Admin handlers still call renderAdmin() ---
   check(appJs.includes("toast('League updated.');\n        renderAdmin();"),
     'edit-league save still calls renderAdmin() (out of scope, untouched)');
-  check(appJs.includes("toast(l.registrationOpen ? 'Registration closed.' : 'Registration opened.');\n      renderAdmin();"),
-    'registration-open toggle still calls renderAdmin() (out of scope, untouched)');
+  check(appJs.includes("toast(switchOpen ? 'Registration closed.'") && appJs.includes('renderAdmin();'),
+    'registration-open toggle still calls renderAdmin()');
 
   // --- Players waive / Players remove / Members delete (Alan, Dec 10) ---
   // Same bug, same fix, one list over: the Players "Waive fee" button

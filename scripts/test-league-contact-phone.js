@@ -65,19 +65,19 @@ const BASE_FIELDS = {
     const ins = client.seen.find((q) => q.sql.includes('INSERT INTO leagues'));
     check(ins, 'create inserts into leagues');
     check(ins.sql.includes('contact_phone'), 'create INSERT names the contact_phone column');
-    check(ins.params[ins.params.length - 1] === FAKE, 'create stores the phone as typed');
+    check(ins.params.includes(FAKE), 'create stores the phone as typed');
   }
   {
     const client = makeClient();
     await createLeagueWithSessions(client, { ...BASE_FIELDS });
     const ins = client.seen.find((q) => q.sql.includes('INSERT INTO leagues'));
-    check(ins.params[ins.params.length - 1] === null, 'create with no phone stores NULL (email only)');
+    check(ins.params[13] === null, 'create with no phone stores NULL (email only)');
   }
   {
     const client = makeClient();
     await createLeagueWithSessions(client, { ...BASE_FIELDS, contactPhone: '   ' });
     const ins = client.seen.find((q) => q.sql.includes('INSERT INTO leagues'));
-    check(ins.params[ins.params.length - 1] === null, 'create with a blank phone stores NULL');
+    check(ins.params[13] === null, 'create with a blank phone stores NULL');
   }
 
   // ---------------------------------------------------------------- routes

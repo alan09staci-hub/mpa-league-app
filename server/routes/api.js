@@ -31,6 +31,9 @@ const {
   rosterCount,
   parseStartRank,
   parsePreviousRankDisplay,
+  registrationState,
+  assertRegistrationOpen,
+  loadRegistrationState,
   maybeCloseRegistration,
   createLeagueWithSessions,
   dateOnly,
@@ -178,6 +181,12 @@ router.get('/leagues', (req, res) =>
       const ann = annSession ? annBySession.get(annSession.id) : null;
       nl.announcement = ann && ann.enabled ? announcementJson(ann) : null;
       nl.announcementSessionId = nl.announcement && annSession ? annSession.id : null;
+      // Effective registration state (Alan, 2026-12-12): closed when
+      // the switch is closed, the roster hit max, or the close date
+      // passed. registration_open stays the raw Admin switch.
+      nl.registration_state = registrationState({
+        league: l, switchOpen: l.registration_open, roster: Number(l.player_count) || 0, now,
+      });
       return nl;
     }) });
   }, req, res)
@@ -212,9 +221,15 @@ router.get('/leagues/:id', (req, res) =>
     const annBySession = await getAnnouncements(pool, sessions.map((s) => s.id));
     const annSession = announcementSession(sessions, next, now);
     const annRow = annSession ? annBySession.get(annSession.id) : null;
+    const regState = await loadRegistrationState(pool, league, now);
     res.json({
       league: normalizeLeague(league),
-      registrationOpen: settings[0] ? settings[0].registration_open : true,
+      // Effective open/closed for players; the raw Admin switch and
+      // the full state ride along so Admin can show why it is closed
+      // and what deliberately reopens it.
+      registrationOpen: regState.open,
+      registrationSwitchOpen: settings[0] ? settings[0].registration_open : true,
+      registrationState: regState,
       currentSessionId: current ? current.id : null,
       nextOptIn: next,
       optedIn,
@@ -910,9 +925,8 @@ router.post('/admin/leagues/:id/players', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found.' });
-    // The roster insert and the threshold auto-close run in one
-    // transaction: if the insert fills the league, registration closes
-    // automatically in the same commit.
+    // Roster locked after close (Alan, 2026-12-12): switch closed,
+    // roster at max, or close date passed — no adds by any path.
     const client = await pool.connect();
     let closed = false;
     try {
@@ -938,12 +952,9 @@ router.post('/admin/leagues/:id/players', auth.requireAdmin, (req, res) =>
         [league.id, person.id]
       );
       if (onRoster.rows.length) throw err(409, 'That person is already in this league.');
-      // League threshold: a full league takes no more roster adds
-      // through this path — Alan adds from the Members page instead.
-      const count = await rosterCount(client, league.id);
-      if (count >= league.max_players) {
-        throw err(409, `League is full (${count}/${league.max_players}) — add them from the Members page if you want them in.`);
-      }
+      const regState = await loadRegistrationState(client, league);
+      assertRegistrationOpen(regState, { admin: true });
+      const count = regState.rosterCount;
       // A starting rank places a newcomer instead of the bottom: the
       // rank must fit the table once they are on it (count + 1).
       const startRank = parseStartRank(req.body.startRank, count + 1);
@@ -1511,7 +1522,11 @@ router.post('/admin/leagues/:id/settings', auth.requireAdmin, (req, res) =>
         [league.id, Boolean(req.body.registrationOpen)]
       );
     }
-    res.json({ ok: true });
+    // Flipping the switch open is Alan's deliberate reopen — but a
+    // full league or a passed close date stays closed until he also
+    // raises Max players / extends the date. Report the real state.
+    const regState = await loadRegistrationState(pool, league);
+    res.json({ ok: true, registrationOpen: regState.open, registrationState: regState });
   }, req, res)
 );
 

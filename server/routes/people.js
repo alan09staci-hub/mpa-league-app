@@ -13,6 +13,10 @@ const {
   findOrCreatePerson,
   rosterCount,
   parseStartRank,
+  parseRegistrationCloseDate,
+  registrationState,
+  assertRegistrationOpen,
+  loadRegistrationState,
   maybeCloseRegistration,
   normalizeLeague,
   cleanContactPhone,
@@ -341,21 +345,17 @@ router.post('/members', (req, res) =>
 
 // ---------------------------------------------------------------- join flow + registrations (public submit)
 
-// League threshold: once the roster hits the league's max, the league is
-// full — no new registrations. Throws the join-MPA 409 when full, so
-// joiners go to MPA members instead (the join page says so up front);
-// the only way in after that is Alan adding them by hand from the
-// Members page. Checked after the roster guard so a rostered player
-// still gets the already-in message, and after the duplicate guard so
-// a pending sign-up still gets its own message. Also used by the
-// registration-closed check below: a full league auto-closes when it
-// fills, so full-and-closed is the normal state of a full league, and
-// the joiner needs the full message (the join page renders its full
-// card off it), not the merely-closed one. No registration row is made.
-async function assertNotFull(client, league) {
-  if ((await rosterCount(client, league.id)) >= league.max_players) {
-    throw err(409, 'This league is full — join MPA and the organizer can add you if a spot opens.');
-  }
+// Registration close (Alan, 2026-12-12): a league closes when the
+// Admin switch is closed, the roster hits the league max (36), or
+// the registration close date has passed — and once closed the
+// roster is locked, no one let in until the next league. The full
+// check still sits after the roster guard in the submit flow, so a
+// rostered player gets the already-in message; switch/date closes
+// are checked up front. No registration row is made when closed.
+async function assertRegistrationNotFull(client, league) {
+  const state = await loadRegistrationState(client, league);
+  if (state.reason === 'full') assertRegistrationOpen(state);
+  return state;
 }
 
 // Submit a league registration (DUPR step, then details). Saves a pending
@@ -367,14 +367,12 @@ router.post('/leagues/:id/registrations', (req, res) =>
   handle(async () => {
     const league = await getLeague(pool, req.params.id);
     if (!league) throw err(404, 'League not found.');
-    const { rows: settings } = await pool.query(
-      'SELECT registration_open FROM league_settings WHERE league_id = $1',
-      [league.id]
-    );
-    const open = settings[0] ? settings[0].registration_open : true;
-    if (!open) {
-      await assertNotFull(pool, league);
-      throw err(409, 'Registration for this league is closed.');
+    // Switch-closed and date-closed turn sign-ups away up front with
+    // the plain reason; full is checked after the roster guard below
+    // so a rostered player still gets the already-in message.
+    const regState = await loadRegistrationState(pool, league);
+    if (regState.reason === 'admin' || regState.reason === 'date') {
+      assertRegistrationOpen(regState);
     }
 
     const name = cleanStr(req.body.name);
@@ -459,10 +457,9 @@ router.post('/leagues/:id/registrations', (req, res) =>
       }
     }
 
-    // League threshold (see assertNotFull above): the full check sits
-    // after the roster guard, so a rostered player still gets the
-    // already-in message.
-    await assertNotFull(pool, league);
+    // Full check after the roster guard (see above), so a rostered
+    // player still gets the already-in message.
+    await assertRegistrationNotFull(pool, league);
     const { rows } = await pool.query(
       `INSERT INTO registrations (person_id, name, league_id, dupr_id, dupr_rating,
                                   membership_type, email, phone, self_rated)
@@ -943,14 +940,13 @@ router.delete('/admin/members/:id', auth.requireAdmin, (req, res) =>
 );
 
 // Add a member to a league by hand, from the Members page (Admin-only).
-// This is the manual override for a full league: the threshold closes
-// the public join flow and the other Admin add paths, but Alan can
-// still add someone here — deliberately, with a confirm on the client
-// — even when the league is already full. The cap is NOT enforced on
-// this endpoint: it is allowed to exceed it. No registration row is
-// made, and the fee is not waived. The insert and the threshold
-// auto-close run in one transaction, so an override that fills the
-// league closes registration in the same commit.
+// Roster locked after close (Alan, 2026-12-12): this used to be the
+// override that could exceed the cap — that is how the test roster
+// reached 64 — and it is gone. Switch closed, roster at max, or
+// close date passed all refuse here exactly like every other add
+// path. Alan's deliberate way back in is reopening the league
+// (extend/clear the close date, flip the switch, raise Max players
+// if full). No registration row is made, fee is not waived.
 router.post('/admin/members/:memberId/leagues', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const memberId = asInt(req.params.memberId);
@@ -970,9 +966,11 @@ router.post('/admin/members/:memberId/leagues', auth.requireAdmin, (req, res) =>
         [league.id, member.person_id]
       );
       if (onRoster.rows.length) throw err(409, "That person is already on this league's roster.");
+      const regState = await loadRegistrationState(client, league);
+      assertRegistrationOpen(regState, { admin: true });
       // A starting rank places a newcomer instead of the bottom: the
       // rank must fit the table once they are on it (count + 1).
-      const count = await rosterCount(client, league.id);
+      const count = regState.rosterCount;
       const startRank = parseStartRank(req.body.startRank, count + 1);
       await client.query(
         `INSERT INTO player_leagues (person_id, league_id, fee_waived, start_rank)
@@ -1028,8 +1026,10 @@ router.get('/admin/registrations/waiting', auth.requireAdmin, (req, res) =>
 
 // Confirm / add a registration. "added" also puts the person on the roster,
 // carrying the fee waiver with them. The roster insert runs in one
-// transaction with the status update; registration never closes itself
-// (Alan's choice only, 2026-12-03).
+// transaction with the status update. Roster locked after close
+// (Alan, 2026-12-12): a pending sign-up from before the close cannot
+// be added after it — full, date-passed, and switch-closed all
+// refuse, exactly like every other add path.
 router.post('/admin/registrations/:id/status', auth.requireAdmin, (req, res) =>
   handle(async () => {
     const id = asInt(req.params.id);
@@ -1057,14 +1057,10 @@ router.post('/admin/registrations/:id/status', auth.requireAdmin, (req, res) =>
           [reg.league_id, person.id]
         );
         if (!onRoster.rows.length) {
-          // League threshold: a full league takes no more roster adds
-          // through this path — Alan adds from the Members page instead.
           // Already-rostered players skip the check (re-adding them
           // changes nothing, it only carries the fee waiver).
-          const count = await rosterCount(client, reg.league_id);
-          if (count >= league.max_players) {
-            throw err(409, `League is full (${count}/${league.max_players}) — add them from the Members page if you want them in.`);
-          }
+          const regState = await loadRegistrationState(client, league);
+          assertRegistrationOpen(regState, { admin: true });
           await client.query(
             `INSERT INTO player_leagues (person_id, league_id, fee_waived)
              VALUES ($1,$2,$3) ON CONFLICT (person_id, league_id)
@@ -1220,7 +1216,12 @@ router.get('/admin/announce-all', auth.requireAdmin, (req, res) =>
       'SELECT name, email, phone FROM members ORDER BY name ASC'
     );
     res.json({
-      leagues: rows.map(normalizeLeague),
+      leagues: rows.map((l) => ({
+        ...normalizeLeague(l),
+        registration_state: registrationState({
+          league: l, switchOpen: l.registration_open, roster: Number(l.player_count) || 0,
+        }),
+      })),
       members,
       memberCount: members.length,
       withEmail: members.filter((m) => m.email).length,
@@ -1283,6 +1284,12 @@ router.patch('/admin/leagues/:id', auth.requireAdmin, (req, res) =>
     // players will see, with Call / Text buttons. Blank clears it back to
     // NULL and the tab goes back to email only.
     if (b.contactPhone !== undefined) push('contact_phone', cleanContactPhone(b.contactPhone));
+    // Registration close date: blank clears it (no date close).
+    // Extending or clearing it is Alan's deliberate reopen after a
+    // date close; a full roster still needs Max players raised.
+    if (b.registrationCloseDate !== undefined) {
+      push('registration_close_date', parseRegistrationCloseDate(b.registrationCloseDate));
+    }
     if (b.maxPlayers !== undefined) {
       const maxPlayers = asInt(b.maxPlayers);
       if (!maxPlayers || maxPlayers < 4 || maxPlayers > 36) throw err(400, 'Max players must be 4–36.');

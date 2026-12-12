@@ -248,6 +248,9 @@ const pool = {
         .sort((a, b) => a.date - b.date || a.session_number - b.session_number);
       return { rows: found, rowCount: found.length };
     }
+    if (sql === 'SELECT COUNT(*)::int AS n FROM player_leagues WHERE league_id = $1') {
+      return { rows: [{ n: 0 }], rowCount: 1 };
+    }
     if (sql === 'SELECT registration_open FROM league_settings WHERE league_id = $1') {
       const s = leagueSettings.get(+params[0]);
       return { rows: s ? [s] : [], rowCount: s ? 1 : 0 };
@@ -364,7 +367,7 @@ async function req(path) {
   check(r.status === 404, 'detail: unknown league is 404, got ' + r.status);
 
   // --- static pins: placement + styling ---------------------------------------
-  check(appJs.includes('${bannerHtml}\n      ${registrationOpen'),
+  check(appJs.includes('${bannerHtml}\n      ${regState.open'),
     'league page: banner sits under the Next Game Day line, above the Registration card');
   check(appJs.includes("api(`/api/leagues/${leagueId}${id ? `?personId=${id.personId}` : ''}`)"),
     'league page: detail fetch carries the viewer personId for optedIn');
